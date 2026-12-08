@@ -305,7 +305,8 @@ class Store:
                 return self.card(db, existing["id"])
             due = db.execute(
                 """SELECT id FROM contacts WHERE owner=? AND state IN ('ready','waiting')
-                   AND due<=? AND phase!='first' ORDER BY CASE WHEN state='ready' THEN 0 ELSE 1 END,due,id LIMIT 1""",
+                   AND due<=? AND phase!='first'
+                   ORDER BY CASE WHEN state='ready' THEN 0 ELSE 1 END,due,id LIMIT 1""",
                 (actor, stamp(now)),
             ).fetchone()
             if due:
