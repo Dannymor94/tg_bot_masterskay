@@ -315,7 +315,9 @@ def main() -> None:
         try:
             print(import_export(store, owner, args.import_yclients))
         except (OSError, ValueError, csv.Error):
-            raise SystemExit("Client export rejected; inspect format and consent conflicts") from None
+            raise SystemExit(
+                "Client export rejected; inspect format and consent conflicts"
+            ) from None
     elif args.import_csv:
         print(store.import_csv(owner, args.import_csv))
     elif args.backup:
