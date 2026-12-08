@@ -12,7 +12,7 @@ from zoneinfo import ZoneInfo
 
 MOSCOW = ZoneInfo("Europe/Moscow")
 KINDS = (
-    "first_sent", "follow_sent", "reply", "interest", "feedback", "referral",
+    "first_sent", "follow_sent", "reply", "interest", "feedback", "referral", "objection",
     "closed", "skip", "invalid", "optout",
 )
 SCHEMA = """
@@ -68,18 +68,18 @@ def phone_number(value: str) -> str:
 
 def parse_campaign(text: str) -> dict:
     parts = [part.strip() for part in text.split("\n---\n")]
-    if len(parts) != 7:
-        raise ValueError("seven fields required")
-    name, goal, quota, first, reply, follow, referral = parts
+    if len(parts) != 8:
+        raise ValueError("eight fields required")
+    name, goal, quota, first, reply, follow, referral, clarify = parts
     if not all(parts) or len(name) > 80 or len(goal) > 200:
         raise ValueError("invalid name/goal")
     if not quota.isascii() or not quota.isdecimal() or not 1 <= int(quota) <= 30:
         raise ValueError("invalid quota")
-    if any(len(s) > 600 for s in (first, reply, follow, referral)):
+    if any(len(s) > 600 for s in (first, reply, follow, referral, clarify)):
         raise ValueError("script too long")
     return dict(
         name=name, goal=goal, quota=int(quota), first=first,
-        reply=reply, follow=follow, referral=referral,
+        reply=reply, follow=follow, referral=referral, clarify=clarify,
     )
 
 
@@ -245,7 +245,7 @@ class Store:
     ) -> bool:
         self.admin(actor)
         if action not in {
-            "sent", "reply", "interest", "feedback", "referral", "closed",
+            "sent", "reply", "interest", "feedback", "referral", "objection", "closed",
             "skip", "invalid", "optout",
         }:
             raise ValueError("unknown action")
@@ -272,10 +272,12 @@ class Store:
                     return False
                 state = "waiting"
                 due = stamp(now + timedelta(days=1))
-            elif action in ("reply", "interest", "feedback", "referral"):
+            elif action in ("reply", "interest", "feedback", "referral", "objection"):
                 state, phase, due = "ready", "reply", stamp(now)
                 if action == "feedback":
                     phase = "referral"
+                if action == "objection":
+                    phase = "clarify"
             else:
                 state = action
             db.execute(
@@ -315,7 +317,8 @@ class Store:
         labels = {
             "first_sent": "Первичные касания", "follow_sent": "Продолжения",
             "reply": "Ответили", "interest": "Интерес", "feedback": "Обратная связь",
-            "referral": "Рекомендации", "closed": "Завершено", "skip": "Отложено",
+            "referral": "Рекомендации", "objection": "Сомнения",
+            "closed": "Завершено", "skip": "Отложено",
             "invalid": "Неверные номера", "optout": "Не беспокоить",
         }
         total = dict.fromkeys(KINDS, 0)
@@ -325,6 +328,11 @@ class Store:
                    WHERE actor=? AND day=? GROUP BY kind""",
                 (staff_id, day(now)),
             ).fetchall())
+            counts["reply"] = db.execute(
+                """SELECT COUNT(DISTINCT contact) FROM actions WHERE actor=? AND day=?
+                   AND kind IN ('reply','interest','feedback','referral','objection')""",
+                (staff_id, day(now)),
+            ).fetchone()[0]
             for kind in KINDS:
                 total[kind] += counts.get(kind, 0)
             due = db.execute(
@@ -337,10 +345,12 @@ class Store:
                 (staff_id,),
             ).fetchone()[0]
             lines.append(f"\nАдминистратор {staff_id}")
+            lines.append(f"План: {counts.get('first_sent', 0)}/{quota or '—'}")
             lines.extend(f"{labels[k]}: {counts.get(k, 0)}" for k in KINDS)
             lines.append(f"Ожидают: {waiting} | Действия к сроку: {due}")
         if actor == self.owner:
-            lines.extend(["\nИТОГО (по сотрудникам)", *(
+            lines.extend(["\nИТОГО (по сотрудникам)",
+                          f"План: {total['first_sent']}/{quota * len(ids) if quota else '—'}", *(
                 f"{labels[k]}: {total[k]}" for k in KINDS
             )])
         return "\n".join(lines)
