@@ -207,48 +207,388 @@ function ack_() {
   return HtmlService.createHtmlOutput('OK');
 }
 
-function doPost(e) {
-  let cfg;
-  try { cfg = config_(); } catch (_) { return ack_(); }
-  if (!authorizedRequest_(e, cfg.secret) || !e.postData ||
-      typeof e.postData.contents !== 'string' || e.postData.contents.length > 65536) {
-    return ack_();
-  }
-  let update;
-  try { update = JSON.parse(e.postData.contents); } catch (_) { return ack_(); }
-  const event = parseSpikeUpdate_(update, cfg.staff);
-  if (!event) return ack_();
+// CRM-LITE GAS V0.3. Synthetic pilot only. Event journal is authoritative.
+const MENU = [['Миссия дня','Мои диалоги'],['Клиенты','Скрипты'],['Цели','Отчёт']];
+const SCRIPTS = ['first','reply','follow','referral','clarify'];
+const FIELDS = {first:'Первое касание',reply:'Ответ клиенту',follow:'Повторное касание',
+  referral:'Рекомендации',clarify:'Ответ на сомнения',campaign:'Название',goal:'Цель',quota:'Дневной план'};
+const STATUS = {new:'Новый',claimed:'В работе',waiting:'Ждём ответа',ready:'Продолжить',
+  closed:'Завершён',invalid:'Неверный номер',optout:'Не беспокоить'};
+const ACTION = {first_sent:'Первичное касание',follow_sent:'Продолжение',reply:'Ответ',
+  interest:'Интерес',feedback:'Отзыв',referral:'Рекомендация',objection:'Сомнения',
+  closed:'Завершено',invalid:'Неверный номер',optout:'Не беспокоить',skip:'Отложено',note:'Заметка'};
+const HISTORY_HEADER = ['Событие','Время UTC','Сотрудник','Клиент','Действие','Версия','Данные события JSON','Доставка'];
 
-  // Acknowledge only after a durable journal entry. This spike is not an outbox.
-  // An ambiguous Telegram send is marked failed; no automatic resend on retries.
-  const lock = LockService.getScriptLock();
-  if (!lock.tryLock(5000)) throw new Error('Spike busy.');
-  try {
-    const sheet = demoLog_(cfg);
-    const n = sheet.getLastRow();
-    const seen = n > 1 && sheet.getRange(2, 1, n - 1, 1).getValues()
-      .some(r => String(r[0]) === String(event.id));
-    if (seen) return ack_();
-    sheet.appendRow([String(event.id), new Date().toISOString(), event.kind, 'RECEIVED']);
-    SpreadsheetApp.flush();
-    const row = sheet.getLastRow();
-    try {
-      if (event.kind === 'callback') {
-        telegram_(cfg, 'answerCallbackQuery', { callback_query_id: event.callback,
-          text: 'GAS: кнопка работает' });
-      } else {
-        telegram_(cfg, 'sendMessage', { chat_id: event.chat,
-          text: 'CRM-LITE GAS: проверка связи', protect_content: true,
-          reply_markup: { inline_keyboard: [[{ text: 'Проверить кнопку',
-            callback_data: 'spike:ping' }]] } });
-      }
-      sheet.getRange(row, 4).setValue('OK');
-    } catch (_) {
-      sheet.getRange(row, 4).setValue('SEND_FAILED');
+function require_(ok,message) { if (!ok) throw new Error(message); }
+function copy_(v) { return JSON.parse(JSON.stringify(v)); }
+function str_(v) { return String(v == null ? '' : v).trim(); }
+function day_(iso) { return new Date(Date.parse(iso)+10800000).toISOString().slice(0,10); }
+function due_(iso,n) { return new Date(Date.parse(iso)+n*86400000).toISOString(); }
+function initial_(settings,contacts,scripts) {
+  require_(settings.mode==='DEMO'&&settings.storage==='event_log_v1','Demo schema required');
+  const quota=Number(settings.daily_goal), followDays=Number(settings.follow_days||3);
+  require_(Number.isInteger(quota)&&quota>=1&&quota<=50&&
+    Number.isInteger(followDays)&&followDays>=1&&followDays<=30,'Invalid mission settings');
+  const templates=Object.create(null);
+  scripts.forEach(r=>{
+    const k=str_(r[0]), text=str_(r[2]);
+    require_(SCRIPTS.includes(k)&&text.length>0&&text.length<=600&&!templates[k],'Invalid seed script');
+    templates[k]=text;
+  });
+  require_(SCRIPTS.every(k=>templates[k]),'Missing script');
+  const cfg={version:1,campaign:str_(settings.campaign),goal:str_(settings.goal),quota,followDays,
+    paused:false,templates};
+  require_(cfg.campaign.length>0&&cfg.campaign.length<=80&&cfg.goal.length>0&&cfg.goal.length<=240,'Invalid goal');
+  const state={cfg,versions:{1:copy_(cfg)},contacts:Object.create(null),pending:Object.create(null),
+    activities:[],seen:new Set()};
+  contacts.forEach(r=>{
+    const id=str_(r[0]),name=str_(r[1]);
+    require_(/^demo-[0-9]{2,6}$/.test(id)&&name.startsWith('Демо ')&&name.length<=80&&
+      !str_(r[2])&&r[3]==='new'&&!str_(r[4])&&Number(r[5])===0&&!str_(r[6])&&!state.contacts[id],
+      'Only immutable synthetic seed contacts allowed');
+    state.contacts[id]={id,name,owner:'',status:'new',phase:'first',rev:0,version:0,due:''};
+  });
+  return state;
+}
+function apply_(s,op) {
+  if(op.type==='contact'){
+    require_(!!s.contacts[op.id],'Unknown contact');
+    require_(op.patch.rev===s.contacts[op.id].rev+1,'Contact revision conflict');
+    Object.assign(s.contacts[op.id],op.patch);
+  }else if(op.type==='activity') s.activities.push(op.record);
+  else if(op.type==='config'){
+    require_(op.config.version===s.cfg.version+1,'Config revision conflict');
+    s.cfg=copy_(op.config);s.versions[s.cfg.version]=copy_(s.cfg);
+  }else if(op.type==='pending'){
+    if(op.value===null)delete s.pending[op.actor];else s.pending[op.actor]=op.value;
+  }else throw new Error('Unknown journal operation');
+}
+function rows_(sheet,width){
+  require_(!!sheet,'Missing sheet');
+  const n=sheet.getLastRow();
+  require_(n<=10001,'Demo event capacity reached');
+  return n<2?[]:sheet.getRange(2,1,n-1,width).getValues().filter(r=>r.some(v=>v!==''));
+}
+function loadCRM_(cfg){
+  const spike=demoLog_(cfg),book=SpreadsheetApp.openById(cfg.sheetId),settings=Object.create(null);
+  rows_(book.getSheetByName('Настройки'),3).forEach(r=>{
+    require_(!Object.prototype.hasOwnProperty.call(settings,r[0]),'Duplicate setting');
+    settings[String(r[0])]=String(r[1]);
+  });
+  const state=initial_(settings,rows_(book.getSheetByName('Клиенты'),7),rows_(book.getSheetByName('Скрипты'),3));
+  const history=book.getSheetByName('История');
+  require_(history&&history.getRange(1,1,1,8).getValues()[0].join('|')===HISTORY_HEADER.join('|'),'Invalid journal header');
+  rows_(history,8).forEach(r=>{
+    const key=String(r[0]),payload=JSON.parse(String(r[6]));
+    require_(/^u:[0-9]+$/.test(key)&&!state.seen.has(key)&&Array.isArray(payload.ops),'Invalid event');
+    payload.ops.forEach(op=>apply_(state,op));state.seen.add(key);
+  });
+  return {state,history,spike};
+}
+function checkCRMConfiguration(){
+  const cfg=config_();assertTestBot_(cfg);
+  const loaded=loadCRM_(cfg);
+  const result={mode:'DEMO',contacts:Object.keys(loaded.state.contacts).length,
+    version:loaded.state.cfg.version,events:loaded.state.seen.size,ready:true};
+  console.log(JSON.stringify(result));return result;
+}
+function parseCRM_(u,staff){
+  if(!u||!Number.isSafeInteger(u.update_id)||u.update_id<0)return null;
+  const cb=u.callback_query,msg=cb?cb.message:u.message,from=cb?cb.from:msg&&msg.from;
+  if(!msg||!msg.chat||msg.chat.type!=='private'||!from||from.is_bot||
+    !Number.isSafeInteger(from.id)||msg.chat.id!==from.id||!staff.includes(String(from.id)))return null;
+  if(cb){
+    if(typeof cb.id!=='string'||!cb.id||cb.id.length>128||typeof cb.data!=='string'||cb.data.length>64)return null;
+    return {id:u.update_id,actor:String(from.id),chat:from.id,kind:'callback',input:cb.data,callback:cb.id};
+  }
+  if(typeof msg.text!=='string'||msg.text.length>1200)return null;
+  return {id:u.update_id,actor:String(from.id),chat:from.id,kind:'message',input:msg.text.trim()};
+}
+function btn_(text,data){return {text,callback_data:data};}
+function inline_(text,rows){return {text,markup:{inline_keyboard:rows}};}
+function menu_(text){return {text,markup:{keyboard:MENU.map(row=>row.map(text=>({text}))),
+  resize_keyboard:true,is_persistent:true}};}
+function prompt_(text){return inline_(text,[[btn_('Отмена','cancel')]]);}
+function stats_(s,d,actor){
+  const a=s.activities.filter(r=>r.day===d&&(!actor||r.actor===actor));
+  const n=k=>new Set(a.filter(r=>k.includes(r.kind)).map(r=>r.id)).size;
+  return {sent:n(['first_sent']),follow:n(['follow_sent']),answers:n(['reply','interest','feedback','referral','objection']),
+    interest:n(['interest']),feedback:n(['feedback']),referral:n(['referral']),closed:n(['closed']),optout:n(['optout'])};
+}
+function mine_(s,a){return Object.values(s.contacts).filter(c=>c.owner===a);}
+function progress_(s,a,d){
+  const n=stats_(s,d,a).sent,q=s.cfg.quota,fill=Math.min(10,Math.floor(n*10/q));
+  return 'Миссия дня · '+s.cfg.campaign+'\n'+'■'.repeat(fill)+'□'.repeat(10-fill)+' '+n+'/'+q+
+    (n>=q?' — миссия выполнена!':' · осталось '+(q-n))+(s.cfg.paused?'\nНовые задания на паузе':'');
+}
+function mission_(s,a,d,detail){
+  const v=stats_(s,d,a);
+  return inline_(progress_(s,a,d)+'\n'+s.cfg.goal+'\n\nОтветы: '+v.answers+
+    ' · Интерес: '+v.interest+' · Отзывы: '+v.feedback+(detail?'\n\n'+detail:''),
+    [[btn_('Продолжить миссию','next')],[btn_('Мои диалоги','dialogs')]]);
+}
+function report_(s,d,staff){
+  const v=stats_(s,d,null),lines=staff.map(id=>{
+    const x=stats_(s,d,id);return id+': '+x.sent+'/'+s.cfg.quota+' · ответы '+x.answers+
+      ' · интерес '+x.interest+' · отзывы '+x.feedback;
+  });
+  return inline_('Отчёт · '+d+' (МСК)\n\nПервичные касания: '+v.sent+'\nПродолжения: '+v.follow+
+    '\nОтветили: '+v.answers+'\nИнтерес: '+v.interest+'\nОтзывы: '+v.feedback+'\nРекомендации: '+v.referral+
+    '\nЗавершено: '+v.closed+'\nНе беспокоить: '+v.optout+'\n\nПо сотрудникам:\n'+lines.join('\n')+
+    '\n\nКасания отмечены вручную. План текущий.',[[btn_('Обновить','report')]]);
+}
+function card_(s,c,a,d,more){
+  const cfg=s.versions[c.version],base='a:'+c.id+':'+c.rev+':',rows=[];
+  let text=progress_(s,a,d)+'\n\n'+c.name+'\n'+STATUS[c.status]+'\n'+cfg.goal;
+  if(['claimed','ready'].includes(c.status)){
+    const script=cfg.templates[c.phase].split('{name}').join(c.name);
+    text+='\n\n'+script+'\n\nДЕМО: имитируйте касание, сообщение клиенту не отправляется.';
+    if(script.length<=256) rows.push([{text:'Копировать скрипт',copy_text:{text:script}}]);
+    rows.push([btn_('Написал / позвонил',base+'sent')]);
+  }
+  if(c.phase!=='first')rows.push([btn_('Есть ответ',base+'reply')]);
+  if(c.status!=='closed')rows.push([btn_('Отложить',base+'skip')]);
+  if(more){
+    if(c.phase!=='first')rows.push([btn_('Есть интерес',base+'interest'),btn_('Получен отзыв',base+'feedback')],
+      [btn_('Сомнения',base+'objection'),btn_('Рекомендация',base+'referral')]);
+    rows.push([btn_('Заметка',base+'note'),btn_('История',base+'history')],
+      [btn_('Завершить',base+'closed')],[btn_('Неверный номер',base+'invalid'),btn_('Не беспокоить',base+'optout')]);
+  }else rows.push([btn_('Другие действия',base+'more')]);
+  return inline_(text,rows);
+}
+function list_(s,a,q,dialog,now,offset){
+  q=q.toLowerCase();
+  const all=Object.values(s.contacts).filter(c=>!['invalid','optout'].includes(c.status)&&
+    (dialog?c.owner===a&&['claimed','ready','waiting'].includes(c.status):
+      (c.owner===a||c.status==='new')&&(!q||c.name.toLowerCase().includes(q)||c.id.includes(q))));
+  const priority=c=>c.status==='claimed'?0:c.status==='ready'?1:c.due&&c.due<=now?2:3;
+  all.sort((a,b)=>priority(a)-priority(b)||a.id.localeCompare(b.id));
+  const rows=all.slice(offset,offset+8).map(c=>[btn_(c.name+' · '+STATUS[c.status],'o:'+c.id+':'+c.rev)]);
+  if(dialog&&offset+8<all.length)rows.push([btn_('Ещё','d:'+(offset+8))]);
+  if(!dialog)rows.push([btn_('Новый поиск','search')]);
+  rows.push([btn_('Миссия дня','next')]);
+  return inline_((dialog?'Мои диалоги':'Клиенты')+' · '+all.length+
+    (!dialog&&all.length>8?'\nПоказаны первые 8. Уточните поиск.':'')+
+    (!all.length?'\nНет доступных клиентов.':''),rows);
+}
+function settings_(s,scripts){
+  const c=s.cfg,keys=scripts?SCRIPTS:['campaign','goal','quota'];
+  const rows=keys.map(k=>[btn_(FIELDS[k],'e:'+c.version+':'+k)]);
+  rows.push(scripts?[btn_('Предыдущие версии','versions')]:
+    [btn_(c.paused?'Возобновить':'Пауза новых заданий','pause:'+c.version)]);
+  return inline_(scripts?'Скрипты · версия '+c.version:'Цели · '+c.campaign+'\n'+c.goal+
+    '\nПлан: '+c.quota+' касаний на сотрудника',rows);
+}
+function plan_(s,event,now,staff){
+  const a=event.actor,d=day_(now),ops=[],input=event.input,p=input.split(':');
+  function emit(op){apply_(s,op);ops.push(op);}
+  function pending(value){emit({type:'pending',actor:a,value});}
+  function clear(){if(s.pending[a])pending(null);}
+  function patch(c,changes){emit({type:'contact',id:c.id,patch:Object.assign({},changes,{rev:c.rev+1})});}
+  function activity(c,kind,note){
+    const record={id:c.id,actor:a,kind,day:d,at:now,version:c.version};
+    if(note)record.note=note;emit({type:'activity',record});
+  }
+  function change(values){emit({type:'config',config:Object.assign(copy_(s.cfg),values,{version:s.cfg.version+1})});}
+  function current(){return mine_(s,a).find(c=>c.status==='claimed');}
+  function canNew(){return !s.cfg.paused&&stats_(s,d,a).sent<s.cfg.quota;}
+  function claim(c){patch(c,{owner:a,status:'claimed',version:c.version||s.cfg.version,due:''});return card_(s,c,a,d,false);}
+  function next(){
+    const c=current();if(c)return card_(s,c,a,d,false);
+    const due=mine_(s,a).filter(c=>c.phase!=='first'&&(c.status==='ready'||
+      (c.status==='waiting'&&c.due&&c.due<=now))).sort((a,b)=>a.due.localeCompare(b.due));
+    if(due.length)return claim(due[0]);
+    if(canNew()){
+      const n=mine_(s,a).find(c=>c.phase==='first'&&c.status==='waiting'&&c.due&&c.due<=now)||
+        Object.values(s.contacts).find(c=>c.status==='new');
+      if(n)return claim(n);
     }
-    SpreadsheetApp.flush();
-    return ack_();
-  } finally { lock.releaseLock(); }
+    const message=s.cfg.paused?'Новые задания приостановлены.':
+      stats_(s,d,a).sent>=s.cfg.quota?'Дневная цель достигнута! Можно продолжить диалоги.':'Нет новых доступных клиентов.';
+    return mission_(s,a,d,message);
+  }
+  function stale(){return menu_('Карточка устарела. Откройте раздел снова.');}
+  function own(id,rev){
+    const c=s.contacts[id];return c&&c.owner===a&&c.rev===Number(rev)&&!['optout','invalid'].includes(c.status)?c:null;
+  }
+  function action(c,k){
+    if(k==='sent'){
+      if(!['claimed','ready'].includes(c.status))return stale();
+      if(c.phase==='first'){
+        if(stats_(s,d,a).sent>=s.cfg.quota)return mission_(s,a,d,'План уже выполнен. Вернитесь к клиенту завтра.');
+        activity(c,'first_sent');patch(c,{status:'waiting',phase:'follow',due:due_(now,s.versions[c.version].followDays)});
+      }else{activity(c,'follow_sent');patch(c,{status:'waiting',phase:'reply',due:''});}
+      return next();
+    }
+    if(k==='skip'){
+      if(!['claimed','ready','waiting'].includes(c.status))return stale();
+      activity(c,k);patch(c,{status:'waiting',due:due_(now,1)});return next();
+    }
+    if(['reply','interest','feedback','referral','objection'].includes(k)){
+      if(c.phase==='first')return stale();
+      activity(c,k);
+      if(k==='referral'){patch(c,{status:'closed',due:''});return next();}
+      patch(c,{status:'ready',phase:k==='feedback'?'referral':k==='objection'?'clarify':'reply',due:now});
+      return card_(s,c,a,d,false);
+    }
+    if(['closed','invalid','optout'].includes(k)){
+      activity(c,k);patch(c,{status:k,due:''});return next();
+    }
+    return stale();
+  }
+  let r;
+  const isMenu=MENU.some(row=>row.includes(input));
+  if(event.kind==='message'&&!isMenu&&!['/start','/ping','Отмена'].includes(input)&&s.pending[a]){
+    const x=s.pending[a];
+    if(x.kind==='search'){clear();r=list_(s,a,input,false,now,0);}
+    else if(x.kind==='note'){
+      const c=own(x.id,x.rev);
+      if(!c){clear();r=stale();}
+      else if(!input||input.length>240)r=prompt_('Введите 1–240 символов.');
+      else{activity(c,'note',input);patch(c,{});clear();r=card_(s,c,a,d,false);}
+    }else if(x.kind==='edit'){
+      const k=x.field,max=k==='campaign'?80:k==='goal'?240:600;
+      if(x.version!==s.cfg.version){clear();r=stale();}
+      else if(!input||input.length>max||(k==='quota'&&(!/^[1-9][0-9]?$/.test(input)||Number(input)>50))){
+        r=prompt_(k==='quota'?'Введите число 1–50.':'Введите текст (до '+max+' символов).');
+      }else{
+        const values={};
+        if(SCRIPTS.includes(k))values.templates=Object.assign({},s.cfg.templates,{[k]:input});
+        else values[k]=k==='quota'?Number(input):input;
+        change(values);clear();r=settings_(s,SCRIPTS.includes(k));
+        r.text='Сохранено. Новые клиенты используют новую версию.\n\n'+r.text;
+      }
+    }else{clear();r=stale();}
+  }else{
+    clear();
+    if(input==='/start')r=menu_('Мастерская · CRM-LITE\n'+progress_(s,a,d)+'\nВыберите «Миссия дня».');
+    else if(input==='/ping')r=menu_('CRM-LITE GAS · связь работает');
+    else if(input==='Миссия дня'||input==='next')r=next();
+    else if(input==='Мои диалоги'||input==='dialogs'||p[0]==='d'){
+      const offset=p[0]==='d'?Number(p[1]):0;
+      r=list_(s,a,'',true,now,Number.isInteger(offset)&&offset>=0?offset:0);
+    }else if(input==='Клиенты'||input==='search'){pending({kind:'search'});r=prompt_('Введите имя клиента или ID.');}
+    else if(input==='Скрипты')r=settings_(s,true);
+    else if(input==='Цели')r=settings_(s,false);
+    else if(input==='Отчёт'||input==='report')r=report_(s,d,staff);
+    else if(input==='Отмена'||input==='cancel')r=menu_('Отменено.');
+    else if(event.kind==='callback'&&p[0]==='o'){
+      const c=s.contacts[p[1]];
+      if(!c||c.rev!==Number(p[2]))r=stale();
+      else if(c.status==='new'){
+        const active=current();r=active?card_(s,active,a,d,false):canNew()?claim(c):mission_(s,a,d,'Новые задания недоступны.');
+      }else r=own(c.id,c.rev)?card_(s,c,a,d,false):stale();
+    }else if(event.kind==='callback'&&p[0]==='a'){
+      const c=own(p[1],p[2]),k=p[3];
+      if(!c)r=stale();
+      else if(k==='more')r=card_(s,c,a,d,true);
+      else if(k==='note'){pending({kind:'note',id:c.id,rev:c.rev});r=prompt_('Краткая заметка по клиенту, до 240 символов.');}
+      else if(k==='history'){
+        const history=s.activities.filter(x=>x.id===c.id).slice(-10).reverse()
+          .map(x=>x.day+' · '+ACTION[x.kind]+(x.note?' · '+x.note:''));
+        r=inline_(c.name+'\nИстория\n'+(history.join('\n')||'Пока нет касаний.'),[[btn_('К карточке','o:'+c.id+':'+c.rev)]]);
+      }else r=action(c,k);
+    }else if(event.kind==='callback'&&p[0]==='e'){
+      const k=p[2];
+      if(Number(p[1])!==s.cfg.version||!Object.prototype.hasOwnProperty.call(FIELDS,k))r=stale();
+      else{
+        const value=SCRIPTS.includes(k)?s.cfg.templates[k]:s.cfg[k];
+        pending({kind:'edit',field:k,version:s.cfg.version});
+        r=prompt_(FIELDS[k]+'\nСейчас:\n'+value+'\n\nВведите новое значение.');
+      }
+    }else if(event.kind==='callback'&&input==='versions'){
+      const versions=Object.keys(s.versions).map(Number).sort((a,b)=>b-a).slice(0,8);
+      r=inline_('Выберите версию скриптов для новых клиентов.',versions.map(v=>[btn_('Версия '+v,'v:'+s.cfg.version+':'+v)]));
+    }else if(event.kind==='callback'&&p[0]==='v'){
+      const v=s.versions[Number(p[2])];
+      if(Number(p[1])!==s.cfg.version||!v)r=stale();else{change({templates:copy_(v.templates)});r=settings_(s,true);}
+    }else if(event.kind==='callback'&&p[0]==='pause'){
+      if(Number(p[1])!==s.cfg.version)r=stale();else{change({paused:!s.cfg.paused});r=settings_(s,false);}
+    }else if(input==='spike:ping')r={text:'',markup:null};
+    else r=menu_('Выберите действие в меню.');
+  }
+  return {ops,response:r};
+}
+function doPost(e){
+  let cfg;try{cfg=config_();}catch(_){return ack_();}
+  if(!authorizedRequest_(e,cfg.secret)||!e.postData||typeof e.postData.contents!=='string'||
+    e.postData.contents.length>65536)return ack_();
+  let u;try{u=JSON.parse(e.postData.contents);}catch(_){return ack_();}
+  const event=parseCRM_(u,cfg.staff);if(!event)return ack_();
+  const lock=LockService.getScriptLock();
+  if(!lock.tryLock(5000))throw new Error('CRM busy');
+  let history,row,response;
+  try{
+    const loaded=loadCRM_(cfg),s=loaded.state;history=loaded.history;
+    const id='u:'+event.id;
+    if(s.seen.has(id)||rows_(loaded.spike,4).some(r=>String(r[0])===String(event.id)))return ack_();
+    const now=new Date().toISOString(),plan=plan_(s,event,now,cfg.staff);
+    response=plan.response;
+    const activity=plan.ops.find(x=>x.type==='activity'),change=plan.ops.find(x=>x.type==='contact');
+    const kind=activity?activity.record.kind:change?'claim':plan.ops.some(x=>x.type==='config')?'config':'view';
+    const contact=activity?activity.record.id:change?change.id:'';
+    const payload=JSON.stringify({ops:plan.ops});
+    require_(payload.length<45000,'Event too large');
+    history.appendRow([id,now,'tg:'+event.actor,contact,kind,s.cfg.version,payload,'RECEIVED']);
+    SpreadsheetApp.flush();row=history.getLastRow();
+  }finally{lock.releaseLock();}
+  let delivered=true;
+  if(event.kind==='callback'){
+    try{telegram_(cfg,'answerCallbackQuery',{callback_query_id:event.callback});}catch(_){delivered=false;}
+  }
+  if(response.text){
+    try{telegram_(cfg,'sendMessage',{chat_id:event.chat,text:response.text.slice(0,4000),
+      reply_markup:response.markup||undefined,protect_content:true});}catch(_){delivered=false;}
+  }
+  history.getRange(row,8).setValue(delivered?'OK':'SEND_FAILED');SpreadsheetApp.flush();
+  return ack_();
+}
+function selfTestCRM(){
+  const settings={mode:'DEMO',storage:'event_log_v1',daily_goal:'2',follow_days:'3',campaign:'Test',goal:'Feedback'};
+  const contacts=Array.from({length:5},(_,i)=>['demo-0'+(i+1),'Демо '+(i+1),'','new','',0,'']);
+  const scripts=SCRIPTS.map(k=>[k,1,k+' {name}']);
+  const s=initial_(settings,contacts,scripts),staff=['101','202'],journal=[],now='2026-12-08T08:00:00.000Z';
+  let passed=0;
+  function check(v,label){require_(v,'Test failed: '+label);passed++;}
+  function run(actor,input,kind='callback',at=now){
+    const p=plan_(s,{actor,input,kind},at,staff);journal.push(p.ops);return p.response;
+  }
+  function b(c,k){return 'a:'+c.id+':'+c.rev+':'+k;}
+  check(day_('2026-12-08T21:00:00.000Z')==='2026-12-09','Moscow day');
+  run('101','next');const a=s.contacts['demo-01'];check(a.owner==='101'&&a.status==='claimed','claim');
+  run('202','next');const z=s.contacts['demo-02'];check(z.owner==='202'&&z.status==='claimed','distinct staff');
+  run('202',b(a,'sent'));check(a.status==='claimed','ownership');
+  run('101',b(a,'reply'));check(a.phase==='first','no pre-send reply');
+  const old=b(a,'sent');run('101',old);check(a.status==='waiting'&&a.phase==='follow','first sent');
+  check(stats_(s,day_(now),'101').sent===1,'progress');
+  const count=s.activities.length;run('101',old);check(s.activities.length===count,'stale callback');
+  const c=s.contacts['demo-03'];check(c.owner==='101'&&c.status==='claimed','auto next');
+  run('101',b(c,'sent'));check(stats_(s,day_(now),'101').sent===2,'mission complete');
+  check(!mine_(s,'101').some(x=>x.status==='claimed'),'quota');
+  run('101',b(a,'reply'));check(a.status==='ready','late reply');
+  run('101',b(a,'feedback'));check(a.phase==='referral','referral script');
+  run('101',b(a,'note'));run('101','Synthetic note','message');check(s.activities.some(x=>x.note==='Synthetic note'),'note');
+  run('101',b(a,'sent'));check(stats_(s,day_(now),'101').sent===2,'no inflated progress');
+  run('101',b(a,'optout'));check(a.status==='optout','optout');
+  run('101',b(a,'reply'));check(a.status==='optout','blocked reopen');
+  run('202','e:1:first');run('202','Updated {name}','message');check(s.cfg.version===2&&s.cfg.templates.first==='Updated {name}','edit');
+  check(s.versions[z.version].templates.first==='first {name}','pinned script');
+  run('101','e:1:quota');check(!s.pending['101'],'stale edit');
+  run('101','e:2:quota');run('101','3','message');check(s.cfg.quota===3,'edit quota');
+  run('101','next');check(s.contacts['demo-04'].owner==='101','raised quota');
+  run('202','pause:3');check(s.cfg.paused,'pause');
+  run('202',b(z,'sent'));check(!mine_(s,'202').some(x=>x.status==='claimed'),'pause new');
+  const report=run('101','report').text;check(report.includes('Первичные касания: 3')&&report===run('202','report').text,'shared report');
+  const replay=initial_(settings,contacts,scripts);journal.flat().forEach(op=>apply_(replay,op));
+  check(JSON.stringify(replay.contacts)===JSON.stringify(s.contacts)&&JSON.stringify(replay.activities)===JSON.stringify(s.activities)&&
+    JSON.stringify(replay.cfg)===JSON.stringify(s.cfg),'journal replay');
+  const fake={update_id:1,message:{text:'/start',from:{id:101},chat:{id:101,type:'private'}}};
+  check(!!parseCRM_(fake,staff)&&!parseCRM_(fake,['999']),'allowlist');
+  check(!parseCRM_({...fake,message:{...fake.message,chat:{id:101,type:'group'}}},staff),'private');
+  check(!parseCRM_({...fake,update_id:-1},staff),'valid update id');
+  let denied=false;try{initial_(settings,[['demo-01','Демо 1','70000000000','new','',0,'']],scripts);}catch(_){denied=true;}
+  check(denied,'no real destination');
+  console.log(JSON.stringify({passed,liveNetwork:false}));return {passed,liveNetwork:false};
 }
 
 function selfTestSpike() {

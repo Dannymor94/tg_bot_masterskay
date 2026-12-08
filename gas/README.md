@@ -54,3 +54,11 @@ path and query (no contact messages). `diagnoseWebhook` reports sanitized
 status and the last error timestamp; old errors can persist after recovery.
 If 401 persists at root, check explicit anonymous manifest and public access;
 if not resolvable, consider authenticated polling or a relay after review.
+
+## GAS-02 / V0.3 — synthetic CRM pilot
+
+Reuse existing script properties and existing working query-parameter webhook. Replace Code.gs, run selfTestCRM and checkCRMConfiguration, then edit the existing web app deployment to a new version. Do not register another webhook. Send /start privately. Previously journaled transport-spike updates are ignored. No automatic customer sends.
+
+Workbook seed Settings: storage=event_log_v1, mode=DEMO, follow_days=3. History A:H exact schema. Contacts only demo IDs, names beginning Демо, blank phones, initial new state. Seed settings and scripts are immutable during pilot; edits via Telegram are versioned in History. Do not manually edit/sort the history or change seed records. The journal is authoritative and reports are calculated live; seed cells are not a current-state view. Capacity is 10,000 rows per journal, then fail closed. One lock serializes read/plan/append; one journal row contains the entire state transition. Duplicate update IDs and stale revisions cannot repeat a mutation. On failed reply, reopen the menu; no automatic retry of ambiguous Telegram sends. Staff metrics are manual, distinct, Moscow day. All allowlisted staff have equal privileges. Copy-text buttons require Telegram support; synthetic cards never provide live destinations.
+
+Pure tests validate planner/replay only, not the live Telegram UI or spreadsheet integration. Independent review, synthetic walkthrough, backup/restore and live delivery checks remain required. Do not import real client data.
