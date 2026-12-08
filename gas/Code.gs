@@ -953,6 +953,7 @@ function doPost(e){
   if(!authorizedRequest_(e,cfg.secret)||!e.postData||typeof e.postData.contents!=='string'||
     e.postData.contents.length>65536)return ack_();
   let u;try{u=JSON.parse(e.postData.contents);}catch(_){return ack_();}
+  if(u&&u.widget_query)return wsHandle_(cfg,u.widget_query);
   const event=parseCRM_(u,cfg.staff);if(!event)return ack_();
   const lock=LockService.getScriptLock();
   if(!lock.tryLock(5000))throw new Error('CRM busy');
@@ -1256,4 +1257,97 @@ function selfTestSpike() {
     if (authorizedRequest_(event, 'test') !== expected) throw new Error('Auth test failed: ' + index);
   });
   return { passed: cases.length + auth.length, liveNetwork: false };
+}
+
+// V0.8 synthetic experiment, no CRM mutations.
+const WS_LABELS=["Разговор состоялся","Нет ответа на звонок","Есть интерес","Запись оформлена","Получен отзыв","Сомнения","Не сейчас","Рекомендация"];
+const WS_BODY="<style>body{margin:0;padding:10px;font:15px sans-serif;color:var(--tg-theme-text-color,#fff)}.grid{display:grid;grid-template-columns:1fr 1fr;gap:6px}button{border:0;border-radius:8px;padding:12px 5px;font:inherit;color:var(--tg-theme-text-color,#fff);background:var(--tg-theme-secondary-bg-color,#283849)}button.on{background:#34773b;color:#fff}#ok{width:100%;margin-top:8px;background:#276c9c;color:white}#hint{margin:8px 0;font-size:13px}</style><b>Как прошло общение? · ДЕМО</b><p id=\"hint\"></p><div class=\"grid\"><button id=\"b0\">Разговор состоялся</button><button id=\"b1\">Нет ответа на звонок</button><button id=\"b2\">Есть интерес</button><button id=\"b3\">Запись оформлена</button><button id=\"b4\">Получен отзыв</button><button id=\"b5\">Сомнения</button><button id=\"b6\">Не сейчас</button><button id=\"b7\">Рекомендация</button></div><button id=\"ok\">Подтвердить</button>";
+const WS_UI="var mask=0,sent=0,done=false,busy=false;\ntry{var v=JSON.parse(localStorage.getItem('ws')||'{}');mask=v.mask|0;sent=v.sent|0;done=v.done===true}catch(e){}\nfunction store(){try{localStorage.setItem('ws',JSON.stringify({mask:mask,sent:sent,done:done}))}catch(e){}}\nfunction draw(message){for(var i=0;i<8;i++){var b=document.getElementById('b'+i),on=!!(mask&(1<<i));b.className=on?'on':'';b.textContent=(on?'✓ ':'')+labels[i];b.disabled=busy||done||!!sent}\nvar ok=document.getElementById('ok');ok.disabled=busy||done||!mask;ok.textContent=done?'Сохранено':busy?'Сохраняем…':sent?'Повторить подтверждение':'Подтвердить';\ndocument.getElementById('hint').textContent=message||(done?'Тестовый результат сохранён':sent?'Повторите тот же запрос для проверки результата':'Выберите один или несколько вариантов');}\nfunction choose(i){if(busy||done||sent)return;var bit=1<<i;if(mask&bit)mask&=~bit;else if(i===1)mask=2;else{mask&=~2;if(i===3)mask&=~64;if(i===6)mask&=~8;mask|=bit}store();draw()}\nfor(var i=0;i<8;i++){(function(n){document.getElementById('b'+n).addEventListener('click',function(){choose(n)})})(i)}\ndocument.getElementById('ok').addEventListener('click',function(){if(busy||done||!mask)return;sent=mask;store();busy=true;draw();\ntry{TelegramWidget.request('w8:'+nonce+':'+sent).then(function(a){busy=false;if(a.result==='OK'){done=true;store();draw()}else if(a.result==='REJECT'){draw('Сеанс устарел. Откройте новый тест.');document.getElementById('ok').disabled=true}else draw('Ответ не подтверждён. Повторите запрос.')},function(){busy=false;draw('Нет подтверждения. Повторите запрос.')})}catch(e){busy=false;draw('Запрос недоступен. Используйте обычное меню.')}});\ndraw();TelegramWidget.ready();";
+
+function wsValidMask_(m){return Number.isInteger(m)&&m>0&&m<256&&(!(m&2)||m===2)&&!((m&8)&&(m&64));}
+function wsHtml_(nonce){
+  if(!/^[a-f0-9]{32}$/.test(nonce))throw Error('Invalid experiment ID');
+  return WS_BODY+'<script>var nonce='+JSON.stringify(nonce)+',labels='+JSON.stringify(WS_LABELS)+';'+WS_UI+'</script>';
+}
+function wsAccept_(q,session,staff,now){
+  if(!q||!session||!q.from||q.from.is_bot||!q.chat||q.chat.type!=='private'||
+    !Number.isSafeInteger(q.from.id)||q.chat.id!==q.from.id||!staff.includes(String(q.from.id))||
+    String(q.from.id)!==session.actor||q.message_id!==session.messageId||
+    q.inline_message_id||q.widget_id||!q.type||q.type.type!=='data'||typeof q.data!=='string')return null;
+  const m=/^w8:([a-f0-9]{32}):([1-9][0-9]{0,2})$/.exec(q.data);
+  if(!m||m[1]!==session.nonce||!wsValidMask_(Number(m[2]))||now>session.expires)return null;
+  const mask=Number(m[2]);
+  if(session.mask!==null)return {answer:session.mask===mask?'OK':'REJECT',write:false};
+  return {answer:'OK',write:true,mask};
+}
+function wsEnabled_(){return PropertiesService.getScriptProperties().getProperty('CRM_WIDGET_SPIKE')==='yes';}
+function wsHandle_(cfg,q){
+  if(!wsEnabled_()||!q||!q.from||!cfg.admins.includes(String(q.from.id)))return ack_();
+  if(typeof q.id!=='string'||!q.id||q.id.length>128)return ack_();
+  const lock=LockService.getScriptLock();if(!lock.tryLock(5000))throw Error('Experiment busy');
+  let result;
+  try{
+    const p=PropertiesService.getScriptProperties(),key='WS8_'+q.from.id;
+    const session=JSON.parse(p.getProperty(key)||'null');
+    result=wsAccept_(q,session,cfg.admins,Date.now());
+    if(result&&result.write){session.mask=result.mask;p.setProperty(key,JSON.stringify(session));}
+  }finally{lock.releaseLock();}
+  telegram_(cfg,'answerWidgetQuery',{widget_query_id:q.id,data:result?result.answer:'REJECT'});
+  return ack_();
+}
+function enableWidgetSpike(){
+  const cfg=config_();demoLog_(cfg);assertTestBot_(cfg);
+  const info=telegram_(cfg,'getWebhookInfo');
+  if(info.url!==webhookTarget_(cfg)||cfg.admins.length!==1)throw Error('Require existing demo webhook and exactly one admin');
+  telegram_(cfg,'setWebhook',{url:webhookTarget_(cfg),allowed_updates:['message','callback_query','widget_query'],max_connections:1,drop_pending_updates:false});
+  PropertiesService.getScriptProperties().setProperty('CRM_WIDGET_SPIKE','yes');
+  console.log('Widget experiment enabled');
+}
+function sendWidgetSpike(){
+  const cfg=config_();demoLog_(cfg);assertTestBot_(cfg);
+  if(!wsEnabled_()||cfg.admins.length!==1)throw Error('Enable widget experiment first');
+  const actor=cfg.admins[0],nonce=Utilities.getUuid().replace(/-/g,'').toLowerCase();
+  const lock=LockService.getScriptLock();if(!lock.tryLock(5000))throw Error('Experiment busy');
+  try{
+    const msg=telegram_(cfg,'sendWidget',{chat_id:Number(actor),html:wsHtml_(nonce),allow_queries:true,caption:'Тест скорости · без записи в CRM. Если виджет не отображается, используйте обычное меню.'});
+    if(!msg||!Number.isSafeInteger(msg.message_id))throw Error('Missing widget message ID');
+    PropertiesService.getScriptProperties().setProperty('WS8_'+actor,JSON.stringify({actor,nonce,messageId:msg.message_id,expires:Date.now()+3600000,mask:null}));
+  }finally{lock.releaseLock();}
+  console.log('Synthetic widget sent');
+}
+function inspectWidgetSpike(){
+  const cfg=config_(),p=PropertiesService.getScriptProperties();
+  if(cfg.admins.length!==1)throw Error('Require one admin');
+  const s=JSON.parse(p.getProperty('WS8_'+cfg.admins[0])||'null');
+  const r={enabled:wsEnabled_(),session:!!s,confirmed:!!s&&s.mask!==null,selected:s&&s.mask!==null?WS_LABELS.filter((_,i)=>s.mask&(1<<i)).length:0};
+  console.log(JSON.stringify(r));return r;
+}
+function disableWidgetSpike(){
+  const cfg=config_();demoLog_(cfg);assertTestBot_(cfg);
+  const info=telegram_(cfg,'getWebhookInfo');
+  if(info.url!==webhookTarget_(cfg))throw Error('Refusing unrelated webhook');
+  telegram_(cfg,'setWebhook',{url:webhookTarget_(cfg),allowed_updates:['message','callback_query'],max_connections:1,drop_pending_updates:false});
+  const p=PropertiesService.getScriptProperties();p.deleteProperty('CRM_WIDGET_SPIKE');cfg.admins.forEach(a=>p.deleteProperty('WS8_'+a));
+}
+function selfTestWidgetSpike(){
+  let passed=0;function check(v){if(!v)throw Error('Widget test '+passed);passed++}
+  const nonce='a'.repeat(32),s={actor:'101',nonce,messageId:50,expires:2000,mask:null};
+  const q={id:'q',from:{id:101},chat:{id:101,type:'private'},message_id:50,type:{type:'data'},data:'w8:'+nonce+':21'};
+  check(wsAccept_(q,s,['101'],1000).write);
+  check(wsAccept_(q,{...s,mask:21},['101'],1000).write===false);
+  check(wsAccept_(q,{...s,mask:21},['101'],1000).answer==='OK');
+  check(wsAccept_({...q,data:'w8:'+nonce+':5'},{...s,mask:21},['101'],1000).answer==='REJECT');
+  check(!wsAccept_(q,s,['202'],1000));check(!wsAccept_(q,s,['101'],2001));
+  check(!wsAccept_({...q,message_id:51},s,['101'],1000));
+  check(!wsAccept_({...q,chat:{id:101,type:'group'}},s,['101'],1000));
+  check(!wsAccept_({...q,type:{type:'sign_data'}},s,['101'],1000));
+  check(!wsAccept_({...q,widget_id:'shared'},s,['101'],1000));
+  check(!wsAccept_({...q,data:'w8:'+nonce+':3'},s,['101'],1000));
+  check(!wsAccept_({...q,data:'w8:'+nonce+':72'},s,['101'],1000));
+  check(!wsAccept_({...q,data:'w8:'+nonce+':256'},s,['101'],1000));
+  check(!wsAccept_({...q,data:'w8:'+nonce+':0'},s,['101'],1000));
+  check(!wsAccept_({...q,data:'w8:'+('b'.repeat(32))+':21'},s,['101'],1000));
+  check(!wsValidMask_(255));check(wsValidMask_(21));check(wsValidMask_(2));
+  check(wsHtml_(nonce).length<12000);
+  console.log(JSON.stringify({passed,liveNetwork:false}));return {passed,liveNetwork:false};
 }
