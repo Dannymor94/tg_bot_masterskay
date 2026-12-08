@@ -10,3 +10,7 @@ Base ded2b3561b860edf5e9aac4832f842463828dd5d. Isolated synthetic experiment, no
 
 ## Offline evidence
 CRM 123, webhook 14, widget server 19, simulated DOM 8 checks passed. Four selected outcomes require zero requests until confirmation; duplicate in-flight click does not send second request. No live network calls. Actual compressed size and Telegram client support still need measurement. Do not merge until independent review and live experiment.
+
+## Measurement preflight
+
+The synthetic widget displays client-observed confirmation round-trip milliseconds and number of request attempts, persisted in local device storage. This measures the confirmation request, not network-free toggle rendering. UI tests now 11; simulated 250 ms delay is a fixture, not a live benchmark. UTF-8 HTML size 3500 bytes, below the 4096-byte compressed ceiling even before compression (actual Telegram validation still required). Fresh demo workbook backup contains 48 events. Normal branch unchanged. No live execution by connector: owner must use Apps Script editor.
