@@ -211,7 +211,7 @@ function ack_() {
   return HtmlService.createHtmlOutput('OK');
 }
 
-// CRM-LITE GAS V0.6.1. Synthetic pilot only. Event journal is authoritative.
+// CRM-LITE GAS V0.7. Synthetic pilot only. Event journal is authoritative.
 const MENU = [['Продолжить общение'],['Найти клиента'],['Клиенты','Отчёт']];
 const ALIASES = {'Продолжить общение':'next','Найти клиента':'search','🔎 Найти клиента':'search','▶ Начать общение':'startday','Начать общение':'startday','Миссия дня':'startday',
   '👥 Клиенты':'clients','Клиенты':'clients','📊 Отчёт':'report','Отчёт':'report',
@@ -264,7 +264,7 @@ function initial_(settings,contacts,scripts) {
     paused:false,templates};
   require_(cfg.campaign.length>0&&cfg.campaign.length<=80&&cfg.goal.length>0&&cfg.goal.length<=240,'Invalid goal');
   const state={cfg,versions:{1:copy_(cfg)},contacts:Object.create(null),pending:Object.create(null),
-    activities:[],seen:new Set(),plans:Object.create(null)};
+    activities:[],seen:new Set(),plans:Object.create(null),undo:Object.create(null)};
   contacts.forEach(r=>{
     const id=str_(r[0]),name=str_(r[1]);
     require_(/^demo-[0-9]{2,6}$/.test(id)&&name.startsWith('Демо ')&&name.length<=80&&
@@ -283,6 +283,12 @@ function apply_(s,op) {
   else if(op.type==='plan_extend'){
     const p=s.plans[op.key];require_(p&&s.contacts[op.id]&&!p.ids.includes(op.id),'Invalid plan extension');
     p.ids.push(op.id);
+  }else if(op.type==='undo_set'){
+    if(op.value===null)delete s.undo[op.actor];else s.undo[op.actor]=copy_(op.value);
+  }else if(op.type==='undo_activity'){
+    const matches=s.activities.filter(r=>r.actionKey===op.key&&r.actor===op.actor);
+    require_(matches.length===op.count&&matches.length>0,'Undo event mismatch');
+    s.activities=s.activities.filter(r=>!(r.actionKey===op.key&&r.actor===op.actor));
   }else if(op.type==='activity') s.activities.push(op.record);
   else if(op.type==='config'){
     require_(op.config.version===s.cfg.version+1,'Config revision conflict');
@@ -419,6 +425,23 @@ function report_(s,d,staff){
     '\nЗаписались: '+v.booked+'\nНе дозвонились: '+v.missed+'\nЗавершено: '+v.closed+'\nНе беспокоить: '+v.optout+'\n\nПо сотрудникам:\n'+lines.join('\n')+
     '\n\nКасания отмечены вручную. План зафиксирован на день.',[[btn_('Обновить','report')]]);
 }
+function html_(v){return String(v).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');}
+function cardFormat_(text,name){
+  return html_(text).replace(html_(name),'<b>'+html_(name)+'</b>')
+    .replace(/\n(Первое касание|Ответ клиенту|Повторное касание|Рекомендации|Ответ на сомнения)\n/g,'\n<b>$1</b>\n');
+}
+function channelLinks_(c,script,mode){
+  if(mode!=='LIVE'||c.eligible!==true||!['claimed','ready'].includes(c.status)||
+     !/^\+[1-9]\d{7,14}$/.test(c.phone))return [];
+  const n=c.phone.slice(1);
+  const links=[{text:'WhatsApp',url:'https://wa.me/'+n+(script?'?text='+encodeURIComponent(script):'')}];
+  if(c.telegram&&/^@?[A-Za-z][A-Za-z0-9_]{4,31}$/.test(c.telegram))
+    links.push({text:'Telegram',url:'https://t.me/'+c.telegram.replace(/^@/,'')});
+  else links.push({text:'Telegram',url:'https://t.me/+'+n});
+  if(c.maxUrl&&/^https:\/\/max\.ru\/[A-Za-z0-9_+/-]+$/.test(c.maxUrl))
+    links.push({text:'MAX',url:c.maxUrl});
+  return links;
+}
 function copyButton_(label,value,style){
   const button={text:label,copy_text:{text:value}};
   if(style)button.style=style;
@@ -432,13 +455,13 @@ function card_(s,c,a,d,more){
   const last=records.slice().reverse().find(x=>x.kind!=='note');
   const note=records.slice().reverse().find(x=>x.kind==='note');
   let text=c.fullName+'\n'+(blocked?'Контакт исключён':c.phone||'Телефон отсутствует')+
-    '\n'+displayStage_(s,c)+' · '+STATUS[c.status]+
+    '\n'+displayStage_(s,c)+
     (last?'\nПоследнее: '+(ACTION[last.kind]||last.kind)+' · '+last.day:'\nКасаний пока нет')+
     (note?'\nЗаметка: '+note.note:'')+(c.due?'\nСледующее касание: '+day_(c.due):'')+(c.channel?'\nКанал: '+c.channel:'');
   if(canSend&&!blocked){
     const script=cfg.templates[c.phase].split('{name}').join(c.firstName);
     text+='\n\n'+FIELDS[c.phase]+'\n'+script;
-    if(script.length<=256)rows.push([copyButton_('📋 Текст',script,'primary')]);
+    if(script.length<=256)rows.push([copyButton_('📋 Копировать текст',script,'primary')]);
     else text+='\nДлинный текст: скопируйте вручную.';
   }
   if(!blocked){
@@ -447,10 +470,11 @@ function card_(s,c,a,d,more){
     rows.push(copies);
     // Demo numbers are fictional and must never be used for outgoing requests.
     text+='\n\nДЕМО · вымышленный номер.';
-    if(own&&c.phone)rows.push([btn_('💬 Способы связи',base+'channels')]);
+    if(own&&c.phone)rows.push([btn_('📞 Связаться',base+'channels')]);
   }
   if(canSend)rows.push([btn_('✓ Отправлено',base+'sent','success'),btn_('Итог разговора',base+'outcome','primary')]);
   if(own&&c.phase!=='first'&&!blocked&&!canSend)rows.push([btn_('💬 Есть ответ',base+'outcome','primary')]);
+  if(own&&c.status==='waiting')rows.push([btn_('Продолжить разговор',base+'resume','primary')]);
   if(c.status==='queued'&&own)rows.push([btn_('Взять в работу',base+'take','primary')]);
   if(c.status==='new'){text+='\nСвободный клиент.';rows.push([btn_('Начать общение','a:'+c.id+':'+c.rev+':take','primary')]);}
   if(own&&!blocked){
@@ -458,7 +482,7 @@ function card_(s,c,a,d,more){
       if(c.phase!=='first')rows.push([btn_('Есть интерес',base+'interest'),btn_('Получен отзыв',base+'feedback')],
         [btn_('Сомнения',base+'objection'),btn_('Рекомендация',base+'referral')]);
       rows.push([btn_('Заметка',base+'note'),btn_('История',base+'history')],
-        [btn_('Завершить',base+'closed'),btn_('Актуальная фраза',base+'refresh')],[btn_('Неверный номер',base+'invalid','danger'),
+        [btn_('Когда связаться?',base+'schedule'),btn_('Актуальная фраза',base+'refresh')],[btn_('Завершить',base+'closed')],[btn_('Неверный номер',base+'invalid','danger'),
         btn_('Не беспокоить',base+'optout','danger')],[btn_('Свернуть',base+'less')]);
     }else{
       const quick=[];
@@ -469,7 +493,7 @@ function card_(s,c,a,d,more){
   text+='\n\n🌿 '+(i>=0?'Клиент '+(i+1)+'/'+p.ids.length+' · ':'')+
     progress_(s,a,d).split('\n')[0].replace(/^🌿 /,'');
   rows.push([btn_('↩ Сегодня','startday')]);
-  return inline_(text,rows);
+  const result=inline_(text,rows);result.cardName=c.fullName;return result;
 }
 function clientHub_(s,a){
   const all=contactScope_(s,a);
@@ -541,8 +565,10 @@ function plan_(s,event,now,staff,admins){
   function pending(value){emit({type:'pending',actor:a,value});}
   function clear(){if(s.pending[a])pending(null);}
   function patch(c,changes){emit({type:'contact',id:c.id,patch:Object.assign({},changes,{rev:c.rev+1})});}
+  let actionKey='';
   function activity(c,kind,note){
     const record={id:c.id,actor:a,kind,day:d,at:now,version:c.version};
+    if(actionKey)record.actionKey=actionKey;
     if(c.channel)record.preferredChannel=c.channel;
     if(note)record.note=note;emit({type:'activity',record});
   }
@@ -595,7 +621,7 @@ function plan_(s,event,now,staff,admins){
   function own(id,rev){
     const c=s.contacts[id];return c&&c.owner===a&&c.rev===Number(rev)&&!['optout','invalid'].includes(c.status)?c:null;
   }
-  function action(c,k){
+  function actionCore(c,k){
     if(k==='sent'){
       if(!['claimed','ready'].includes(c.status))return stale();
       if(c.phase==='first'){
@@ -632,6 +658,42 @@ function plan_(s,event,now,staff,admins){
     }
     return stale();
   }
+  function action(c,k){
+    const reversible=['sent','skip','call_missed','reply','interest','feedback','referral','objection','talked','booked','not_now','closed'];
+    const before=copy_(c),start=ops.length;
+    actionKey=a+':'+c.id+':'+c.rev;
+    const result=actionCore(c,k);
+    const count=ops.slice(start).filter(op=>op.type==='activity'&&op.record.actionKey===actionKey).length;
+    if(count&&reversible.includes(k)){
+      emit({type:'undo_set',actor:a,value:{key:actionKey,id:c.id,before,rev:c.rev,count,at:now}});
+      if(result.markup&&result.markup.inline_keyboard)
+        result.markup.inline_keyboard.push([btn_('↶ Отменить отметку','undo:'+actionKey)]);
+    }else if(count){emit({type:'undo_set',actor:a,value:null});}
+    actionKey='';
+    return result;
+  }
+  function undo(key){
+    const u=s.undo[a],c=u&&s.contacts[u.id];
+    if(!u||u.key!==key||!c||c.owner!==a||c.rev!==u.rev||
+      Date.parse(now)-Date.parse(u.at)>600000||Date.parse(now)<Date.parse(u.at)||
+      ['optout','invalid'].includes(c.status))
+      return inline_('Отмена недоступна: прошло более 10 минут или карточка изменилась.',
+        [[btn_('Продолжить','next')]]);
+    if(u.before.status==='claimed'){
+      const active=current();
+      if(active&&active.id!==c.id)patch(active,{status:active.phase==='first'?'queued':'ready',
+        due:active.phase==='first'?'':now});
+    }
+    const restored=copy_(u.before);
+    delete restored.rev;
+    patch(c,restored);
+    emit({type:'undo_activity',actor:a,key:u.key,count:u.count});
+    emit({type:'undo_set',actor:a,value:null});
+    const result=card_(s,c,a,d,false);
+    result.text='Отметка отменена. Реальное сообщение или звонок не отменяется.\n\n'+result.text;
+    result.callbackNotice='Отметка отменена';
+    return result;
+  }
   let r;
   const isMenu=!!alias||adminCommand||input==='home';
   if(!admin&&(adminCommand||(s.pending[a]&&s.pending[a].kind==='edit'))){clear();return {ops,response:menu_('Настройки доступны администратору.')};}
@@ -663,6 +725,7 @@ function plan_(s,event,now,staff,admins){
     else if(input==='/ping')r=menu_('CRM-LITE GAS · связь работает');
     else if(input==='startday'){ensureDay();r=dayList_(s,a,d);}
     else if(input==='next')r=next();
+    else if(event.kind==='callback'&&p[0]==='undo')r=undo(input.slice(5));
     else if(input==='dialogs'||p[0]==='d'){
       const offset=p[0]==='d'?Number(p[1]):0;
       r=list_(s,a,'',true,now,Number.isInteger(offset)&&offset>=0?offset:0);
@@ -681,10 +744,10 @@ function plan_(s,event,now,staff,admins){
       '\nСписки CRM_STAFF_IDS и CRM_ADMIN_IDS меняются в свойствах скрипта.',[[btn_('↩ Управление','admin')]]);
     else if(input==='admin:base'){
       const counts=Object.values(s.contacts).reduce((m,c)=>(m[c.status]=(m[c.status]||0)+1,m),{});
-      r=inline_('📁 База · DEMO\n'+Object.keys(counts).map(k=>STATUS[k]+': '+counts[k]).join('\n'),[[btn_('↩ Управление','admin')]]);
+      r=inline_('📁 База · DEMO\n'+Object.keys(counts).map(k=>STATUS[k]+': '+counts[k]).join('\n')+'\n\nПроверка импорта: функция inspectClientImport в редакторе GAS. Реальная база не подключена.',[[btn_('↩ Управление','admin')]]);
     }else if(input==='admin:reports'){
       r=report_(s,d,staff);r.markup.inline_keyboard.push([btn_('↩ Управление','admin')]);
-    }else if(input==='admin:diag')r=inline_('🔧 CRM V0.6.1 · DEMO\nЗаписей журнала: '+s.seen.size+
+    }else if(input==='admin:diag')r=inline_('🔧 CRM V0.7 · DEMO\nЗаписей журнала: '+s.seen.size+
       '\nВерсия настроек: '+s.cfg.version+'\nТранспорт: webhook',[[btn_('↩ Управление','admin')]]);
     else if(input==='Отмена'||input==='cancel')r=menu_('Отменено.');
     else if(event.kind==='callback'&&p[0]==='o'){
@@ -703,6 +766,21 @@ function plan_(s,event,now,staff,admins){
           if(active&&active.id!==c.id)patch(active,{status:active.phase==='first'?'queued':'ready',due:active.phase==='first'?'':now});
           extendPlan(c);r=claim(c);
         }
+      }else if(k==='resume'){
+        if(c.status!=='waiting')r=stale();
+        else{
+          const active=current();
+          if(active&&active.id!==c.id)patch(active,{status:active.phase==='first'?'queued':'ready',due:active.phase==='first'?'':now});
+          extendPlan(c);r=claim(c);
+        }
+      }else if(k==='schedule'){
+        r=inline_(c.fullName+'\nКогда вернуться к разговору?',[
+          [btn_('Завтра','a:'+c.id+':'+c.rev+':due1'),btn_('Через 3 дня','a:'+c.id+':'+c.rev+':due3')],
+          [btn_('Через неделю','a:'+c.id+':'+c.rev+':due7'),btn_('Отмена','a:'+c.id+':'+c.rev+':less')]
+        ]);
+      }else if(['due1','due3','due7'].includes(k)){
+        if(!['claimed','ready','waiting','queued'].includes(c.status))r=stale();
+        else{patch(c,{status:'waiting',due:due_(now,Number(k.slice(3)))});r=next();r.text='Следующее касание назначено: '+day_(c.due)+'\n\n'+r.text;}
       }else if(k==='outcome')r=outcomes_(s,c);
       else if(k==='channels')r=channels_(c);
       else if(k.startsWith('ch_')&&Object.prototype.hasOwnProperty.call(CHANNELS,k.slice(3))){patch(c,{channel:CHANNELS[k.slice(3)]});r=card_(s,c,a,d,false);}
@@ -772,6 +850,7 @@ function doPost(e){
       }
       const payload={chat_id:event.chat,text:response.text.slice(0,4000),
         reply_markup:response.markup||undefined};
+      if(response.cardName&&response.text.length<=3000){payload.text=cardFormat_(response.text,response.cardName);payload.parse_mode='HTML';}
       if(event.kind==='callback'&&event.messageId&&response.markup&&response.markup.inline_keyboard){
         // Callback screens replace the current bot message. If editing is rejected,
         // show the committed result as a new message; the mutation is never repeated.
@@ -782,6 +861,37 @@ function doPost(e){
   }
   history.getRange(row,8).setValue(delivered?'OK':'SEND_FAILED');SpreadsheetApp.flush();
   return ack_();
+}
+function importPreview_(rows){
+  require_(Array.isArray(rows)&&rows.length>=1,'Missing export');
+  const required=['Имя','Фамилия','Отчество','Телефон','Согласен на получение рассылок','Согласен на обработку персональных данных'];
+  const header=rows[0].map(str_);
+  const ix=required.map(k=>header.indexOf(k));
+  require_(ix.every((i,j)=>i>=0&&header.lastIndexOf(required[j])===i),'Invalid export headers');
+  const groups=Object.create(null),summary={rows:0,invalid:0,deniedRows:0,duplicates:0,eligible:0,blockedNumbers:0};
+  rows.slice(1).forEach(r=>{
+    if(!r.some(v=>str_(v)))return;
+    summary.rows++;
+    const raw=str_(r[ix[3]]),phone=digits_(raw),valid=/^[+\d\s().-]+$/.test(raw)&&/^[1-9]\d{7,14}$/.test(phone);
+    const yes=v=>str_(v).toLowerCase()==='да';
+    const allowed=yes(r[ix[4]])&&yes(r[ix[5]]);
+    if(!allowed)summary.deniedRows++;
+    if(!valid){summary.invalid++;return;}
+    const name=[r[ix[1]],r[ix[0]],r[ix[2]]].map(str_).filter(Boolean).join(' ');
+    const entry=groups[phone];
+    if(entry){summary.duplicates++;entry.ok=entry.ok&&allowed&&!!name&&name===entry.name;}
+    else groups[phone]={ok:allowed&&!!name,name};
+  });
+  Object.values(groups).forEach(g=>{if(g.ok)summary.eligible++;else summary.blockedNumbers++;});
+  return summary;
+}
+function inspectClientImport(){
+  const p=PropertiesService.getScriptProperties(),id=p.getProperty('CRM_IMPORT_SOURCE_ID');
+  require_(!!id&&id!==config_().sheetId,'Set separate CRM_IMPORT_SOURCE_ID');
+  const book=SpreadsheetApp.openById(id),sheet=book.getSheetByName(p.getProperty('CRM_IMPORT_SOURCE_TAB')||'Sheet1');
+  require_(!!sheet&&sheet.getLastRow()<=20000,'Source sheet unavailable or too large');
+  const summary=importPreview_(sheet.getDataRange().getDisplayValues());
+  console.log(JSON.stringify(summary));return summary;
 }
 function selfTestCRM(){
   const settings={mode:'DEMO',storage:'event_log_v1',daily_goal:'3',follow_days:'3',campaign:'Test',goal:'Feedback'};
@@ -877,6 +987,32 @@ function selfTestCRM(){
   check(free.owner==='101'&&free.status==='claimed','manual claim from search');
   go('search','message','202');const foreign=go(x.phone,'message','202');
   check(foreign.text.includes(' · 1')&&foreign.markup.inline_keyboard.flat().some(b=>b.text.includes('Другой сотрудник')),'foreign lookup');
+  const undoState=initial_(settings,contacts,scripts);
+  const uj=[],uGo=(input,actor='101',at=now)=>{
+    const p=plan_(undoState,{actor,input,kind:'callback'},at,staff,admins);uj.push(...p.ops);return p.response;
+  };
+  uGo('next');const uc=undoState.contacts['demo-01'];
+  const sentResponse=uGo(b(uc,'sent')),token=sentResponse.markup.inline_keyboard.flat().find(b=>String(b.callback_data||'').startsWith('undo:')).callback_data;
+  check(touched_(undoState,'101',d).size===1,'undo original touch');
+  uGo(token,'202');check(touched_(undoState,'101',d).size===1,'undo foreign denied');
+  uGo(token);check(touched_(undoState,'101',d).size===0&&uc.status==='claimed','undo restores touch and card');
+  uGo(token);check(touched_(undoState,'101',d).size===0,'undo duplicate denied');
+  const u2=uGo(b(uc,'sent')).markup.inline_keyboard.flat().find(b=>String(b.callback_data||'').startsWith('undo:')).callback_data;
+  uGo(u2,'101','2026-12-08T08:11:00.000Z');check(touched_(undoState,'101',d).size===1,'undo expiry');
+  uGo(b(uc,'resume'));check(uc.status==='claimed','resume waiting');
+  uGo(b(uc,'due7'));check(uc.status==='waiting'&&uc.due===due_(now,7),'schedule next touch');
+  const uReplay=initial_(settings,contacts,scripts);uj.forEach(op=>apply_(uReplay,op));
+  check(JSON.stringify(uReplay.activities)===JSON.stringify(undoState.activities)&&JSON.stringify(uReplay.contacts)===JSON.stringify(undoState.contacts),'undo replay');
+  check(cardFormat_('<x>\nПервое касание\n<a>','<x>')==='<b>&lt;x&gt;</b>\n<b>Первое касание</b>\n&lt;a&gt;','safe HTML');
+  const linkContact={phone:'+12025550100',status:'claimed',eligible:true,telegram:'@example_user'};
+  check(channelLinks_(linkContact,'a & b','DEMO').length===0,'demo no live channel');
+  const urls=channelLinks_(linkContact,'a & b','LIVE');
+  check(urls[0].url==='https://wa.me/12025550100?text=a%20%26%20b'&&urls[1].url==='https://t.me/example_user','channel URL encoding');
+  check(channelLinks_({...linkContact,status:'optout'},'x','LIVE').length===0,'blocked no link');
+  const h=['Имя','Фамилия','Отчество','Телефон','Согласен на получение рассылок','Согласен на обработку персональных данных'];
+  const summary=importPreview_([h,['Демо','А','','+12025550100','да','да'],['Демо','А','','+12025550100','нет','да'],['Демо','Б','','+12025550101','да','да'],['Демо','В','','bad','да','да']]);
+  check(summary.rows===4&&summary.eligible===1&&summary.blockedNumbers===1&&summary.duplicates===1&&summary.invalid===1,'import fail-closed duplicate');
+  check(importPreview_([h,['Демо','А','','+12025550100','нет','нет']]).eligible===0,'no consent no candidate');
   const replay=initial_(settings,contacts,scripts);journal.flat().forEach(op=>apply_(replay,op));
   check(JSON.stringify(replay.contacts)===JSON.stringify(s.contacts)&&JSON.stringify(replay.plans)===JSON.stringify(s.plans)&&
     JSON.stringify(replay.activities)===JSON.stringify(s.activities)&&JSON.stringify(replay.cfg)===JSON.stringify(s.cfg),'journal replay');
