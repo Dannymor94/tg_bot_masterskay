@@ -78,11 +78,19 @@ function checkSpikeConfiguration() {
 }
 
 // Deploy as a web app first. Never overwrite another webhook or discard updates.
+function webAppUrl_() {
+  const url = PropertiesService.getScriptProperties().getProperty('CRM_WEBAPP_URL');
+  if (!url || !/^https:\/\/script\.google\.com\/macros\/s\/[A-Za-z0-9_-]+\/exec$/.test(url)) {
+    throw new Error('Set CRM_WEBAPP_URL to the deployed /exec URL.');
+  }
+  return url;
+}
+
 function registerSpikeWebhook() {
   const cfg = config_();
   demoLog_(cfg);
   assertTestBot_(cfg);
-  const url = ScriptApp.getService().getUrl();
+  const url = webAppUrl_();
   if (!url || !url.endsWith('/exec')) throw new Error('Deploy web app first.');
   const target = url + '/' + cfg.secret;
   const info = telegram_(cfg, 'getWebhookInfo');
@@ -101,7 +109,7 @@ function inspectSpikeWebhook() {
   // Never return the webhook URL or raw error text: they may contain the secret.
   const result = {
     installed: !!info.url,
-    expectedTarget: info.url === ScriptApp.getService().getUrl() + '/' + cfg.secret,
+    expectedTarget: info.url === webAppUrl_() + '/' + cfg.secret,
     pendingUpdates: info.pending_update_count || 0,
     lastErrorAt: info.last_error_date || null,
     errorPresent: !!info.last_error_message
@@ -115,7 +123,7 @@ function stopSpikeWebhook() {
   assertTestBot_(cfg);
   const info = telegram_(cfg, 'getWebhookInfo');
   if (!info.url) return 'No webhook';
-  if (info.url !== ScriptApp.getService().getUrl() + '/' + cfg.secret) {
+  if (info.url !== webAppUrl_() + '/' + cfg.secret) {
     throw new Error('Refusing to remove unrelated webhook.');
   }
   telegram_(cfg, 'deleteWebhook', { drop_pending_updates: false });

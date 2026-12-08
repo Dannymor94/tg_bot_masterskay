@@ -18,7 +18,8 @@ webhook secrets in this public repository.
    Anyone is required for Telegram to reach the endpoint. The URL suffix is
    an independent high-entropy secret, checked before parsing any update.
    GAS does not document request headers in its web app event object.
-6. Run registerSpikeWebhook, then send /start to the test bot privately and
+6. Set CRM_WEBAPP_URL in Script properties to the deployed /exec URL (without
+   the secret suffix). Run registerSpikeWebhook, then send /start to the test bot privately and
    press its button. Inspect the demo journal and run inspectSpikeWebhook.
 7. Test a retry of the same update, unauthorized chat and restart; stop with
    stopSpikeWebhook when the spike is finished. No real contact messages.
