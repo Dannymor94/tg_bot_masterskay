@@ -58,6 +58,8 @@ function telegram_(cfg, method, params) {
   try { body = JSON.parse(response.getContentText()); }
   catch (_) { throw new Error('Invalid Telegram response.'); }
   if (response.getResponseCode() !== 200 || !body.ok) {
+    // Removing controls from an already cleared message is idempotent.
+    if(method==='editMessageReplyMarkup'&&response.getResponseCode()===400&&/message is not modified/i.test(String(body.description||'')))return true;
     throw new Error('Telegram API rejected request.');
   }
   return body.result;
@@ -226,7 +228,7 @@ const STATUS_ICON={new:'⚪',queued:'🔵',claimed:'🔵',waiting:'🟡',ready:'
 const SCRIPTS = ['first','reply','follow','referral','clarify'];
 const FIELDS = {first:'Первое касание',reply:'Ответ клиенту',follow:'Повторное касание',
   referral:'Рекомендации',clarify:'Ответ на сомнения',campaign:'Название',goal:'Цель',quota:'Дневной план',followDays:'Повтор через (дней)'};
-const FOLLOW_CONTEXT={interest:'{name}, добрый день! Подскажите, пожалуйста, остались ли у Вас вопросы по занятиям?',feedback:'{name}, добрый день! Спасибо за обратную связь. Если возникнут вопросы или пожелания, буду рад(а) помочь.',objection:'{name}, добрый день! Подскажите, пожалуйста, удалось ли Вам определиться? Могу ли чем-то помочь?'};
+const FOLLOW_CONTEXT={interest:'{name}, добрый день! Подскажите, пожалуйста, остались ли у Вас вопросы по занятиям?',feedback:'{name}, добрый день! Спасибо за обратную связь. Если возникнут вопросы или пожелания, могу помочь.',objection:'{name}, добрый день! Подскажите, пожалуйста, удалось ли Вам определиться? Могу ли чем-то помочь?'};
 const CONTEXT_FIELDS={interest:'После интереса',feedback:'После отзыва',objection:'После сомнений'};
 const STATUS = {new:'Новый',queued:'Нужно написать',claimed:'В работе',waiting:'Ждём ответа',ready:'Продолжить',
   closed:'Завершён',invalid:'Неверный номер',optout:'Не беспокоить'};
@@ -675,6 +677,10 @@ function plan_(s,event,now,staff,admins){
       if(c.phase==='first'){
         if(!['claimed','ready'].includes(c.status)||k==='reply')return stale();
         extendPlan(c);activity(c,'first_sent');
+      }else if(k==='talked'||(c.status==='claimed'&&k!=='reply')){
+        // A selected outcome on an active repeat conversation confirms a touch.
+        // Classification of an incoming answer while waiting is not an outbound touch.
+        extendPlan(c);activity(c,'follow_sent');
       }
       activity(c,k);
       if(k==='booked'){patch(c,{status:'closed',phase:'reply',due:''});return next();}
@@ -833,7 +839,7 @@ function plan_(s,event,now,staff,admins){
         r=inline_(c.name+'\nИстория\n'+(history.join('\n')||'Пока нет касаний.'),[[btn_('К карточке','o:'+c.id+':'+c.rev)]]);
       }else r=action(c,k);
     }else if(event.kind==='callback'&&p[0]==='e'){
-      const k=p[2];
+      const k=p[2]||'';
       if(Number(p[1])!==s.cfg.version||(!Object.prototype.hasOwnProperty.call(FIELDS,k)&&!(k.startsWith('follow_')&&Object.prototype.hasOwnProperty.call(FOLLOW_CONTEXT,k.slice(7)))))r=stale();
       else{
         const value=SCRIPTS.includes(k)?s.cfg.templates[k]:k.startsWith('follow_')?(s.cfg.templates[k]||FOLLOW_CONTEXT[k.slice(7)]):s.cfg[k];
@@ -1091,6 +1097,12 @@ function selfTestCRM(){
   check(clientHub_(hard,'101',due_(tomorrow,31)).markup.inline_keyboard.flat().some(b=>b.callback_data==='f:due:0'),'due filter');
   hGo(b(hc,'resume'),tomorrow);hGo(b(hc,'booked'),tomorrow);
   check(stats_(hard,day_(tomorrow),'101').closed===1,'booked included completed');
+  const repeat=initial_(settings,contacts,scripts);
+  const rrGo=(input,at=now)=>plan_(repeat,{actor:'101',input,kind:'callback'},at,staff,admins).response;
+  rrGo('next');const rc=repeat.contacts['demo-01'];rrGo(b(rc,'sent'));
+  rrGo(b(rc,'resume'),tomorrow);rrGo(b(rc,'booked'),tomorrow);
+  check(touched_(repeat,'101',day_(tomorrow)).has(rc.id)&&stats_(repeat,day_(tomorrow),'101').follow===1,'repeat booking counts contact');
+  rrGo('e:1');check(repeat.cfg.version===1,'malformed edit rejected');
   hGo('search',now,'101','message');const page=hGo('Демо',now,'101','message');
   check(page.markup.inline_keyboard.flat().some(b=>b.callback_data==='q:8'),'search pagination');
   const page2=hGo('q:8');check(page2.text.includes('9–12 из 12'),'search next page');
