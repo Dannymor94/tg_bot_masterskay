@@ -2,9 +2,6 @@
 setup:
 	uv sync --frozen
 check:
-	uv run --frozen ruff format --diff . || true
-	uv run --frozen ruff check . || true
-	uv run --frozen pytest tests/test_crm_lite_store.py -q || true
 	uv run --frozen ruff format --check .
 	uv run --frozen ruff check .
 	uv run --frozen pyright

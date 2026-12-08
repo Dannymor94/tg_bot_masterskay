@@ -12,8 +12,17 @@ from zoneinfo import ZoneInfo
 
 MOSCOW = ZoneInfo("Europe/Moscow")
 KINDS = (
-    "first_sent", "follow_sent", "reply", "interest", "feedback", "referral", "objection",
-    "closed", "skip", "invalid", "optout",
+    "first_sent",
+    "follow_sent",
+    "reply",
+    "interest",
+    "feedback",
+    "referral",
+    "objection",
+    "closed",
+    "skip",
+    "invalid",
+    "optout",
 )
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS campaigns (
@@ -78,8 +87,14 @@ def parse_campaign(text: str) -> dict:
     if any(len(s) > 600 for s in (first, reply, follow, referral, clarify)):
         raise ValueError("script too long")
     return dict(
-        name=name, goal=goal, quota=int(quota), first=first,
-        reply=reply, follow=follow, referral=referral, clarify=clarify,
+        name=name,
+        goal=goal,
+        quota=int(quota),
+        first=first,
+        reply=reply,
+        follow=follow,
+        referral=referral,
+        clarify=clarify,
     )
 
 
@@ -175,8 +190,9 @@ class Store:
     def card(db, contact: int) -> dict:
         row = dict(db.execute("SELECT * FROM contacts WHERE id=?", (contact,)).fetchone())
         row["config"] = json.loads(
-            db.execute("SELECT config FROM campaigns WHERE id=?", (row["campaign"],))
-            .fetchone()["config"]
+            db.execute("SELECT config FROM campaigns WHERE id=?", (row["campaign"],)).fetchone()[
+                "config"
+            ]
         )
         return row
 
@@ -240,13 +256,19 @@ class Store:
             ).fetchall()
             return [self.card(db, row["id"]) for row in rows]
 
-    def record(
-        self, actor: int, contact: int, revision: int, action: str, now: datetime
-    ) -> bool:
+    def record(self, actor: int, contact: int, revision: int, action: str, now: datetime) -> bool:
         self.admin(actor)
         if action not in {
-            "sent", "reply", "interest", "feedback", "referral", "objection", "closed",
-            "skip", "invalid", "optout",
+            "sent",
+            "reply",
+            "interest",
+            "feedback",
+            "referral",
+            "objection",
+            "closed",
+            "skip",
+            "invalid",
+            "optout",
         }:
             raise ValueError("unknown action")
         with self.tx() as db:
@@ -254,7 +276,8 @@ class Store:
                 "SELECT * FROM contacts WHERE id=? AND owner=?", (contact, actor)
             ).fetchone()
             if (
-                row is None or row["revision"] != revision
+                row is None
+                or row["revision"] != revision
                 or row["state"] in ("new", "invalid", "optout")
             ):
                 return False
@@ -296,13 +319,15 @@ class Store:
         self.owner_only(actor)
         self.admin(target)
         with self.tx() as db:
-            return bool(db.execute(
-                """UPDATE contacts SET owner=?,revision=revision+1,
+            return bool(
+                db.execute(
+                    """UPDATE contacts SET owner=?,revision=revision+1,
                    state=CASE WHEN state='claimed' THEN 'waiting' ELSE state END,
                    due=CASE WHEN state='claimed' THEN ? ELSE due END
                    WHERE id=? AND owner IS NOT NULL AND state NOT IN ('invalid','optout')""",
-                (target, stamp(datetime.now(UTC)), contact),
-            ).rowcount)
+                    (target, stamp(datetime.now(UTC)), contact),
+                ).rowcount
+            )
 
     def report(self, actor: int, now: datetime) -> str:
         self.staff(actor)
@@ -315,19 +340,27 @@ class Store:
         quota = json.loads(active["config"])["quota"] if active else None
         lines = [f"Отчёт • {day(now)} (МСК)", f"План сейчас: {quota or 'пауза'}"]
         labels = {
-            "first_sent": "Первичные касания", "follow_sent": "Продолжения",
-            "reply": "Ответили", "interest": "Интерес", "feedback": "Обратная связь",
-            "referral": "Рекомендации", "objection": "Сомнения",
-            "closed": "Завершено", "skip": "Отложено",
-            "invalid": "Неверные номера", "optout": "Не беспокоить",
+            "first_sent": "Первичные касания",
+            "follow_sent": "Продолжения",
+            "reply": "Ответили",
+            "interest": "Интерес",
+            "feedback": "Обратная связь",
+            "referral": "Рекомендации",
+            "objection": "Сомнения",
+            "closed": "Завершено",
+            "skip": "Отложено",
+            "invalid": "Неверные номера",
+            "optout": "Не беспокоить",
         }
         total = dict.fromkeys(KINDS, 0)
         for staff_id in ids:
-            counts = dict(db.execute(
-                """SELECT kind,COUNT(DISTINCT contact) FROM actions
+            counts = dict(
+                db.execute(
+                    """SELECT kind,COUNT(DISTINCT contact) FROM actions
                    WHERE actor=? AND day=? GROUP BY kind""",
-                (staff_id, day(now)),
-            ).fetchall())
+                    (staff_id, day(now)),
+                ).fetchall()
+            )
             counts["reply"] = db.execute(
                 """SELECT COUNT(DISTINCT contact) FROM actions WHERE actor=? AND day=?
                    AND kind IN ('reply','interest','feedback','referral','objection')""",
@@ -349,10 +382,13 @@ class Store:
             lines.extend(f"{labels[k]}: {counts.get(k, 0)}" for k in KINDS)
             lines.append(f"Ожидают: {waiting} | Действия к сроку: {due}")
         if actor == self.owner:
-            lines.extend(["\nИТОГО (по сотрудникам)",
-                          f"План: {total['first_sent']}/{quota * len(ids) if quota else '—'}", *(
-                f"{labels[k]}: {total[k]}" for k in KINDS
-            )])
+            lines.extend(
+                [
+                    "\nИТОГО (по сотрудникам)",
+                    f"План: {total['first_sent']}/{quota * len(ids) if quota else '—'}",
+                    *(f"{labels[k]}: {total[k]}" for k in KINDS),
+                ]
+            )
         return "\n".join(lines)
 
     def submit_report(self, actor: int, now: datetime) -> int:
@@ -364,15 +400,16 @@ class Store:
                 "INSERT OR IGNORE INTO reports(actor,day,digest,body) VALUES(?,?,?,?)",
                 (actor, day(now), digest, body),
             )
-            return int(db.execute(
-                "SELECT id FROM reports WHERE digest=?", (digest,)
-            ).fetchone()[0])
+            return int(db.execute("SELECT id FROM reports WHERE digest=?", (digest,)).fetchone()[0])
 
     def pending_reports(self) -> list[dict]:
         with self.tx() as db:
-            return [dict(row) for row in db.execute(
-                "SELECT id,body FROM reports WHERE sent=0 ORDER BY id LIMIT 10"
-            )]
+            return [
+                dict(row)
+                for row in db.execute(
+                    "SELECT id,body FROM reports WHERE sent=0 ORDER BY id LIMIT 10"
+                )
+            ]
 
     def mark_report_sent(self, report_id: int) -> None:
         with self.tx() as db:

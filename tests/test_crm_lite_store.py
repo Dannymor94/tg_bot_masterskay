@@ -5,7 +5,9 @@ import pytest
 from crm_lite.store import Store
 
 NOW = datetime(2026, 12, 8, 8, tzinfo=UTC)
-CAMPAIGN = "\n---\n".join(["Demo", "Feedback", "2", "First", "Reply", "Follow", "Referral", "Clarify"])
+CAMPAIGN = "\n---\n".join(
+    ["Demo", "Feedback", "2", "First", "Reply", "Follow", "Referral", "Clarify"]
+)
 
 
 @pytest.fixture

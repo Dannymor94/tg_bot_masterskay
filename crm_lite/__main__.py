@@ -100,16 +100,20 @@ async def show_card(message: Message, row: dict) -> None:
     script = config[row["phase"]].replace("{name}", row["name"])
     url = f"https://wa.me/{row['phone']}?text={quote(script, safe='')}"
     buttons = [[InlineKeyboardButton(text="Открыть WhatsApp", url=url)]]
-    actions = ACTIONS if row["state"] == "claimed" else tuple(
-        a for a in ACTIONS if a[0] not in ("sent", "skip")
+    actions = (
+        ACTIONS
+        if row["state"] == "claimed"
+        else tuple(a for a in ACTIONS if a[0] not in ("sent", "skip"))
     )
     for index in range(0, len(actions), 2):
-        buttons.append([
-            InlineKeyboardButton(
-                text=label, callback_data=f"c:{row['id']}:{row['revision']}:{key}"
-            )
-            for key, label in actions[index:index + 2]
-        ])
+        buttons.append(
+            [
+                InlineKeyboardButton(
+                    text=label, callback_data=f"c:{row['id']}:{row['revision']}:{key}"
+                )
+                for key, label in actions[index : index + 2]
+            ]
+        )
     body = (
         f"Клиент #{row['id']} • {row['name']}\n+{row['phone']}\n"
         f"Кампания: {config['name']}\nЦель: {config['goal']}\n\n{script}\n\n"
@@ -162,11 +166,15 @@ def router_for(store: Store) -> Router:
                 version = await asyncio.to_thread(store.draft, actor, arg)
                 await message.answer(
                     f"Черновик #{version}. Проверьте все блоки:\n\n{arg}",
-                    reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
-                        InlineKeyboardButton(
-                            text="Опубликовать", callback_data=f"p:{version}"
-                        )
-                    ]]),
+                    reply_markup=InlineKeyboardMarkup(
+                        inline_keyboard=[
+                            [
+                                InlineKeyboardButton(
+                                    text="Опубликовать", callback_data=f"p:{version}"
+                                )
+                            ]
+                        ]
+                    ),
                 )
             elif command == "pause":
                 await asyncio.to_thread(store.pause, actor)
@@ -184,18 +192,33 @@ def router_for(store: Store) -> Router:
             LOG.error("CRM command failed")
             await message.answer("Не удалось выполнить действие. Повторите позднее.")
 
-    @router.message(Command("start", "next", "find", "report", "submit", "campaign", "pause", "transfer"))
+    @router.message(
+        Command("start", "next", "find", "report", "submit", "campaign", "pause", "transfer")
+    )
     async def commands(message: Message, command: CommandObject) -> None:
         await dispatch(message, command.command, (command.args or "").strip())
 
-    @router.message(F.text.in_({
-        "Следующий клиент", "Мой отчёт", "Сдать отчёт", "Найти клиента",
-        "Отчёты", "Новая кампания", "Пауза кампании",
-    }))
+    @router.message(
+        F.text.in_(
+            {
+                "Следующий клиент",
+                "Мой отчёт",
+                "Сдать отчёт",
+                "Найти клиента",
+                "Отчёты",
+                "Новая кампания",
+                "Пауза кампании",
+            }
+        )
+    )
     async def buttons(message: Message) -> None:
         commands = {
-            "Следующий клиент": "next", "Мой отчёт": "report", "Сдать отчёт": "submit",
-            "Найти клиента": "find", "Отчёты": "report", "Новая кампания": "campaign",
+            "Следующий клиент": "next",
+            "Мой отчёт": "report",
+            "Сдать отчёт": "submit",
+            "Найти клиента": "find",
+            "Отчёты": "report",
+            "Новая кампания": "campaign",
             "Пауза кампании": "pause",
         }
         await dispatch(message, commands.get(message.text or "", ""))
@@ -206,8 +229,10 @@ def router_for(store: Store) -> Router:
             message = query.message
             actor = query.from_user
             if (
-                not isinstance(message, Message) or actor.is_bot
-                or message.chat.type != "private" or message.chat.id != actor.id
+                not isinstance(message, Message)
+                or actor.is_bot
+                or message.chat.type != "private"
+                or message.chat.id != actor.id
             ):
                 await query.answer()
                 return
@@ -272,9 +297,9 @@ def main() -> None:
     admins = {int(x) for x in os.environ["CRM_ADMIN_IDS"].split(",") if x.strip()}
     if not admins or owner in admins:
         raise SystemExit("Configure distinct owner and admin IDs")
-    path = Path(os.environ.get(
-        "CRM_DB", str(Path.home() / ".local/share/studio-crm-lite/crm.sqlite3")
-    )).expanduser()
+    path = Path(
+        os.environ.get("CRM_DB", str(Path.home() / ".local/share/studio-crm-lite/crm.sqlite3"))
+    ).expanduser()
     store = Store(path, owner, admins)
     if args.import_csv:
         print(store.import_csv(owner, args.import_csv))
