@@ -213,7 +213,7 @@ function ack_() {
   return HtmlService.createHtmlOutput('OK');
 }
 
-// CRM-LITE GAS V0.7.2. Synthetic pilot only. Event journal is authoritative.
+// CRM-LITE GAS V0.7.3. Synthetic pilot only. Event journal is authoritative.
 const MENU = [['Продолжить общение'],['Найти клиента'],['Клиенты','Отчёт']];
 const ALIASES = {'Продолжить общение':'next','Найти клиента':'search','🔎 Найти клиента':'search','▶ Начать общение':'startday','Начать общение':'startday','Миссия дня':'startday',
   '👥 Клиенты':'clients','Клиенты':'clients','📊 Отчёт':'report','Отчёт':'report',
@@ -566,11 +566,11 @@ function outcomes_(s,c,draft){
   const button=k=>btn_((selected.includes(k)?'✓ ':'')+OUTCOME_LABELS[k],base+'sel_'+k,selected.includes(k)?'success':undefined);
   return inline_(c.fullName+'\nКак прошло общение?\nМожно выбрать несколько вариантов.'+
     '\nВыбрано: '+selected.length+(note?'\nЗаметка: '+note:'')+
-    '\nРезультаты сохранятся после подтверждения.',[
+    '\nНажмите «Подтвердить», чтобы сохранить.',[
     [button('talked'),button('call_missed')],[button('interest'),button('booked')],
     [button('feedback'),button('objection')],[button('not_now'),button('referral')],
     [btn_(note?'Изменить заметку':'Добавить заметку',base+'outnote')],
-    [btn_('✓ Сохранить результат',base+'outsave','primary')],
+    [btn_('✓ Подтвердить',base+'outsave','primary')],
     [btn_('↩ Отмена',base+'less')]
   ]);
 }
@@ -836,7 +836,7 @@ function plan_(s,event,now,staff,admins){
       r=inline_('📁 База · DEMO\n'+Object.keys(counts).map(k=>STATUS[k]+': '+counts[k]).join('\n')+'\n\nПроверка импорта: функция inspectClientImport в редакторе GAS. Реальная база не подключена.',[[btn_('↩ Управление','admin')]]);
     }else if(input==='admin:reports'){
       r=report_(s,d,staff);r.markup.inline_keyboard.push([btn_('↩ Управление','admin')]);
-    }else if(input==='admin:diag')r=inline_('🔧 CRM V0.7.2 · DEMO\nЗаписей журнала: '+s.seen.size+
+    }else if(input==='admin:diag')r=inline_('🔧 CRM V0.7.3 · DEMO\nЗаписей журнала: '+s.seen.size+
       '\nВерсия настроек: '+s.cfg.version+'\nТранспорт: webhook',[[btn_('↩ Управление','admin')]]);
     else if(input==='Отмена'||input==='cancel')r=menu_('Отменено.');
     else if(event.kind==='callback'&&p[0]==='o'){
@@ -1186,9 +1186,14 @@ function selfTestCRM(){
   const ms=initial_(settings,contacts,scripts),mj=[];
   const mg=(input,actor='101',kind='callback')=>{const p=plan_(ms,{actor,input,kind},now,staff,admins);mj.push(...p.ops);return p.response;};
   mg('next');const mc=ms.contacts['demo-01'];
-  mg(b(mc,'outcome'));const initialRev=mc.rev;
+  const emptyScreen=mg(b(mc,'outcome'));const initialRev=mc.rev;
+  check(emptyScreen.markup.inline_keyboard.flat().some(x=>x.text==='✓ Подтвердить'&&x.callback_data===b(mc,'outsave')),'confirm button saves');
+  check(emptyScreen.markup.inline_keyboard.flat().some(x=>x.text==='Добавить заметку'),'optional note retained');
+  check(emptyScreen.markup.inline_keyboard.flat().filter(x=>String(x.callback_data||'').includes(':sel_')).every(x=>!x.style),'unselected neutral');
   mg(b(mc,'outsave'));check(mc.rev===initialRev&&ms.activities.length===0,'empty selection not saved');
-  mg(b(mc,'sel_talked'));mg(b(mc,'sel_interest'));mg(b(mc,'sel_feedback'));
+  mg(b(mc,'sel_talked'));mg(b(mc,'sel_interest'));const selectedScreen=mg(b(mc,'sel_feedback'));
+  check(selectedScreen.markup.inline_keyboard.flat().filter(x=>String(x.callback_data||'').includes(':sel_')&&x.style==='success'&&x.text.startsWith('✓ ')).length===3,'selected green');
+  check(selectedScreen.markup.inline_keyboard.flat().filter(x=>String(x.callback_data||'').includes(':sel_')&&!x.style).length===5,'remaining neutral');
   check(ms.pending['101'].selected.length===3&&mc.rev===initialRev&&ms.activities.length===0,'multi draft no mutation');
   mg(b(mc,'sel_feedback'));check(ms.pending['101'].selected.length===2,'deselect');
   mg(b(mc,'sel_feedback'));mg(b(mc,'outnote'));mg('Synthetic context','101','message');

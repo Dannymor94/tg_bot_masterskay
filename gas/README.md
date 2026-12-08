@@ -100,3 +100,7 @@ Follow-up outcome on a claimed repeat conversation also records a confirmed foll
 ## V0.7.2 — multiple conversation outcomes
 
 Outcome screen stores a per-staff draft in the existing journal pending state. Toggle multiple facts, optional note, explicit save; cancel leaves CRM outcomes unchanged. Missed call excludes other facts; booking and defer are mutually exclusive. One atomic event records all selected facts, one confirmed initial/follow-up touch as applicable, and a deterministic primary stage. Undo reverses the whole batch. Old revision and ownership checks remain. Primary precedence: booking, defer, objection, interest, feedback, referral, conversation. Earlier direct single-outcome callbacks remain for legacy cards. No source sheet changes or live activation.
+
+## V0.7.3 — confirmation label
+
+Selected outcomes are green with a check mark; unselected outcomes are neutral. The final button reads «✓ Подтвердить» and commits the entire draft, including an optional note. No outcome is committed before confirmation. No journal schema change.
