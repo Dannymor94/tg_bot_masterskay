@@ -223,8 +223,10 @@ def router_for(store: Store) -> Router:
             rows.extend([[(f"#{v['id']} {v['name']}", f"use:{v['id']}")] for v in versions])
             await message.answer("Выберите миссию.", reply_markup=keyboard(rows))
             return
-        fields = ("first", "reply", "follow", "referral", "clarify") if scripts else (
-            "name", "goal", "quota"
+        fields = (
+            ("first", "reply", "follow", "referral", "clarify")
+            if scripts
+            else ("name", "goal", "quota")
         )
         rows = [[(FIELDS[f], f"edit:{version}:{f}")] for f in fields]
         if not scripts:
@@ -360,8 +362,11 @@ def router_for(store: Store) -> Router:
                     raise ValueError("stale")
                 if action == "more":
                     await show_card(
-                        message, row, await asyncio.to_thread(store.mission, actor, now()),
-                        mode, True,
+                        message,
+                        row,
+                        await asyncio.to_thread(store.mission, actor, now()),
+                        mode,
+                        True,
                     )
                     return
                 if action == "note":
@@ -371,16 +376,16 @@ def router_for(store: Store) -> Router:
                     events = await asyncio.to_thread(store.history, actor, ref)
                     await message.answer("\n".join(events) or "Нет истории.", protect_content=True)
                     return
-                ok = await asyncio.to_thread(
-                    store.record, actor, ref, int(revision), action, now()
-                )
+                ok = await asyncio.to_thread(store.record, actor, ref, int(revision), action, now())
                 if not ok:
                     raise ValueError("stale")
                 if action in ("reply", "interest", "feedback", "objection"):
                     current = await asyncio.to_thread(store.get_card, actor, ref)
                     if current:
                         await show_card(
-                            message, current, await asyncio.to_thread(store.mission, actor, now()),
+                            message,
+                            current,
+                            await asyncio.to_thread(store.mission, actor, now()),
                             mode,
                         )
                 elif mode == "m":

@@ -1,87 +1,89 @@
+"""Read the client-export schema locally. Denied/unknown consent always wins."""
+
 import csv
-from datetime import UTC, datetime
+from pathlib import Path
 
-import pytest
+from crm_lite.store import Store, phone_number
 
-from crm_lite.store import Store
-from crm_lite.yclients_csv import MARKETING, NAME, PHONE, PROCESSING, import_export, inspect_export
-
-
-def export(path, rows, delimiter=","):
-    with path.open("w", encoding="utf-8-sig", newline="") as stream:
-        writer = csv.writer(stream, delimiter=delimiter)
-        writer.writerow([NAME, PHONE, MARKETING, PROCESSING, "Комментарий"])
-        writer.writerows([*row, "ignored"] for row in rows)
-    return path
+NAME = "Имя"
+PHONE = "Телефон"
+MARKETING = "Согласен на получение рассылок"
+PROCESSING = "Согласен на обработку персональных данных"
+REQUIRED = {NAME, PHONE, MARKETING, PROCESSING}
 
 
-def test_native_preview_and_duplicate_denial(tmp_path):
-    p = export(
-        tmp_path / "synthetic.csv",
-        [
-            ("A", "+12025550101", "Да", "Да"),
-            ("B", "+12025550102", "Да", "Да"),
-            ("B2", "+12025550102", "Нет", "Да"),
-            ("C", "+12025550103", "", "Да"),
-            ("D", "+12025550104", "Да", "Нет"),
-            ("A2", "+12025550101", "ДА", " да "),
-            ("E", "invalid", "Да", "Да"),
-        ],
-        ";",
-    )
-    counts = inspect_export(p)
-    assert counts == {
-        "rows": 7,
-        "denied": 3,
-        "invalid": 1,
-        "duplicate": 1,
-        "conflict": 1,
-        "eligible": 1,
-    }
-    store = Store(tmp_path / "crm.db", 1, {2})
-    with pytest.raises(PermissionError):
-        import_export(store, 2, p)
-    assert import_export(store, 1, p)["added"] == 1
-    assert import_export(store, 1, p)["already_present"] == 1
-    now = datetime(2026, 12, 8, 8, tzinfo=UTC)
-    text = "\n---\n".join(["Demo", "Feedback", "10", "First", "Reply", "Follow", "Ref", "Clarify"])
-    store.publish(1, store.draft(1, text))
-    a = store.next_contact(2, now)
-    assert a["phone"] == "12025550101"
-    assert store.record(2, a["id"], a["revision"], "optout", now)
-    assert import_export(store, 1, p)["added"] == 0
-    assert store.next_contact(2, now) is None
+def read_export(path: Path) -> tuple[dict[str, int], dict[str, str], set[str]]:
+    """Return counts, approved name/phone pairs, and blocked normalized numbers.
+
+    Never print or return raw export rows to the caller. A negative or unknown
+    consent flag in any duplicate row disqualifies the number globally.
+    """
+    counts = dict(rows=0, denied=0, invalid=0, duplicate=0, conflict=0, eligible=0)
+    approved: dict[str, str] = {}
+    blocked: set[str] = set()
+    with path.open(encoding="utf-8-sig", newline="") as stream:
+        first_line = stream.readline()
+        stream.seek(0)
+        delimiter = ";" if first_line.count(";") > first_line.count(",") else ","
+        reader = csv.DictReader(stream, delimiter=delimiter, strict=True)
+        headers = [str(x).strip() for x in reader.fieldnames or []]
+        if len(set(headers)) != len(headers) or not REQUIRED <= set(headers):
+            raise ValueError("unexpected client export headers")
+        reader.fieldnames = headers
+        for row in reader:
+            counts["rows"] += 1
+            if None in row or any(row.get(h) is None for h in REQUIRED):
+                raise ValueError("malformed client export")
+            try:
+                phone = phone_number(str(row[PHONE]))
+            except ValueError:
+                counts["invalid"] += 1
+                continue
+            flags = [str(row[h]).strip().casefold() for h in (MARKETING, PROCESSING)]
+            if flags != ["да", "да"]:
+                counts["denied"] += 1
+                blocked.add(phone)
+                continue
+            name = str(row[NAME]).strip()
+            if not name or len(name) > 100:
+                counts["invalid"] += 1
+                blocked.add(phone)
+                continue
+            if phone in approved:
+                counts["duplicate"] += 1
+            else:
+                approved[phone] = name
+    for phone in blocked:
+        if approved.pop(phone, None) is not None:
+            counts["conflict"] += 1
+    counts["eligible"] = len(approved)
+    return counts, approved, blocked
 
 
-def test_native_conflicting_existing_contact_blocks_transaction(tmp_path):
-    store = Store(tmp_path / "crm.db", 1, {2})
-    p = export(tmp_path / "old.csv", [("A", "+12025550101", "Да", "Да")])
-    assert import_export(store, 1, p)["added"] == 1
-    p = export(
-        tmp_path / "changed.csv",
-        [
-            ("A", "+12025550101", "Нет", "Да"),
-            ("B", "+12025550102", "Да", "Да"),
-        ],
-    )
-    with pytest.raises(ValueError, match="conflict"):
-        import_export(store, 1, p)
+def inspect_export(path: Path) -> dict[str, int]:
+    counts, _, _ = read_export(path)
+    return counts
+
+
+def import_export(store: Store, actor: int, path: Path) -> dict[str, int]:
+    """Import explicitly approved rows only; do not overwrite existing clients."""
+    store.staff(actor)
+    counts, approved, blocked = read_export(path)
     with store.tx() as db:
-        assert db.execute("SELECT COUNT(*) FROM contacts").fetchone()[0] == 1
-
-
-def test_native_missing_consent_header_fails(tmp_path):
-    p = tmp_path / "bad.csv"
-    p.write_text("Имя,Телефон\nA,+12025550101\n", encoding="utf-8")
-    with pytest.raises(ValueError):
-        inspect_export(p)
-
-
-def test_native_all_no_creates_no_contact(tmp_path):
-    p = export(
-        tmp_path / "synthetic.csv",
-        [("A", "+12025550101", "Нет", "Нет"), ("B", "+12025550102", "Нет", "Нет")],
-    )
-    assert inspect_export(p)["eligible"] == 0
-    store = Store(tmp_path / "crm.db", 1, {2})
-    assert import_export(store, 1, p)["added"] == 0
+        # A previous import might have accepted a number now blocked by the export.
+        # Fail closed instead of silently leaving an existing outreach eligible.
+        existing = {
+            row["phone"]
+            for row in db.execute(
+                "SELECT phone FROM contacts WHERE state NOT IN ('optout','invalid')"
+            )
+        }
+        if existing & blocked:
+            raise ValueError("existing contacts conflict with consent; reconcile before import")
+        added = 0
+        for phone, name in approved.items():
+            cur = db.execute(
+                "INSERT OR IGNORE INTO contacts(name,phone) VALUES(?,?)", (name, phone)
+            )
+            added += cur.rowcount
+    return {**counts, "added": added, "already_present": len(approved) - added}

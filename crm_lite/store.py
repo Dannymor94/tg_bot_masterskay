@@ -203,8 +203,11 @@ class Store:
             ).fetchone()[0]
             available = db.execute("SELECT COUNT(*) FROM contacts WHERE state='new'").fetchone()[0]
             return dict(
-                config=cfg, version=active["id"] if active else None,
-                sent=sent, due=due, available=available,
+                config=cfg,
+                version=active["id"] if active else None,
+                sent=sent,
+                due=due,
+                available=available,
             )
 
     def versions(self, actor: int) -> list[dict]:
