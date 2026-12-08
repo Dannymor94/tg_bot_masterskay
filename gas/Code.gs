@@ -211,11 +211,16 @@ function ack_() {
   return HtmlService.createHtmlOutput('OK');
 }
 
-// CRM-LITE GAS V0.4. Synthetic pilot only. Event journal is authoritative.
-const MENU = [['▶ Начать общение'],['👥 Клиенты','📊 Отчёт']];
+// CRM-LITE GAS V0.4.1. Synthetic pilot only. Event journal is authoritative.
+const MENU = [['Начать общение'],['Клиенты','Отчёт']];
 const ALIASES = {'▶ Начать общение':'startday','Начать общение':'startday','Миссия дня':'startday',
   '👥 Клиенты':'clients','Клиенты':'clients','📊 Отчёт':'report','Отчёт':'report',
   'Мои диалоги':'dialogs','Скрипты':'admin:scripts','Цели':'admin:goals'};
+// Telegram clients may add emoji presentation selectors to button labels.
+function menuCommand_(value){
+  const key=value.replace(/[\uFE0E\uFE0F]/g,'').trim().replace(/\s+/g,' ');
+  return Object.prototype.hasOwnProperty.call(ALIASES,key)?ALIASES[key]:null;
+}
 const STATUS_ICON={new:'⚪',queued:'🔵',claimed:'🔵',waiting:'🟡',ready:'🟢',
   closed:'✅',invalid:'🔴',optout:'⛔'};
 const SCRIPTS = ['first','reply','follow','referral','clarify'];
@@ -316,8 +321,8 @@ function parseCRM_(u,staff){
 }
 function btn_(text,data,style){const b={text,callback_data:data};if(style)b.style=style;return b;}
 function inline_(text,rows){return {text,markup:{inline_keyboard:rows}};}
-function menu_(text){return {text,markup:{keyboard:MENU.map(row=>row.map(text=>text===MENU[0][0]?{text,style:'primary'}:{text})),
-  resize_keyboard:true,is_persistent:true,input_field_placeholder:'Выберите действие'}};}
+function menu_(text){return {text,markup:{keyboard:MENU.map(row=>row.map(text=>({text}))),
+  resize_keyboard:true,is_persistent:true,one_time_keyboard:false,input_field_placeholder:'Выберите действие'}};}
 function prompt_(text){return inline_(text,[[btn_('Отмена','cancel')]]);}
 function stats_(s,d,actor){
   const a=s.activities.filter(r=>r.day===d&&(!actor||r.actor===actor));
@@ -429,7 +434,7 @@ function adminMenu_(){
   ]);
 }
 function plan_(s,event,now,staff,admins){
-  const a=event.actor,d=day_(now),ops=[],raw=event.input,input=ALIASES[raw]||raw,p=input.split(':');
+  const a=event.actor,d=day_(now),ops=[],raw=event.input,alias=event.kind==='message'?menuCommand_(raw):null,input=alias||raw,p=input.split(':');
   const admin=(admins||[]).includes(a);
   const adminCommand=input==='/admin'||input==='admin'||p[0]==='admin'||
     ['e','v','pause'].includes(p[0])||input==='versions';
@@ -504,9 +509,9 @@ function plan_(s,event,now,staff,admins){
     return stale();
   }
   let r;
-  const isMenu=MENU.some(row=>row.includes(raw))||Object.prototype.hasOwnProperty.call(ALIASES,raw)||adminCommand||input==='home';
+  const isMenu=!!alias||adminCommand||input==='home';
   if(!admin&&(adminCommand||(s.pending[a]&&s.pending[a].kind==='edit'))){clear();return {ops,response:menu_('Настройки доступны администратору.')};}
-  if(event.kind==='message'&&!isMenu&&!['/start','/ping','Отмена'].includes(input)&&s.pending[a]){
+  if(event.kind==='message'&&!isMenu&&!['/start','/menu','/ping','Отмена'].includes(input)&&s.pending[a]){
     const x=s.pending[a];
     if(x.kind==='search'){clear();r=list_(s,a,input,false,now,0);}
     else if(x.kind==='note'){
@@ -530,7 +535,7 @@ function plan_(s,event,now,staff,admins){
     }else{clear();r=stale();}
   }else{
     clear();
-    if(input==='/start'||input==='home')r=menu_('🌿 Мастерская\n'+progress_(s,a,d)+'\nСегодня — возможности для хорошего разговора.');
+    if(input==='/start'||input==='home'||input==='/menu'){r=menu_('🌿 Мастерская\n'+progress_(s,a,d)+'\nСегодня — возможности для хорошего разговора.');r.resetKeyboard=input==='/start'||input==='/menu';}
     else if(input==='/ping')r=menu_('CRM-LITE GAS · связь работает');
     else if(input==='startday'){ensureDay();r=dayList_(s,a,d);}
     else if(input==='next')r=next();
@@ -553,7 +558,7 @@ function plan_(s,event,now,staff,admins){
       r=inline_('📁 База · DEMO\n'+Object.keys(counts).map(k=>STATUS[k]+': '+counts[k]).join('\n'),[[btn_('↩ Управление','admin')]]);
     }else if(input==='admin:reports'){
       r=report_(s,d,staff);r.markup.inline_keyboard.push([btn_('↩ Управление','admin')]);
-    }else if(input==='admin:diag')r=inline_('🔧 CRM V0.4 · DEMO\nЗаписей журнала: '+s.seen.size+
+    }else if(input==='admin:diag')r=inline_('🔧 CRM V0.4.1 · DEMO\nЗаписей журнала: '+s.seen.size+
       '\nВерсия настроек: '+s.cfg.version+'\nТранспорт: webhook',[[btn_('↩ Управление','admin')]]);
     else if(input==='Отмена'||input==='cancel')r=menu_('Отменено.');
     else if(event.kind==='callback'&&p[0]==='o'){
@@ -624,6 +629,10 @@ function doPost(e){
   }
   if(response.text){
     try{
+      if(response.resetKeyboard){
+        telegram_(cfg,'sendMessage',{chat_id:event.chat,text:'Обновляем меню.',
+          reply_markup:{remove_keyboard:true},protect_content:true});
+      }
       const payload={chat_id:event.chat,text:response.text.slice(0,4000),
         reply_markup:response.markup||undefined};
       if(event.kind==='callback'&&event.messageId&&response.markup&&response.markup.inline_keyboard){
@@ -649,8 +658,17 @@ function selfTestCRM(){
   }
   function b(c,k){return 'a:'+c.id+':'+c.rev+':'+k;}
   const d=day_(now);
-  check(run('101','/start','message').markup.keyboard.flat().length===3,'three buttons');
-  const list=run('101','startday');check(list.text.includes('Сегодня в работе · 3'),'daily list');
+  const home=run('101','/start','message');
+  check(home.markup.keyboard.flat().length===3,'three buttons');
+  check(home.resetKeyboard===true,'start explicitly resets stale keyboard');
+  check(home.markup.keyboard.flat().every(b=>!b.style),'compatible reply keyboard');
+  check(menuCommand_('▶️ Начать общение')==='startday','emoji variation selector');
+  check(menuCommand_('▶︎ Начать  общение')==='startday','text variation and spacing');
+  check(menuCommand_('Начать общение')==='startday','plain label');
+  check(menuCommand_('👥 Клиенты')==='clients'&&menuCommand_('📊 Отчёт')==='report','previous labels');
+  check(menuCommand_('toString')===null,'own alias only');
+  check(run('101','/menu','message').resetKeyboard===true,'manual menu refresh');
+  const list=run('101','▶️ Начать общение','message');check(list.text.includes('Сегодня в работе · 3'),'daily list');
   check(roster_(s,'101',d).ids.length===3&&s.contacts['demo-01'].status==='queued','reserve plan');
   const fixed=JSON.stringify(roster_(s,'101',d));run('101','startday');check(JSON.stringify(roster_(s,'101',d))===fixed,'stable list');
   run('202','startday');check(roster_(s,'202',d).ids.every(id=>!roster_(s,'101',d).ids.includes(id)),'distinct plans');
