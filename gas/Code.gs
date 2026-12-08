@@ -86,15 +86,71 @@ function webAppUrl_() {
   return url;
 }
 
+function webhookTarget_(cfg) {
+  return webAppUrl_() + '?key=' + encodeURIComponent(cfg.secret);
+}
+
+function legacyTarget_(cfg) {
+  return webAppUrl_() + '/' + cfg.secret;
+}
+
+function authorizedRequest_(e, secret) {
+  if (!e) return false;
+  const keys = e.parameters && e.parameters.key;
+  if (keys !== undefined) {
+    return !e.pathInfo && Array.isArray(keys) && keys.length === 1 && keys[0] === secret;
+  }
+  // Accept in-flight retries during migration from the old authenticated path.
+  return e.pathInfo === secret;
+}
+
+function diagnoseWebhook() {
+  const cfg = config_();
+  assertTestBot_(cfg);
+  const info = telegram_(cfg, 'getWebhookInfo');
+  const error = String(info.last_error_message || '');
+  const match = error.match(/\b[345]\d{2}\b/);
+  console.log(JSON.stringify({
+    pending: info.pending_update_count || 0,
+    expectedTarget: info.url === webhookTarget_(cfg),
+    legacyTarget: info.url === legacyTarget_(cfg),
+    httpCode: match ? match[0] : null,
+    lastErrorAt: info.last_error_date || null,
+    timeout: /timeout/i.test(error)
+  }));
+}
+
+// Empty invalid update; no secrets, customer information, or Telegram messages.
+function probeAnonymousPost() {
+  const url = webAppUrl_();
+  const result = {};
+  const urls = { root: url, path: url + '/probe', query: url + '?key=probe' };
+  Object.keys(urls).forEach(k => {
+    try {
+      const r = UrlFetchApp.fetch(urls[k], {
+        method: 'post', contentType: 'application/json', payload: '{}',
+        followRedirects: false, muteHttpExceptions: true
+      });
+      result[k] = r.getResponseCode();
+    } catch (_) {
+      result[k] = 'TRANSPORT_FAILED';
+    }
+  });
+  console.log(JSON.stringify(result));
+  return result;
+}
+
 function registerSpikeWebhook() {
   const cfg = config_();
   demoLog_(cfg);
   assertTestBot_(cfg);
   const url = webAppUrl_();
   if (!url || !url.endsWith('/exec')) throw new Error('Deploy web app first.');
-  const target = url + '/' + cfg.secret;
+  const target = webhookTarget_(cfg);
   const info = telegram_(cfg, 'getWebhookInfo');
-  if (info.url && info.url !== target) throw new Error('Existing webhook: stop.');
+  if (info.url && info.url !== target && info.url !== legacyTarget_(cfg)) {
+    throw new Error('Existing unrelated webhook: stop.');
+  }
   telegram_(cfg, 'setWebhook', {
     url: target, allowed_updates: ['message', 'callback_query'],
     max_connections: 1, drop_pending_updates: false
@@ -109,7 +165,7 @@ function inspectSpikeWebhook() {
   // Never return the webhook URL or raw error text: they may contain the secret.
   const result = {
     installed: !!info.url,
-    expectedTarget: info.url === webAppUrl_() + '/' + cfg.secret,
+    expectedTarget: info.url === webhookTarget_(cfg),
     pendingUpdates: info.pending_update_count || 0,
     lastErrorAt: info.last_error_date || null,
     errorPresent: !!info.last_error_message
@@ -123,7 +179,7 @@ function stopSpikeWebhook() {
   assertTestBot_(cfg);
   const info = telegram_(cfg, 'getWebhookInfo');
   if (!info.url) return 'No webhook';
-  if (info.url !== webAppUrl_() + '/' + cfg.secret) {
+  if (info.url !== webhookTarget_(cfg) && info.url !== legacyTarget_(cfg)) {
     throw new Error('Refusing to remove unrelated webhook.');
   }
   telegram_(cfg, 'deleteWebhook', { drop_pending_updates: false });
@@ -154,7 +210,7 @@ function ack_() {
 function doPost(e) {
   let cfg;
   try { cfg = config_(); } catch (_) { return ack_(); }
-  if (!e || e.pathInfo !== cfg.secret || !e.postData ||
+  if (!authorizedRequest_(e, cfg.secret) || !e.postData ||
       typeof e.postData.contents !== 'string' || e.postData.contents.length > 65536) {
     return ack_();
   }
@@ -215,5 +271,16 @@ function selfTestSpike() {
     const actual = parseSpikeUpdate_(u, ids);
     if ((actual ? actual.kind : null) !== expected) throw new Error('Test failed: ' + index);
   });
-  return { passed: cases.length, liveNetwork: false };
+  const auth = [
+    [{parameters: {key: ['test']}}, true],
+    [{parameters: {key: ['wrong']}}, false],
+    [{parameters: {key: ['test', 'test']}}, false],
+    [{pathInfo: 'test'}, true],
+    [{pathInfo: 'test', parameters: {key: ['wrong']}}, false],
+    [{}, false]
+  ];
+  auth.forEach(([event, expected], index) => {
+    if (authorizedRequest_(event, 'test') !== expected) throw new Error('Auth test failed: ' + index);
+  });
+  return { passed: cases.length + auth.length, liveNetwork: false };
 }

@@ -15,11 +15,12 @@ webhook secrets in this public repository.
 4. Run createSpikeSecret, then selfTestSpike and checkSpikeConfiguration.
    Authorize the requested Google scopes. Do not print the token or secret.
 5. Deploy > New deployment > Web app > execute as me > access Anyone.
-   Anyone is required for Telegram to reach the endpoint. The URL suffix is
+   Anyone is required for Telegram to reach the endpoint. The query parameter key is
    an independent high-entropy secret, checked before parsing any update.
+   The previous secret path remains accepted for in-flight migration retries.
    GAS does not document request headers in its web app event object.
 6. Set CRM_WEBAPP_URL in Script properties to the deployed /exec URL (without
-   the secret suffix). Run registerSpikeWebhook, then send /start to the test bot privately and
+   any query or path suffix). Run registerSpikeWebhook, then send /start to the test bot privately and
    press its button. Inspect the demo journal and run inspectSpikeWebhook.
 7. Test a retry of the same update, unauthorized chat and restart; stop with
    stopSpikeWebhook when the spike is finished. No real contact messages.
@@ -29,7 +30,7 @@ webhook secrets in this public repository.
   per accepted update, reply received, acceptable interactive latency.
 - No new webhook error timestamp, no persistent backlog.
 - Duplicate update: no second journal row or second send.
-- Unauthorized actor, group, wrong path secret: no journal write or reply.
+- Unauthorized actor, group, wrong request secret: no journal write or reply.
 - Confirm HTTP behavior; Apps Script ContentService redirects, and HtmlService
   is only an experimental alternative until actual Telegram delivery passes.
 - A SEND_FAILED / RECEIVED row or retry storm is a failed spike, not a PASS.
@@ -40,3 +41,16 @@ webhook secrets in this public repository.
 Google web app docs: https://developers.google.com/apps-script/guides/web
 ContentService: https://developers.google.com/apps-script/guides/content
 Telegram Bot API: https://core.telegram.org/bots/api
+
+## 401 troubleshooting
+
+Google issue 571624233 describes a similar anonymous POST 401 before doPost.
+The spike now registers `/exec?key=<secret>` instead of `/exec/<secret>`.
+Update the existing deployment to a new version before registering; do not
+remove or discard pending updates. The migration permits only the known prior
+secret path or the new query target; unrelated webhooks are rejected.
+`probeAnonymousPost` reports HTTP codes for empty unauthenticated POSTs to root,
+path and query (no contact messages). `diagnoseWebhook` reports sanitized
+status and the last error timestamp; old errors can persist after recovery.
+If 401 persists at root, check explicit anonymous manifest and public access;
+if not resolvable, consider authenticated polling or a relay after review.
