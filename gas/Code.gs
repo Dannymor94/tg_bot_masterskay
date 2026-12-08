@@ -213,7 +213,7 @@ function ack_() {
   return HtmlService.createHtmlOutput('OK');
 }
 
-// CRM-LITE GAS V0.7.1. Synthetic pilot only. Event journal is authoritative.
+// CRM-LITE GAS V0.7.2. Synthetic pilot only. Event journal is authoritative.
 const MENU = [['Продолжить общение'],['Найти клиента'],['Клиенты','Отчёт']];
 const ALIASES = {'Продолжить общение':'next','Найти клиента':'search','🔎 Найти клиента':'search','▶ Начать общение':'startday','Начать общение':'startday','Миссия дня':'startday',
   '👥 Клиенты':'clients','Клиенты':'clients','📊 Отчёт':'report','Отчёт':'report',
@@ -548,14 +548,30 @@ function list_(s,a,q,dialog,now,offset,filter='all'){
     ' · '+all.length+(all.length>8?'\n'+(offset+1)+'–'+Math.min(offset+8,all.length)+' из '+all.length:'')+
     (!all.length?'\nНет подходящих клиентов.':''),rows);
 }
-function outcomes_(s,c){
-  const base='a:'+c.id+':'+c.rev+':';
-  return inline_(c.fullName+'\nКак прошло общение?',[
-    [btn_('Поговорили',base+'talked','success'),btn_('Не дозвонился',base+'call_missed')],
-    [btn_('Есть интерес',base+'interest','success'),btn_('Записался',base+'booked','success')],
-    [btn_('Получен отзыв',base+'feedback'),btn_('Сомнения',base+'objection')],
-    [btn_('Не сейчас',base+'not_now'),btn_('Рекомендация',base+'referral')],
-    [btn_('↩ К карточке',base+'less')]
+const OUTCOME_LABELS={talked:'Разговор состоялся',call_missed:'Нет ответа на звонок',
+  interest:'Есть интерес',booked:'Запись оформлена',feedback:'Получен отзыв',
+  objection:'Сомнения',not_now:'Не сейчас',referral:'Рекомендация'};
+const OUTCOME_KEYS=Object.keys(OUTCOME_LABELS);
+function outcomeSelection_(selected,k){
+  if(!OUTCOME_KEYS.includes(k))return selected.slice();
+  if(selected.includes(k))return selected.filter(x=>x!==k);
+  let result=selected.filter(x=>x!=='call_missed');
+  if(k==='call_missed')return [k];
+  if(k==='booked')result=result.filter(x=>x!=='not_now');
+  if(k==='not_now')result=result.filter(x=>x!=='booked');
+  return result.concat(k);
+}
+function outcomes_(s,c,draft){
+  const base='a:'+c.id+':'+c.rev+':',selected=draft?draft.selected:[],note=draft?draft.note:'';
+  const button=k=>btn_((selected.includes(k)?'✓ ':'')+OUTCOME_LABELS[k],base+'sel_'+k,selected.includes(k)?'success':undefined);
+  return inline_(c.fullName+'\nКак прошло общение?\nМожно выбрать несколько вариантов.'+
+    '\nВыбрано: '+selected.length+(note?'\nЗаметка: '+note:'')+
+    '\nРезультаты сохранятся после подтверждения.',[
+    [button('talked'),button('call_missed')],[button('interest'),button('booked')],
+    [button('feedback'),button('objection')],[button('not_now'),button('referral')],
+    [btn_(note?'Изменить заметку':'Добавить заметку',base+'outnote')],
+    [btn_('✓ Сохранить результат',base+'outsave','primary')],
+    [btn_('↩ Отмена',base+'less')]
   ]);
 }
 const CHANNELS={wa:'WhatsApp',tg:'Telegram',max:'MAX',call:'Телефон',other:'Другой канал'};
@@ -651,7 +667,33 @@ function plan_(s,event,now,staff,admins){
   function own(id,rev){
     const c=s.contacts[id];return c&&c.owner===a&&c.rev===Number(rev)&&!['optout','invalid'].includes(c.status)?c:null;
   }
-  function actionCore(c,k){
+  function actionCore(c,k,draft){
+    if(k==='multi'){
+      const selected=draft.selected;
+      if(!['claimed','ready','waiting','closed'].includes(c.status)||!selected.length||
+        selected.some(x=>!OUTCOME_KEYS.includes(x))||new Set(selected).size!==selected.length||
+        (selected.includes('call_missed')&&selected.length!==1)||(selected.includes('booked')&&selected.includes('not_now')))return stale();
+      if(selected.includes('call_missed')){
+        if(c.status==='closed')return stale();
+        activity(c,'call_missed');if(draft.note)activity(c,'note',draft.note);
+        patch(c,{status:'waiting',due:due_(now,1)});
+      }else{
+        if(c.phase==='first'){
+          if(!['claimed','ready'].includes(c.status))return stale();
+          extendPlan(c);activity(c,'first_sent');
+        }else if(c.status==='claimed'||selected.includes('talked')){extendPlan(c);activity(c,'follow_sent');}
+        // Record all facts once, with the primary stage last for existing stage derivation.
+        const primary=['booked','not_now','objection','interest','feedback','referral','talked'].find(x=>selected.includes(x));
+        selected.filter(x=>x!==primary).forEach(x=>activity(c,x));activity(c,primary);
+        if(draft.note)activity(c,'note',draft.note);
+        if(primary==='booked'||primary==='referral')patch(c,{status:'closed',phase:'reply',due:''});
+        else if(primary==='not_now')patch(c,{status:'waiting',phase:'follow',due:due_(now,30)});
+        else patch(c,{status:'ready',phase:primary==='feedback'?'referral':primary==='objection'?'clarify':'reply',due:now});
+      }
+      const result=c.status==='ready'?card_(s,c,a,d,false):next();
+      result.text='✅ '+c.firstName+' · результаты сохранены: '+selected.map(x=>OUTCOME_LABELS[x]).join(', ')+'.\n\n'+result.text;
+      result.callbackNotice='Результаты сохранены';return result;
+    }
     if(k==='sent'){
       if(!['claimed','ready'].includes(c.status))return stale();
       // Record an already completed action even if admin paused subsequent outreach.
@@ -694,11 +736,11 @@ function plan_(s,event,now,staff,admins){
     }
     return stale();
   }
-  function action(c,k){
-    const reversible=['sent','skip','call_missed','reply','interest','feedback','referral','objection','talked','booked','not_now','closed'];
+  function action(c,k,draft){
+    const reversible=['multi','sent','skip','call_missed','reply','interest','feedback','referral','objection','talked','booked','not_now','closed'];
     const before=copy_(c),start=ops.length;
     actionKey=a+':'+c.id+':'+c.rev;
-    const result=actionCore(c,k);
+    const result=actionCore(c,k,draft);
     const count=ops.slice(start).filter(op=>op.type==='activity'&&op.record.actionKey===actionKey).length;
     if(count&&reversible.includes(k)){
       emit({type:'undo_set',actor:a,value:{key:actionKey,id:c.id,before,rev:c.rev,count,at:now}});
@@ -737,7 +779,14 @@ function plan_(s,event,now,staff,admins){
   if(event.kind==='message'&&!isMenu&&!['/start','/menu','/ping','Отмена'].includes(input)&&s.pending[a]){
     const x=s.pending[a];
     if(x.kind==='search'||x.kind==='search_page'){clear();pending({kind:'search_page',query:raw});r=list_(s,a,raw,false,now,0);}
-    else if(x.kind==='note'){
+    else if(x.kind==='outcomes'&&x.editNote){
+      const c=own(x.id,x.rev);
+      if(!c){clear();r=stale();}
+      else if(!raw||raw.length>240)r=prompt_('Введите заметку до 240 символов.');
+      else{const draft=Object.assign({},x,{note:raw,editNote:false});pending(draft);r=outcomes_(s,c,draft);}
+    }else if(x.kind==='outcomes'){
+      const c=own(x.id,x.rev);if(!c){clear();r=stale();}else r=outcomes_(s,c,x);
+    }else if(x.kind==='note'){
       const c=own(x.id,x.rev);
       if(!c){clear();r=stale();}
       else if(!input||input.length>240)r=prompt_('Введите 1–240 символов.');
@@ -787,7 +836,7 @@ function plan_(s,event,now,staff,admins){
       r=inline_('📁 База · DEMO\n'+Object.keys(counts).map(k=>STATUS[k]+': '+counts[k]).join('\n')+'\n\nПроверка импорта: функция inspectClientImport в редакторе GAS. Реальная база не подключена.',[[btn_('↩ Управление','admin')]]);
     }else if(input==='admin:reports'){
       r=report_(s,d,staff);r.markup.inline_keyboard.push([btn_('↩ Управление','admin')]);
-    }else if(input==='admin:diag')r=inline_('🔧 CRM V0.7.1 · DEMO\nЗаписей журнала: '+s.seen.size+
+    }else if(input==='admin:diag')r=inline_('🔧 CRM V0.7.2 · DEMO\nЗаписей журнала: '+s.seen.size+
       '\nВерсия настроек: '+s.cfg.version+'\nТранспорт: webhook',[[btn_('↩ Управление','admin')]]);
     else if(input==='Отмена'||input==='cancel')r=menu_('Отменено.');
     else if(event.kind==='callback'&&p[0]==='o'){
@@ -825,7 +874,27 @@ function plan_(s,event,now,staff,admins){
         r=inline_(c.fullName+'\n'+(k==='optout'?'Исключить из общения?':'Отметить номер как неверный?'),
           [[btn_('Подтвердить','a:'+c.id+':'+c.rev+':confirm_'+k,'danger')],[btn_('Назад','a:'+c.id+':'+c.rev+':less')]]);
       }else if(['confirm_optout','confirm_invalid'].includes(k))r=action(c,k.slice(8));
-      else if(k==='outcome')r=outcomes_(s,c);
+      else if(k==='outcome'){
+        const draft={kind:'outcomes',id:c.id,rev:c.rev,selected:[],note:'',editNote:false};
+        pending(draft);r=outcomes_(s,c,draft);
+      }else if(k.startsWith('sel_')||k==='outnote'||k==='outsave'){
+        const draft=priorPending;
+        if(!draft||draft.kind!=='outcomes'||draft.id!==c.id||draft.rev!==c.rev)r=stale();
+        else if(k.startsWith('sel_')){
+          const nextDraft=Object.assign({},draft,{selected:outcomeSelection_(draft.selected,k.slice(4)),editNote:false});
+          pending(nextDraft);r=outcomes_(s,c,nextDraft);
+        }else if(k==='outnote'){
+          pending(Object.assign({},draft,{editNote:true}));
+          r=inline_('Введите короткую заметку (до 240 символов).',
+            [[btn_('Без изменений','a:'+c.id+':'+c.rev+':outback')]]);
+        }else if(!draft.selected.length){
+          pending(draft);r=outcomes_(s,c,draft);r.text+='\nВыберите хотя бы один результат.';
+        }else r=action(c,'multi',draft);
+      }else if(k==='outback'){
+        if(priorPending&&priorPending.kind==='outcomes'&&priorPending.id===c.id&&priorPending.rev===c.rev){
+          const draft=Object.assign({},priorPending,{editNote:false});pending(draft);r=outcomes_(s,c,draft);
+        }else r=stale();
+      }
       else if(k==='channels')r=channels_(c);
       else if(k.startsWith('ch_')&&Object.prototype.hasOwnProperty.call(CHANNELS,k.slice(3))){patch(c,{channel:CHANNELS[k.slice(3)]});r=card_(s,c,a,d,false);}
       else if(k==='refresh'){patch(c,{version:s.cfg.version});r=card_(s,c,a,d,false);}
@@ -1114,6 +1183,31 @@ function selfTestCRM(){
   const rr=retireScreens_({},101,5,[3,4,5,3],(_c,_m,p)=>{retired.push(p.message_id);if(p.message_id===4)throw Error('test');});
   check(retired.join(',')==='3,4'&&rr.ids.join(',')==='5,4'&&!rr.ok,'retire old screens and retry failures');
   check(retireScreens_({},101,5,[5],()=>{throw Error('should not run');}).ok,'keep current screen');
+  const ms=initial_(settings,contacts,scripts),mj=[];
+  const mg=(input,actor='101',kind='callback')=>{const p=plan_(ms,{actor,input,kind},now,staff,admins);mj.push(...p.ops);return p.response;};
+  mg('next');const mc=ms.contacts['demo-01'];
+  mg(b(mc,'outcome'));const initialRev=mc.rev;
+  mg(b(mc,'outsave'));check(mc.rev===initialRev&&ms.activities.length===0,'empty selection not saved');
+  mg(b(mc,'sel_talked'));mg(b(mc,'sel_interest'));mg(b(mc,'sel_feedback'));
+  check(ms.pending['101'].selected.length===3&&mc.rev===initialRev&&ms.activities.length===0,'multi draft no mutation');
+  mg(b(mc,'sel_feedback'));check(ms.pending['101'].selected.length===2,'deselect');
+  mg(b(mc,'sel_feedback'));mg(b(mc,'outnote'));mg('Synthetic context','101','message');
+  check(ms.pending['101'].note==='Synthetic context','optional note');
+  mg(b(mc,'outsave'),'202');check(ms.activities.length===0,'foreign save denied');
+  const saved=mg(b(mc,'outsave'));
+  check(stats_(ms,d,'101').sent===1&&stats_(ms,d,'101').interest===1&&stats_(ms,d,'101').feedback===1&&touched_(ms,'101',d).size===1,'multiple outcomes one touch');
+  check(stage_(ms,mc)==='interest'&&mc.status==='ready','deterministic primary stage');
+  check(ms.activities.some(x=>x.note==='Synthetic context')&&saved.callbackNotice==='Результаты сохранены','note and confirmation');
+  mg('a:'+mc.id+':'+initialRev+':outsave');check(stats_(ms,d,'101').feedback===1&&ms.activities.filter(x=>x.kind==='feedback').length===1,'stale save ignored');
+  const mt=saved.markup.inline_keyboard.flat().find(x=>String(x.callback_data||'').startsWith('undo:')).callback_data;
+  mg(mt);check(ms.activities.length===0&&mc.status==='claimed','whole batch undo');
+  mg(b(mc,'outcome'));mg(b(mc,'sel_interest'));mg(b(mc,'sel_call_missed'));
+  check(ms.pending['101'].selected.join(',')==='call_missed','missed exclusive');
+  mg(b(mc,'sel_booked'));mg(b(mc,'sel_not_now'));check(ms.pending['101'].selected.join(',')==='not_now','booking deferred exclusive');
+  mg(b(mc,'less'));check(!ms.pending['101']&&ms.activities.length===0,'cancel no mutation');
+  mg(b(mc,'outsave'));check(ms.activities.length===0,'cancelled draft cannot save');
+  const mr=initial_(settings,contacts,scripts);mj.forEach(op=>apply_(mr,op));
+  check(JSON.stringify(mr.contacts)===JSON.stringify(ms.contacts)&&JSON.stringify(mr.activities)===JSON.stringify(ms.activities),'multi replay');
   const replay=initial_(settings,contacts,scripts);journal.flat().forEach(op=>apply_(replay,op));
   check(JSON.stringify(replay.contacts)===JSON.stringify(s.contacts)&&JSON.stringify(replay.plans)===JSON.stringify(s.plans)&&
     JSON.stringify(replay.activities)===JSON.stringify(s.activities)&&JSON.stringify(replay.cfg)===JSON.stringify(s.cfg),'journal replay');
