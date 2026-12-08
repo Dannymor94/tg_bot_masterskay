@@ -2,6 +2,7 @@
 
 import argparse
 import asyncio
+import csv
 import logging
 import os
 import sqlite3
@@ -21,6 +22,7 @@ from aiogram.types import (
 )
 
 from crm_lite.store import Store
+from crm_lite.yclients_csv import import_export, inspect_export
 
 LOG = logging.getLogger("crm_lite")
 FORMAT = """Создание кампании: /campaign и 8 блоков через строку ---
@@ -291,8 +293,16 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Isolated CRM-LITE")
     group = parser.add_mutually_exclusive_group()
     group.add_argument("--import-csv", type=Path)
+    group.add_argument("--inspect-yclients", type=Path)
+    group.add_argument("--import-yclients", type=Path)
     group.add_argument("--backup", type=Path)
     args = parser.parse_args()
+    if args.inspect_yclients:
+        try:
+            print(inspect_export(args.inspect_yclients))
+        except (OSError, ValueError, csv.Error):
+            raise SystemExit("Cannot read client export; check headers and CSV format") from None
+        return
     owner = int(os.environ["CRM_OWNER_ID"])
     admins = {int(x) for x in os.environ["CRM_ADMIN_IDS"].split(",") if x.strip()}
     if not admins or owner in admins:
@@ -301,7 +311,12 @@ def main() -> None:
         os.environ.get("CRM_DB", str(Path.home() / ".local/share/studio-crm-lite/crm.sqlite3"))
     ).expanduser()
     store = Store(path, owner, admins)
-    if args.import_csv:
+    if args.import_yclients:
+        try:
+            print(import_export(store, owner, args.import_yclients))
+        except (OSError, ValueError, csv.Error):
+            raise SystemExit("Client export rejected; inspect format and consent conflicts") from None
+    elif args.import_csv:
         print(store.import_csv(owner, args.import_csv))
     elif args.backup:
         if args.backup.exists():

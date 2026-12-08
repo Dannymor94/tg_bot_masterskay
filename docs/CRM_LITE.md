@@ -22,6 +22,19 @@ The original file remains unchanged. Existing numbers are not overwritten;
 opt-outs survive. Test with synthetic data before using real client data.
 Run python -m crm_lite (using uv run --frozen if appropriate).
 
+For a native Russian-language YCLIENTS export (UTF-8 CSV, comma or semicolon),
+first run python -m crm_lite --inspect-yclients /private/path/export.csv.
+This reports aggregate counts only, needs no token/staff config and creates no
+database. After separate owner confirmation of the consent source and live-data
+release, run python -m crm_lite --import-yclients /private/path/export.csv.
+Only explicit «Да» in BOTH consent columns qualifies. Any duplicate with negative
+or unknown consent blocks that number. The adapter retains only first name and
+normalized primary phone; it ignores birth dates, comments, email and financial
+data. Conflicting consent for an existing active contact aborts the whole import;
+reconcile and revoke affected contacts before any further outreach. A preview
+with zero eligible contacts is a valid result, not a reason to override consent.
+The source is read-only and no real export belongs in GitHub or test fixtures.
+
 Owner: /start, /campaign (template instructions, eight fields separated by --- on
 its own line, then preview and publish), /pause (stop new assignments), /report,
 and /transfer CONTACT_ID ADMIN_ID. Admin: /start, /next, /find NAME_OR_PHONE,
@@ -53,6 +66,8 @@ retried. No scheduled automatic daily submission in this version.
   Search currently covers assigned contacts, not the complete database.
 - No WhatsApp inbound integration or automatic client messages. No raw WhatsApp
   messages or free-text client notes imported. No XLSX import (export CSV first).
+  Native CSV supports the explicit Russian header/consent schema; other export
+  schemas require a separately reviewed adapter.
 - Owner report labels staff by configured Telegram IDs; current quota is displayed,
   not historical quota snapshots. Existing report submissions remain immutable.
 - Staff cards reveal only their assigned contact to an authorized private chat.
