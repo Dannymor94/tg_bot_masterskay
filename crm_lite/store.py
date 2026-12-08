@@ -1,7 +1,6 @@
 """Isolated CRM-LITE persistence. No network calls or production data fixtures."""
 
 import csv
-import hashlib
 import json
 import re
 import sqlite3
@@ -40,9 +39,9 @@ CREATE TABLE IF NOT EXISTS actions (
     revision INTEGER NOT NULL, kind TEXT NOT NULL, day TEXT NOT NULL,
     at TEXT NOT NULL, UNIQUE(contact, revision)
 );
-CREATE TABLE IF NOT EXISTS reports (
-    id INTEGER PRIMARY KEY, actor INTEGER NOT NULL, day TEXT NOT NULL,
-    digest TEXT NOT NULL UNIQUE, body TEXT NOT NULL, sent INTEGER NOT NULL DEFAULT 0
+CREATE TABLE IF NOT EXISTS notes (
+    id INTEGER PRIMARY KEY, contact INTEGER NOT NULL REFERENCES contacts(id),
+    actor INTEGER NOT NULL, body TEXT NOT NULL, at TEXT NOT NULL
 );
 CREATE UNIQUE INDEX IF NOT EXISTS one_claim_per_admin
 ON contacts(owner) WHERE state='claimed';
@@ -99,12 +98,11 @@ def parse_campaign(text: str) -> dict:
 
 
 class Store:
-    def __init__(self, path: Path, owner: int, admins: set[int]):
-        if owner <= 0 or any(a <= 0 for a in admins):
+    def __init__(self, path: Path, staff_ids: set[int]):
+        if not staff_ids or any(a <= 0 for a in staff_ids):
             raise ValueError("invalid staff IDs")
         self.path = path
-        self.owner = owner
-        self.admins = admins - {owner}
+        self.staff_ids = frozenset(staff_ids)
         path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
         with self.tx() as db:
             db.executescript(SCHEMA)
@@ -125,20 +123,12 @@ class Store:
             db.close()
 
     def staff(self, actor: int) -> None:
-        if actor != self.owner and actor not in self.admins:
+        if actor not in self.staff_ids:
             raise PermissionError("staff only")
 
-    def admin(self, actor: int) -> None:
-        if actor not in self.admins:
-            raise PermissionError("admin only")
-
-    def owner_only(self, actor: int) -> None:
-        if actor != self.owner:
-            raise PermissionError("owner only")
-
     def import_csv(self, actor: int, file: Path) -> dict:
-        """Offline owner operation: explicit eligible=yes, no overwrite of existing records."""
-        self.owner_only(actor)
+        """Offline operation: explicit eligible=yes, no overwrite of existing records."""
+        self.staff(actor)
         result = dict(added=0, duplicate=0, rejected=0)
         with file.open(encoding="utf-8-sig", newline="") as stream, self.tx() as db:
             reader = csv.DictReader(stream)
@@ -160,7 +150,7 @@ class Store:
         return result
 
     def draft(self, actor: int, text: str) -> int:
-        self.owner_only(actor)
+        self.staff(actor)
         config = parse_campaign(text)
         with self.tx() as db:
             row = db.execute(
@@ -170,7 +160,7 @@ class Store:
             return int(row["id"])
 
     def publish(self, actor: int, version: int) -> None:
-        self.owner_only(actor)
+        self.staff(actor)
         with self.tx() as db:
             if not db.execute("SELECT id FROM campaigns WHERE id=?", (version,)).fetchone():
                 raise ValueError("unknown revision")
@@ -178,7 +168,7 @@ class Store:
             db.execute("UPDATE campaigns SET published=1 WHERE id=?", (version,))
 
     def pause(self, actor: int) -> None:
-        self.owner_only(actor)
+        self.staff(actor)
         with self.tx() as db:
             db.execute("UPDATE campaigns SET published=0 WHERE published=1")
 
@@ -196,8 +186,114 @@ class Store:
         )
         return row
 
+    def mission(self, actor: int, now: datetime) -> dict:
+        self.staff(actor)
+        with self.tx() as db:
+            active = self.active(db)
+            cfg = json.loads(active["config"]) if active else None
+            sent = db.execute(
+                """SELECT COUNT(DISTINCT contact) FROM actions
+                   WHERE actor=? AND day=? AND kind='first_sent'""",
+                (actor, day(now)),
+            ).fetchone()[0]
+            due = db.execute(
+                """SELECT COUNT(*) FROM contacts WHERE owner=? AND due<=?
+                   AND state IN ('ready','waiting')""",
+                (actor, stamp(now)),
+            ).fetchone()[0]
+            available = db.execute("SELECT COUNT(*) FROM contacts WHERE state='new'").fetchone()[0]
+            return dict(
+                config=cfg, version=active["id"] if active else None,
+                sent=sent, due=due, available=available,
+            )
+
+    def versions(self, actor: int) -> list[dict]:
+        self.staff(actor)
+        with self.tx() as db:
+            return [
+                dict(id=r["id"], name=json.loads(r["config"])["name"], active=r["published"])
+                for r in db.execute("SELECT * FROM campaigns ORDER BY id DESC LIMIT 8")
+            ]
+
+    def change(self, actor: int, version: int, field: str, value: str) -> int:
+        self.staff(actor)
+        fields = ("name", "goal", "quota", "first", "reply", "follow", "referral", "clarify")
+        if field not in fields:
+            raise ValueError("unknown field")
+        with self.tx() as db:
+            active = self.active(db)
+            if active is None or active["id"] != version:
+                raise ValueError("campaign changed; reopen settings")
+            cfg = json.loads(active["config"])
+            cfg[field] = value.strip()
+            config = parse_campaign("\n---\n".join(str(cfg[k]) for k in fields))
+            row = db.execute(
+                "INSERT INTO campaigns(config,published) VALUES(?,0) RETURNING id",
+                (json.dumps(config, ensure_ascii=False),),
+            ).fetchone()
+            new = int(row["id"])
+            db.execute("UPDATE campaigns SET published=0 WHERE published=1")
+            db.execute("UPDATE campaigns SET published=1 WHERE id=?", (new,))
+            return new
+
+    def dialogues(self, actor: int, now: datetime) -> list[dict]:
+        self.staff(actor)
+        with self.tx() as db:
+            return [
+                dict(r)
+                for r in db.execute(
+                    """SELECT id,name,state,due FROM contacts WHERE owner=?
+                       AND state IN ('claimed','ready','waiting') AND phase!='first'
+                       ORDER BY CASE WHEN due<=? THEN 0 ELSE 1 END,due IS NULL,due,id LIMIT 30""",
+                    (actor, stamp(now)),
+                )
+            ]
+
+    def get_card(self, actor: int, contact: int) -> dict | None:
+        self.staff(actor)
+        with self.tx() as db:
+            row = db.execute(
+                """SELECT id FROM contacts WHERE id=? AND owner=?
+                   AND state NOT IN ('invalid','optout','new')""",
+                (contact, actor),
+            ).fetchone()
+            return self.card(db, contact) if row else None
+
+    def history(self, actor: int, contact: int) -> list[str]:
+        self.staff(actor)
+        with self.tx() as db:
+            if not db.execute(
+                "SELECT id FROM contacts WHERE id=? AND owner=? AND state!='optout'",
+                (contact, actor),
+            ).fetchone():
+                raise PermissionError("not assigned")
+            rows = db.execute(
+                """SELECT at,kind AS body FROM actions WHERE contact=?
+                   UNION ALL SELECT at,body FROM notes WHERE contact=?
+                   ORDER BY at DESC LIMIT 6""",
+                (contact, contact),
+            ).fetchall()
+            return [f"{r['at'][:10]} · {r['body']}" for r in rows]
+
+    def note(self, actor: int, contact: int, value: str, now: datetime) -> None:
+        self.staff(actor)
+        value = value.strip()
+        if not value or len(value) > 400:
+            raise ValueError("note length")
+        with self.tx() as db:
+            if not db.execute(
+                """SELECT id FROM contacts WHERE id=? AND owner=?
+                   AND state NOT IN ('new','optout','invalid')""",
+                (contact, actor),
+            ).fetchone():
+                raise PermissionError("not assigned")
+            db.execute(
+                "INSERT INTO notes(contact,actor,body,at) VALUES(?,?,?,?)",
+                (contact, actor, value, stamp(now)),
+            )
+
     def next_contact(self, actor: int, now: datetime) -> dict | None:
-        self.admin(actor)
+        self.staff(actor)
         with self.tx() as db:
             existing = db.execute(
                 "SELECT id FROM contacts WHERE owner=? AND state='claimed'", (actor,)
@@ -206,7 +302,7 @@ class Store:
                 return self.card(db, existing["id"])
             due = db.execute(
                 """SELECT id FROM contacts WHERE owner=? AND state IN ('ready','waiting')
-                   AND due<=? AND phase!='first' ORDER BY due,id LIMIT 1""",
+                   AND due<=? AND phase!='first' ORDER BY CASE WHEN state='ready' THEN 0 ELSE 1 END,due,id LIMIT 1""",
                 (actor, stamp(now)),
             ).fetchone()
             if due:
@@ -242,7 +338,7 @@ class Store:
             return self.card(db, row["id"])
 
     def find(self, actor: int, query: str) -> list[dict]:
-        self.admin(actor)
+        self.staff(actor)
         query = query.strip()[:100]
         if not query:
             return []
@@ -257,7 +353,7 @@ class Store:
             return [self.card(db, row["id"]) for row in rows]
 
     def record(self, actor: int, contact: int, revision: int, action: str, now: datetime) -> bool:
-        self.admin(actor)
+        self.staff(actor)
         if action not in {
             "sent",
             "reply",
@@ -283,7 +379,7 @@ class Store:
                 return False
             state, phase, due, kind = row["state"], row["phase"], None, action
             if action == "sent":
-                if state != "claimed":
+                if state not in ("claimed", "ready"):
                     return False
                 kind = "first_sent" if phase == "first" else "follow_sent"
                 state = "waiting"
@@ -291,12 +387,16 @@ class Store:
                     phase = "follow"
                     due = stamp(now + timedelta(days=3))
             elif action == "skip":
-                if state != "claimed":
+                if state not in ("claimed", "ready", "waiting"):
                     return False
                 state = "waiting"
                 due = stamp(now + timedelta(days=1))
             elif action in ("reply", "interest", "feedback", "referral", "objection"):
+                if phase == "first":
+                    return False
                 state, phase, due = "ready", "reply", stamp(now)
+                if action == "referral":
+                    state, due = "closed", None
                 if action == "feedback":
                     phase = "referral"
                 if action == "objection":
@@ -316,8 +416,8 @@ class Store:
             return True
 
     def transfer(self, actor: int, contact: int, target: int) -> bool:
-        self.owner_only(actor)
-        self.admin(target)
+        self.staff(actor)
+        self.staff(target)
         with self.tx() as db:
             return bool(
                 db.execute(
@@ -335,7 +435,7 @@ class Store:
             return self.report_text(db, actor, now)
 
     def report_text(self, db, actor: int, now: datetime) -> str:
-        ids = sorted(self.admins) if actor == self.owner else [actor]
+        ids = sorted(self.staff_ids)
         active = self.active(db)
         quota = json.loads(active["config"])["quota"] if active else None
         lines = [f"Отчёт • {day(now)} (МСК)", f"План сейчас: {quota or 'пауза'}"]
@@ -377,11 +477,11 @@ class Store:
                 "SELECT COUNT(*) FROM contacts WHERE owner=? AND state='waiting'",
                 (staff_id,),
             ).fetchone()[0]
-            lines.append(f"\nАдминистратор {staff_id}")
+            lines.append(f"\nСотрудник {staff_id}")
             lines.append(f"План: {counts.get('first_sent', 0)}/{quota or '—'}")
             lines.extend(f"{labels[k]}: {counts.get(k, 0)}" for k in KINDS)
             lines.append(f"Ожидают: {waiting} | Действия к сроку: {due}")
-        if actor == self.owner:
+        if ids:
             lines.extend(
                 [
                     "\nИТОГО (по сотрудникам)",
@@ -390,27 +490,3 @@ class Store:
                 ]
             )
         return "\n".join(lines)
-
-    def submit_report(self, actor: int, now: datetime) -> int:
-        self.admin(actor)
-        with self.tx() as db:
-            body = self.report_text(db, actor, now)
-            digest = hashlib.sha256(f"{actor}:{body}".encode()).hexdigest()
-            db.execute(
-                "INSERT OR IGNORE INTO reports(actor,day,digest,body) VALUES(?,?,?,?)",
-                (actor, day(now), digest, body),
-            )
-            return int(db.execute("SELECT id FROM reports WHERE digest=?", (digest,)).fetchone()[0])
-
-    def pending_reports(self) -> list[dict]:
-        with self.tx() as db:
-            return [
-                dict(row)
-                for row in db.execute(
-                    "SELECT id,body FROM reports WHERE sent=0 ORDER BY id LIMIT 10"
-                )
-            ]
-
-    def mark_report_sent(self, report_id: int) -> None:
-        with self.tx() as db:
-            db.execute("UPDATE reports SET sent=1 WHERE id=?", (report_id,))
