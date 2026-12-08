@@ -211,7 +211,7 @@ function ack_() {
   return HtmlService.createHtmlOutput('OK');
 }
 
-// CRM-LITE GAS V0.6. Synthetic pilot only. Event journal is authoritative.
+// CRM-LITE GAS V0.6.1. Synthetic pilot only. Event journal is authoritative.
 const MENU = [['Продолжить общение'],['Найти клиента'],['Клиенты','Отчёт']];
 const ALIASES = {'Продолжить общение':'next','Найти клиента':'search','🔎 Найти клиента':'search','▶ Начать общение':'startday','Начать общение':'startday','Миссия дня':'startday',
   '👥 Клиенты':'clients','Клиенты':'clients','📊 Отчёт':'report','Отчёт':'report',
@@ -446,10 +446,10 @@ function card_(s,c,a,d,more){
     if(c.phone)copies.push(copyButton_('Номер',c.phone));
     rows.push(copies);
     // Demo numbers are fictional and must never be used for outgoing requests.
-    text+='\n\nДЕМО · номер вымышленный. WhatsApp не открывается.';
+    text+='\n\nДЕМО · вымышленный номер.';
     if(own&&c.phone)rows.push([btn_('💬 Способы связи',base+'channels')]);
   }
-  if(canSend)rows.push([btn_('✓ Написал',base+'sent','success'),btn_('Результат',base+'outcome','primary')]);
+  if(canSend)rows.push([btn_('✓ Отправлено',base+'sent','success'),btn_('Итог разговора',base+'outcome','primary')]);
   if(own&&c.phase!=='first'&&!blocked&&!canSend)rows.push([btn_('💬 Есть ответ',base+'outcome','primary')]);
   if(c.status==='queued'&&own)rows.push([btn_('Взять в работу',base+'take','primary')]);
   if(c.status==='new'){text+='\nСвободный клиент.';rows.push([btn_('Начать общение','a:'+c.id+':'+c.rev+':take','primary')]);}
@@ -468,7 +468,7 @@ function card_(s,c,a,d,more){
   }
   text+='\n\n🌿 '+(i>=0?'Клиент '+(i+1)+'/'+p.ids.length+' · ':'')+
     progress_(s,a,d).split('\n')[0].replace(/^🌿 /,'');
-  rows.push([btn_('↩ Список на сегодня','startday'),btn_('👥 Клиенты','clients')]);
+  rows.push([btn_('↩ Сегодня','startday')]);
   return inline_(text,rows);
 }
 function clientHub_(s,a){
@@ -602,7 +602,10 @@ function plan_(s,event,now,staff,admins){
         extendPlan(c);
         activity(c,'first_sent');patch(c,{status:'waiting',phase:'follow',due:due_(now,s.versions[c.version].followDays)});
       }else{activity(c,'follow_sent');patch(c,{status:'waiting',phase:'follow',due:due_(now,s.versions[c.version].followDays)});}
-      return next();
+      const result=next();
+      result.text='✅ '+c.firstName+' · касание сохранено.\n\n'+result.text;
+      result.callbackNotice='Касание сохранено';
+      return result;
     }
     if(k==='skip'){
       if(!['claimed','ready','waiting','queued'].includes(c.status))return stale();
@@ -681,7 +684,7 @@ function plan_(s,event,now,staff,admins){
       r=inline_('📁 База · DEMO\n'+Object.keys(counts).map(k=>STATUS[k]+': '+counts[k]).join('\n'),[[btn_('↩ Управление','admin')]]);
     }else if(input==='admin:reports'){
       r=report_(s,d,staff);r.markup.inline_keyboard.push([btn_('↩ Управление','admin')]);
-    }else if(input==='admin:diag')r=inline_('🔧 CRM V0.6 · DEMO\nЗаписей журнала: '+s.seen.size+
+    }else if(input==='admin:diag')r=inline_('🔧 CRM V0.6.1 · DEMO\nЗаписей журнала: '+s.seen.size+
       '\nВерсия настроек: '+s.cfg.version+'\nТранспорт: webhook',[[btn_('↩ Управление','admin')]]);
     else if(input==='Отмена'||input==='cancel')r=menu_('Отменено.');
     else if(event.kind==='callback'&&p[0]==='o'){
@@ -759,7 +762,7 @@ function doPost(e){
   }finally{lock.releaseLock();}
   let delivered=true;
   if(event.kind==='callback'){
-    try{telegram_(cfg,'answerCallbackQuery',{callback_query_id:event.callback});}catch(_){delivered=false;}
+    try{telegram_(cfg,'answerCallbackQuery',{callback_query_id:event.callback,text:response.callbackNotice||undefined});}catch(_){delivered=false;}
   }
   if(response.text){
     try{
@@ -824,7 +827,10 @@ function selfTestCRM(){
   check(other.text.includes('другой сотрудник')&&!other.markup.inline_keyboard.flat().some(b=>b.copy_text),'foreign read-only');
   run('202',b(a,'sent'));check(a.status==='claimed','ownership');
   run('101',b(a,'reply'));check(a.phase==='first','no pre-send reply');
-  const old=b(a,'sent');run('101',old);check(a.status==='waiting'&&a.phase==='follow','first sent');
+  const old=b(a,'sent'),confirmed=run('101',old);check(a.status==='waiting'&&a.phase==='follow','first sent');
+  check(confirmed.callbackNotice==='Касание сохранено'&&confirmed.text.startsWith('✅ '+a.firstName+' · касание сохранено.'),'visible confirmation');
+  check(confirmed.text.includes(s.contacts['demo-02'].fullName),'next contact shown');
+  check(card.markup.inline_keyboard.flat().some(b=>b.text==='✓ Отправлено'),'gender-neutral button');
   check(progress_(s,'101',d).includes('1/3'),'progress');
   const count=s.activities.length;run('101',old);check(s.activities.length===count,'stale callback');
   const c=s.contacts['demo-02'];check(c.status==='claimed','auto next');
