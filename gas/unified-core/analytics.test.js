@@ -38,7 +38,7 @@ function run(src){
  const replay=init();for(const ops of journal)for(const op of ops)api.apply(replay,op);
  ck(JSON.stringify(replay.interactions)===JSON.stringify(s.interactions)&&JSON.stringify(replay.interactionVoids)===JSON.stringify(s.interactionVoids),'exact replay');
  ck(JSON.stringify(api.period(replay,range))===JSON.stringify(read()),'report replay stable');
- const op=journal.flat().find(o=>o.type==='interaction_v1');throws(()=>api.apply(s,op),'duplicate interaction');
+ const op=journal.flat().find(o=>o.type==='interaction_v2');throws(()=>api.apply(s,op),'duplicate interaction');
  const bad=JSON.parse(JSON.stringify(op));bad.record.id='i:101:demo-01:999';bad.record.actionKey='101:demo-01:999';bad.record.facts.sent=true;
  throws(()=>api.apply(s,bad),'forged fact rejected');
  throws(()=>api.period(s,{from:'2026-02-30',to:'2026-12-09'}),'invalid date');
@@ -49,10 +49,10 @@ function run(src){
  const empty=api.period(s,{from:'2026-01-01',to:'2026-01-01'});ck(empty.plan.rate===null&&empty.confirmedClients===0,'empty denominator');
  const c=go('202','next').card;
  const p=api.plan(s,{actor:'202',kind:'callback',analyticsEnabled:true,input:'a:'+c.id+':'+c.rev+':sent'},now,staff,admins);
- ck(p.ops.some(o=>o.type==='interaction_v1'&&o.record.channel==='unknown'&&o.record.facts.sent),'chat explicit message, unknown channel');
+ ck(p.ops.some(o=>o.type==='interaction_v2'&&o.record.channel==='unknown'&&o.record.facts.sent),'chat explicit message, unknown channel');
  // Journal provenance: a missing record or missing correction cannot silently inflate/deflate analytics.
- const group=journal.find(ops=>ops.some(o=>o.type==='interaction_v1'));
- throws(()=>api.row(s,group.filter(o=>o.type!=='interaction_v1'),'m:101:test','tg:101',{action:'outcome'}),'missing interaction row');
+ const group=journal.find(ops=>ops.some(o=>o.type==='interaction_v2'));
+ throws(()=>api.row(s,group.filter(o=>o.type!=='interaction_v2'),'m:101:test','tg:101',{action:'outcome'}),'missing interaction row');
  throws(()=>api.row(s,group,'u:123','tg:101',null),'source mismatch');
  throws(()=>api.row(s,group,'m:101:test','tg:202',{action:'outcome'}),'actor mismatch');
  const correction=journal.find(ops=>ops.some(o=>o.type==='interaction_void_v1'));
@@ -60,7 +60,7 @@ function run(src){
  const off=init();let old=api.plan(off,{actor:'101',kind:'callback',input:'next'},now,staff,admins);
  const oldCard=off.contacts['demo-01'];
  old=api.plan(off,{actor:'101',kind:'callback',input:'a:'+oldCard.id+':'+oldCard.rev+':sent'},now,staff,admins);
- ck(!old.ops.some(o=>o.type==='interaction_v1')&&!off.plans['101:2026-12-09'].analytics,'default off');
+ ck(!old.ops.some(o=>o.type==='interaction_v2')&&!off.plans['101:2026-12-09'].analytics,'default off');
  ck(api.period(off,range).plan.rate===null,'old plan no invented rate');
  const fresh=init();api.plan(fresh,{actor:'101',kind:'callback',input:'next',analyticsEnabled:true},now,staff,admins);
  const fc=fresh.contacts['demo-01'];
@@ -69,7 +69,7 @@ function run(src){
  // Incoming reply to a waiting contact on the next MSK day does not allocate a new plan.
  const replied=api.plan(fresh,{actor:'101',kind:'callback',input:'a:'+fc.id+':'+fc.rev+':reply',analyticsEnabled:true},later,staff,admins);
  const laterStats=api.period(fresh,{from:'2026-12-10',to:'2026-12-10',actor:'101'});
- ck(replied.ops.some(o=>o.type==='interaction_v1')&&laterStats.confirmedClients===1&&laterStats.plan.unmatchedConfirmedPersonDays===1&&laterStats.plan.rate===null,'unmatched day not a rate');
+ ck(replied.ops.some(o=>o.type==='interaction_v2')&&laterStats.confirmedClients===1&&laterStats.plan.unmatchedConfirmedPersonDays===1&&laterStats.plan.rate===null,'unmatched day not a rate');
  const u=fresh.undo['101'],rev=fc.rev;
  const undo=api.plan(fresh,{actor:'101',kind:'callback',input:'undo:'+u.key},later,staff,admins);
  ck(undo.ops.some(o=>o.type==='interaction_void_v1')&&api.period(fresh,{from:'2026-12-10',to:'2026-12-10'}).confirmedClients===0&&fc.rev>rev,'flag off still corrects existing record');
