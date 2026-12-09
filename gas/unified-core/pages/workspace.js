@@ -35,12 +35,12 @@ function blankDraft(){return {selected:[],reasons:[],needs:[],note:'',stay:false
 function pruneDraft(d){return {...d,reasons:tagAllowed('reasons',d.selected)?d.reasons:[],needs:tagAllowed('needs',d.selected)?d.needs:[]};}
 function toggle(a,k){if(a.includes(k))return a.filter(x=>x!==k);if(k==='call_missed')return [k];return a.filter(x=>x!=='call_missed'&&!(k==='booked'&&x==='not_now')&&!(k==='not_now'&&x==='booked')).concat(k);}
 function createController(send,id,notify){
- let snapshot=null,catalog=null,pending=null,busy=false,view='home',draft=blankDraft(),schedule=null,stale=false,channel='',origin='home';
+ let snapshot=null,catalog=null,periodReport=null,pending=null,busy=false,view='home',draft=blankDraft(),schedule=null,stale=false,channel='',origin='home';
  const dirty=()=>!!(schedule||draft.selected.length||draft.reasons.length||draft.needs.length||draft.note||draft.stay);
- const read=()=>({snapshot,catalog,pending,busy,view,draft,schedule,stale,channel,origin,dirty:dirty()});
+ const read=()=>({snapshot,catalog,periodReport,pending,busy,view,draft,schedule,stale,channel,origin,dirty:dirty()});
  const changed=()=>notify(read());
  const clear=()=>{draft=blankDraft();schedule=null;};
- function navigate(v){if(busy||pending||!['home','clients','card','outcomes','schedule','report'].includes(v)||v==='schedule'&&!schedule||v==='outcomes'&&schedule)return;if((v==='card'||v==='outcomes')&&!snapshot?.card)return;if(v==='card'&&['home','clients'].includes(view))origin=view;view=v;changed();}
+ function navigate(v){if(busy||pending||!['home','clients','card','outcomes','schedule','report'].includes(v)||v==='schedule'&&!schedule||v==='outcomes'&&schedule)return;if((v==='card'||v==='outcomes')&&!snapshot?.card)return;if(v==='card'&&['home','clients'].includes(view))origin=view;if(v!=='report')periodReport=null;view=v;changed();}
  function beginSchedule(){if(busy||pending||stale||dirty()||view!=='card'||!snapshot?.card?.canSchedule||snapshot.capabilities?.scheduling!==1)return;const c=snapshot.card,day=snapshot.day;const due=c.nextDueDay>=day&&c.nextDueDay<=addDay(day,90)?c.nextDueDay:addDay(day,1);schedule={dueDay:due,goal:Object.prototype.hasOwnProperty.call(followGoals,c.followup?.goal)?c.followup.goal:'follow'};view='schedule';changed();}
  function editSchedule(k,v){if(busy||pending||stale||view!=='schedule'||!schedule)return;if(k==='dueDay'&&typeof v==='string'&&v.length<=10||k==='goal'&&Object.prototype.hasOwnProperty.call(followGoals,v)){schedule={...schedule,[k]:v};changed();}}
  function cancelSchedule(){if(!busy&&!pending&&!stale&&schedule){schedule=null;view='card';changed();}}
@@ -51,7 +51,7 @@ function createController(send,id,notify){
  async function execute(command){
   if(busy||pending)return null;
   if(stale&&command.action!=='home')return null;
-  pending={...command,requestId:id()};return retry();
+  periodReport=null;pending={...command,requestId:id()};return retry();
  }
  async function retry(){
   if(!pending||busy)return null;
@@ -60,8 +60,14 @@ function createController(send,id,notify){
    const r=await send(operation);
    if(!r||r.requestId!==operation.requestId||typeof r.ok!=='boolean')throw Error('response');
    if(!r.ok){
+    if(operation.action==='report'&&['AUTH','FORBIDDEN'].includes(r.code)){pending=null;periodReport=null;}
     if(['STALE','CONFLICT','REQUEST','DISABLED'].includes(r.code)){pending=null;stale=['STALE','CONFLICT'].includes(r.code);if(stale)catalog=null;}
     return r;
+   }
+   if(operation.action==='report'){
+    const p=r.report;
+    if(!p||p.schema!==1||p.scope!==operation.scope||p.periodKey!==operation.period||p.period?.timezone!=='Europe/Moscow'||!p.summary||!p.followup||!Array.isArray(p.trend)||p.trend.length!==({today:1,week:7,month:30})[operation.period]||!Array.isArray(p.members)||(p.scope==='mine'&&p.members.length))throw Error('report');
+    periodReport=p;pending=null;stale=false;view='report';return r;
    }
    if(!r.snapshot||r.snapshot.mode!=='DEMO'||!r.snapshot.progress)throw Error('snapshot');
    if(operation.action==='catalog'&&(!r.catalog||r.catalog.schema!==1||!Array.isArray(r.catalog.rows)||r.catalog.rows.length>20||r.catalog.query!==operation.query||r.catalog.scope!==operation.scope||r.catalog.stage!==operation.stage))throw Error('catalog');
@@ -87,6 +93,7 @@ function createController(send,id,notify){
   if(action==='home')return !dirty()||stale?execute({action}):null;
   if(action==='schedule')return view==='schedule'&&scheduleValid(snapshot,schedule)?execute({action,contactId:c.id,rev:c.rev,dueDay:schedule.dueDay,goal:schedule.goal}):null;
   if(dirty()&&(action!=='outcome'||schedule))return null;
+  if(action==='report'&&view==='report'&&snapshot?.capabilities?.reports===1&&entry&&['today','week','month'].includes(entry.period)&&(entry.scope==='mine'||entry.scope==='team'&&snapshot.capabilities.teamReports===1))return execute({action,scope:entry.scope,period:entry.period});
   if(['next','plan'].includes(action))return execute({action});
   if(action==='history'&&view==='card'&&c?.historyPage?.hasNext)return execute({action,contactId:c.id,rev:c.rev,offset:c.historyPage.offset+c.historyPage.pageSize});
   if(action==='catalog'&&entry&&snapshot?.capabilities?.catalog===1)return execute({action,query:entry.query,scope:entry.scope,stage:entry.stage,offset:entry.offset});
@@ -148,6 +155,7 @@ function mount(win){
    get('channel-metrics').replaceChildren();for(const [k,label] of [...Object.entries(channels),['unknown','Не указан']]){const r=doc.createElement('div'),l=doc.createElement('span'),v=doc.createElement('strong');r.className='metric';l.textContent=label;v.textContent=String(snap.report.channels?.[k]??0);r.append(l,v);get('channel-metrics').append(r);}
    get('metrics').replaceChildren();for(const [k,label] of [['sent','Первичные касания'],['follow','Продолжения'],['answers','Ответы'],['interest','Есть интерес'],['feedback','Отзывы'],['booked','Записи'],['missed','Нет ответа на звонок']]){const r=doc.createElement('div'),l=doc.createElement('span'),v=doc.createElement('strong');r.className='metric';l.textContent=label;v.textContent=String(snap.report[k]);r.append(l,v);get('metrics').append(r);}
   }
+  renderPeriodReport(s);
   get('schedule-open').hidden=!card?.canSchedule||snap?.capabilities?.scheduling!==1;get('schedule-open').disabled=disabled||s.dirty;get('schedule-open').textContent=card?.nextDueDay?'Изменить срок / цель':'Назначить следующее общение';
   if(card){
    get('card-next').textContent=card.nextDueDay?[card.nextGoal||'Следующее общение',card.nextDueDay.split('-').reverse().join('.')].join(' · '):'';get('card-note').textContent=card.lastNote||'';get('card-context').hidden=!card.nextDueDay&&!card.lastNote;get('script-version').textContent=card.scriptVersion?'Версия '+card.scriptVersion:'';
@@ -237,22 +245,52 @@ function mount(win){
   for(const k of ['all','open','done']){const b=get('filter-'+k);b.className='small'+(filter===k?' on':'');b.setAttribute('aria-pressed',String(filter===k));}
   get('client-empty').textContent=matches.length?'':s.snapshot?.plan?.length?'Нет совпадений. Измените поиск или фильтр.':'Сформируйте план в разделе «Сегодня».';
  }
+
+ function renderPeriodReport(s){
+  const enabled=s.snapshot?.capabilities?.reports===1,team=s.snapshot?.capabilities?.teamReports===1;
+  get('period-controls').hidden=!enabled;get('legacy-report').hidden=enabled;
+  get('report-title').textContent=enabled?'Отчёты':'Мой отчёт';
+  get('report-team-option').hidden=!team;if(!team)get('report-scope').value='mine';
+  const blocked=s.busy||!!s.pending||s.stale||s.dirty;
+  for(const k of ['report-scope','report-period','report-load'])get(k).disabled=blocked||!enabled;
+  const p=s.periodReport,match=!!(p&&p.scope===get('report-scope').value&&p.periodKey===get('report-period').value);
+  get('period-result').hidden=!enabled||!match;
+  get('period-hint').textContent=s.dirty?'Сначала завершите или отмените черновик.':s.busy?'Загрузка отчёта…':match?'':'Выберите период и нажмите «Показать».';
+  if(!match){for(const k of ['period-metrics','period-trend','period-members','period-follow'])get(k).replaceChildren();get('period-meta').textContent='';get('period-quality').textContent='';return;}
+  const pct=v=>typeof v==='number'?Math.round(v*100)+'%':'—';
+  const plan=v=>v?.knownPersonDays?String(v.achieved)+' / '+v.quota+' · '+pct(v.rate):'План не сформирован / нет данных';
+  const add=(parent,label,value)=>{const r=doc.createElement('div'),l=doc.createElement('span'),v=doc.createElement('strong');r.className='metric';l.textContent=label;v.textContent=String(value);r.append(l,v);parent.append(r);};
+  const v=p.summary;
+  get('period-meta').textContent=p.period.from+' — '+p.period.to+' · МСК · '+p.asOf.slice(0,10)+' UTC';
+  get('period-quality').textContent='Уникальные клиенты за период; дни и сотрудники не суммируются. Отметки ручные, запись не подтверждена системой бронирования. Старых строк вне подтверждённого учёта: '+v.quality.legacyActivityRows+'. Процент плана отсутствует при неполном или смешанном учёте.';
+  const metrics=get('period-metrics');metrics.replaceChildren();add(metrics,'Зачтено по известным планам',plan(v.plan));
+  for(const [k,label] of [['interactions','Взаимодействия'],['attempts','Попытки'],['messagesSent','Отмеченные отправки'],['confirmedClients','Клиенты с касанием'],['repliedClients','Клиенты с ответом'],['interestClients','Есть интерес'],['feedbackClients','Получен отзыв'],['bookingReportedClients','Запись отмечена'],['missedCallAttempts','Не дозвонились']])add(metrics,label,v[k]);
+  const trend=get('period-trend');trend.replaceChildren();for(const d of p.trend)add(trend,d.day+' · клиентов '+d.confirmedClients,plan(d.plan));
+  const f=p.followup,follow=get('period-follow');follow.replaceChildren();
+  add(follow,'Открытые задачи сейчас',f.backlog.open);add(follow,'Просрочено сейчас',f.backlog.overdue);add(follow,'Первоначальный срок просрочен',f.backlog.originalPromiseOverdue);add(follow,'В срок / завершено',f.cohort.onTime+' / '+f.cohort.completed);add(follow,'Своевременность',pct(f.cohort.rate));add(follow,'Переносы / ревизии за период',f.reschedules);
+  const members=get('period-members');members.replaceChildren();get('period-members-wrap').hidden=p.scope!=='team';
+  for(const m of p.members)add(members,'Сотрудник '+m.actor+' · ответы '+m.summary.repliedClients,plan(m.summary.plan));
+ }
+ function loadReport(){return handle(c.act('report',{scope:get('report-scope').value,period:get('report-period').value}));}
+
  async function handle(p){
   if(!p)return;notice('Выполняем…');const r=await p;if(!r)return;
   if(r.ok){
    const receipt=r.receipt;
+   if(r.report){notice('Отчёт загружен','good');return;}
    if(receipt?.action==='schedule'&&r.savedSchedule){notice((r.replayed?'Сохранение ранее подтверждено':'Задача сохранена')+' · '+r.savedSchedule.dueDay+' · '+followGoals[r.savedSchedule.goal],'good');}
    else if(receipt&& !['next','plan','resume','schedule','take'].includes(receipt.action)){
     if(!r.replayed&&receipt.action!=='skip'&&r.snapshot.progress.basis==='confirmed')effect(d=>d.confirmed({confirmed:true,eventId:receipt.id,before:receipt.before,after:receipt.after,quota:receipt.quota,outcomes:receipt.outcomes,undo:receipt.action==='undo'}));
     notice(receipt.action==='undo'?'Отметка отменена':receipt.action==='skip'?'Отложено до завтра':'Результат сохранён'+(receipt.channel?' · '+channels[receipt.channel]:''),'good');
    }else notice(r.snapshot.card?'Готово':'Можно начать общение','good');
   }else{
-   const reasons={AUTH:'Вход истёк или доступ закрыт. Откройте CRM из Telegram заново.',BUSY:'Сервер занят. Повторите безопасно.',STALE:'Карточка изменилась. Обновите её. Текущая заметка не сохранена.',CONFLICT:'Запрос конфликтует с предыдущим. Обновите карточку.',DISABLED:'Тестовый API ещё не включён.',REQUEST:'Запрос отклонён.',SERVER:'Сохранение не подтверждено. Повторите безопасно.',UNKNOWN:'Ответ потерян. Повторите безопасно.'};
+   const reasons={FORBIDDEN:'Недостаточно прав для общего отчёта.',AUTH:'Вход истёк или доступ закрыт. Откройте CRM из Telegram заново.',BUSY:'Сервер занят. Повторите безопасно.',STALE:'Карточка изменилась. Обновите её. Текущая заметка не сохранена.',CONFLICT:'Запрос конфликтует с предыдущим. Обновите карточку.',DISABLED:'Тестовый API ещё не включён.',REQUEST:'Запрос отклонён.',SERVER:'Сохранение не подтверждено. Повторите безопасно.',UNKNOWN:'Ответ потерян. Повторите безопасно.'};
    notice(reasons[r.code]||'Действие не подтверждено.','bad');
   }
  }
  items.forEach(([k,label])=>{const b=doc.createElement('button');b.type='button';b.textContent=label;b.addEventListener('click',()=>{c.select(k);effect(d=>d.selection());});buttons.push(b);get('choices').append(b);});
  for(const [k,values] of Object.entries(tags))for(const [v,label] of Object.entries(values)){const b=doc.createElement('button');b.type='button';b.textContent=label;b.addEventListener('click',()=>c.tag(k,v));tagButtons.push([k,v,b]);get('tag-list-'+k).append(b);}
+ get('report-scope').value='mine';get('report-period').value='today';
  c=createController(send,id,render);
  get('schedule-open').addEventListener('click',()=>c.beginSchedule());get('schedule-date').addEventListener('change',()=>c.editSchedule('dueDay',get('schedule-date').value));get('schedule-goal').addEventListener('change',()=>c.editSchedule('goal',get('schedule-goal').value));for(const n of [0,1,3,7,30])get('schedule-d'+n).addEventListener('click',()=>c.editSchedule('dueDay',addDay(c.read().snapshot.day,n)));get('schedule-save').addEventListener('click',()=>handle(c.act('schedule')));get('schedule-cancel').addEventListener('click',()=>c.cancelSchedule());
  get('history-more').addEventListener('click',()=>handle(c.act('history')));for(const k of Object.keys(channels))get('pick-'+k).addEventListener('click',()=>c.setChannel(k));
@@ -262,7 +300,8 @@ function mount(win){
  get('next').addEventListener('click',()=>handle(c.act('next')));get('sent').addEventListener('click',()=>handle(c.act('sent')));get('skip').addEventListener('click',()=>handle(c.act('skip')));get('outcome').addEventListener('click',()=>c.navigate('outcomes'));
  get('note').addEventListener('input',()=>c.edit('note',get('note').value));get('stay').addEventListener('change',()=>c.edit('stay',get('stay').checked));get('save').addEventListener('click',()=>handle(c.act('outcome')));get('cancel').addEventListener('click',()=>c.back());get('reset').addEventListener('click',()=>c.reset());
  get('retry').addEventListener('click',()=>handle(c.retry()));get('refresh').addEventListener('click',()=>handle(c.act('home')));get('undo').addEventListener('click',()=>handle(c.act('undo')));
- get('nav-home').addEventListener('click',()=>c.navigate('home'));get('nav-clients').addEventListener('click',()=>enterClients());get('nav-report').addEventListener('click',()=>c.navigate('report'));
+ get('nav-home').addEventListener('click',()=>c.navigate('home'));get('nav-clients').addEventListener('click',()=>enterClients());get('nav-report').addEventListener('click',()=>{c.navigate('report');const s=c.read();if(s.view==='report'&&!s.dirty&&!s.pending&&!s.busy&&!s.stale&&!s.periodReport&&s.snapshot?.capabilities?.reports===1)loadReport();});
+ get('report-load').addEventListener('click',loadReport);for(const k of ['report-scope','report-period'])get(k).addEventListener('change',()=>renderPeriodReport(c.read()));
  get('quick-search').addEventListener('click',()=>enterClients(true));
  get('client-search').addEventListener('input',()=>{query=get('client-search').value;renderClients(c.read());});
  get('client-search').addEventListener('keydown',e=>{if(e.key==='Enter'&&c.read().snapshot?.capabilities?.catalog===1){e.preventDefault();loadCatalog();}});

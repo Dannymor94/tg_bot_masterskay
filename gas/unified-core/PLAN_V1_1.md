@@ -10,7 +10,7 @@ Approved by owner 2026-12-09. Synthetic only, no production deployment. Baseline
 | UX-04 | IN_REVIEW | Grouped history, context, quick channel selection, chat scope parity; UI review pending |
 | UX-05 | IN_REVIEW | Local structured outcome form, explicit inbound reply, referral continuity; CI and browser QA pending |
 | UX-06 | IN_REVIEW | Local schedule and reschedule draft, task timeline and no implicit allocation; CI/browser pending |
-| AN-02 | Pending | AN-01; authorized reports |
+| AN-02 | IN_REVIEW | Personal and administrator team reports; rolling MSK periods, canonical metrics and current staff breakdown, synthetic tests; required CI/browser/HIGH review pending |
 | AN-03 | Pending | Stable campaign IDs and cohort contract |
 | AN-04 | Pending | Actual channels and script version |
 | AN-05 | Pending | Structured reasons and feedback |
