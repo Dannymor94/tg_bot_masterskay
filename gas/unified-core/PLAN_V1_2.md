@@ -56,3 +56,5 @@ R5 refinement: default 30-day view so mature cohorts are visible; prior period a
 R6 launch audit: see LAUNCH_GATE.md. Synthetic-only contact and workbook guard is a P0 for real launch; production mode/import not implemented. Action-specific busy/confirmation feedback and accessible controls added. No live changes.
 
 R7: unified controlled PILOT candidate, separate explicitly approved private workbook, no synthetic profiles, existing demo remains default. Owner-only source preview and empty target preparation with 1..100 contact batch and explicit eligible count, strict consent flags and duplicate suppression. Mini App exclusion actions use same journal; no automatic messages or reminders. New Pages route /crm-v12/ uses fixed existing candidate /exec; owner must confirm deployment matches before activation. Live tests and independent review remain required.
+
+R7 launch hardening: profile-branch CI on push (no deploy), new URL assertions, sensitive view cleared on AUTH, exclusions do not trigger motivational celebration. Browser CI result and live configuration still required.

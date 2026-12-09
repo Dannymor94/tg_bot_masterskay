@@ -10,7 +10,7 @@ function run(src){
  const home=go('101','/start','message');
  ck(home.ops.length===0&&home.response.resetKeyboard,'home read only and clear old keyboard');
  const buttons=home.response.markup.inline_keyboard.flat();
- ck(buttons.filter(x=>x.web_app).length===1&&buttons[0].web_app.url==='https://dannymor94.github.io/tg_bot_masterskay/','inline app launch');
+ ck(buttons.filter(x=>x.web_app).length===1&&buttons[0].web_app.url==='https://dannymor94.github.io/tg_bot_masterskay/crm-v12/','inline app launch');
  ck(buttons.some(x=>x.callback_data==='report')&&buttons.some(x=>x.callback_data==='chat:due')&&buttons.some(x=>x.callback_data==='legacy'),'functional destinations');
  ck(!buttons.some(x=>x.callback_data?.includes('admin')),'no visible admin');
  ck(go('101','legacy').response.markup.keyboard.flat().length===4,'legacy available');

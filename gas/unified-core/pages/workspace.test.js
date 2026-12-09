@@ -88,6 +88,7 @@ async function run(api){
  adminMode='ok';await adm.retry();ck(JSON.stringify(commands.at(-1))===frozenAdmin&&!adm.read().dirty&&adm.read().view==='admin'&&adm.read().snapshot.admin.version===2,'admin confirmed replay');
  adm.editAdmin('goal','New goal');adminMode='denied';await adm.act('admin_config');ck(adm.read().view==='home'&&!adm.read().snapshot.admin&&!adm.read().pending,'revoked admin cleared');
  adm.navigate('admin');ck(adm.read().view==='home','staff route blocked');
+ const expired=api.createController(async q=>q.action==='home'?{ok:true,requestId:q.requestId,snapshot:adminSnap()}:{ok:false,code:'AUTH',requestId:q.requestId},()=>String(++id).padStart(32,'0'),()=>{});await expired.act('home');expired.navigate('card');await expired.act('sent');await expired.act('next');ck(!expired.read().snapshot&&!expired.read().pending&&expired.read().view==='home','expired session clears sensitive state');
  ck(api.launchSection('#due')==='due'&&api.launchSection('#admin')==='admin'&&api.launchSection('#demo-01')===''&&api.launchSection('#staff')==='','only safe destinations');
  ck(api.workFinished({planCreated:true,progress:{count:10,quota:10},dayWorkspace:{schema:1,rows:[]}}),'completed day');ck(!api.workFinished({planCreated:true,progress:{count:10,quota:10},dayWorkspace:{schema:1,rows:[{group:'remaining',done:false}]}}),'extra work available');
  ck(api.toggle(['talked'],'talked').length===0,'deselect');

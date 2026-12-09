@@ -1,6 +1,11 @@
 name: CRM GAS and Mini App checks
 
 on:
+  push:
+    branches: [crm-miniapp-gas]
+    paths:
+      - 'gas/unified-core/**'
+      - '.github/workflows/crm-gas-checks.yml'
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
     paths:
