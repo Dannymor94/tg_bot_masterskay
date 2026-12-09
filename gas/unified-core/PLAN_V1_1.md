@@ -7,7 +7,7 @@ Approved by owner 2026-12-09. Synthetic only, no production deployment. Baseline
 | UX-01 | IN_REVIEW | Shared shell, local settings, day-list search and navigation; real browser QA pending |
 | UX-02 | IN_REVIEW | Owned day workspace, due/current/completed groups and plan coverage; browser QA pending |
 | UX-03 | IN_REVIEW | Owned/free catalog, FIO/phone search, stage filters, bounded paging and explicit claim; browser QA pending |
-| UX-04 | Pending | Card/history parity |
+| UX-04 | IN_REVIEW | Grouped history, context, quick channel selection, chat scope parity; UI review pending |
 | UX-05 | Pending | Structured facts and reasons |
 | UX-06 | Pending | Follow-up task contract |
 | AN-02 | Pending | AN-01; authorized reports |
