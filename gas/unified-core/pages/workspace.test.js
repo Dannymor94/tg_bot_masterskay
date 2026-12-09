@@ -19,6 +19,7 @@ async function run(api){
  c.navigate('card');c.navigate('outcomes');c.select('talked');c.edit('note','Draft');c.navigate('report');c.navigate('outcomes');ck(c.read().draft.note==='Draft','draft survives local nav');
  mode='stale';await c.act('outcome');ck(c.read().stale&&c.read().draft.note==='Draft'&&!c.read().pending,'stale retains draft');
  const k=calls.length;await c.act('sent');ck(calls.length===k,'stale blocks writes');mode='ok';await c.act('home');ck(!c.read().stale&&!c.read().draft.note,'explicit refresh');
+ await c.act('next');c.navigate('card');c.navigate('outcomes');c.select('talked');c.edit('note','Keep draft');c.back();ck(c.read().dirty&&c.read().view==='card','back keeps draft');const prev=calls.length;await c.act('sent');await c.act('skip');await c.act('next');await c.act('undo');ck(calls.length===prev,'draft blocks competing writes');c.navigate('outcomes');ck(c.read().draft.note==='Keep draft','reopen draft');c.reset();ck(!c.read().dirty&&!c.read().draft.note,'explicit reset');
  ck(api.toggle(['talked'],'talked').length===0,'deselect');
  return n;
 }

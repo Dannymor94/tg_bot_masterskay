@@ -7,7 +7,8 @@ const items=[['talked','Разговор состоялся'],['call_missed','Н
 function toggle(a,k){if(a.includes(k))return a.filter(x=>x!==k);if(k==='call_missed')return [k];return a.filter(x=>x!=='call_missed'&&!(k==='booked'&&x==='not_now')&&!(k==='not_now'&&x==='booked')).concat(k);}
 function createController(send,id,notify){
  let snapshot=null,pending=null,busy=false,view='home',draft={selected:[],note:'',stay:false},stale=false;
- const read=()=>({snapshot,pending,busy,view,draft,stale});
+ const dirty=()=>!!(draft.selected.length||draft.note||draft.stay);
+ const read=()=>({snapshot,pending,busy,view,draft,stale,dirty:dirty()});
  const changed=()=>notify(read());
  const clear=()=>{draft={selected:[],note:'',stay:false};};
  function navigate(v){if(busy||pending||!['home','card','outcomes','report'].includes(v))return;if((v==='card'||v==='outcomes')&&!snapshot?.card)return;view=v;changed();}
@@ -38,14 +39,16 @@ function createController(send,id,notify){
  }
  function act(action){
   const c=snapshot?.card;
-  if(action==='home'||action==='next')return execute({action});
+  if(action==='home')return !dirty()||stale?execute({action}):null;
+  if(dirty()&&action!=='outcome')return null;
+  if(action==='next')return execute({action});
   if(action==='undo'&&snapshot?.undoKey)return execute({action,undoKey:snapshot.undoKey});
   if(!c||!c.canRecord)return null;
   if(action==='outcome'&&draft.selected.length)return execute({action,contactId:c.id,rev:c.rev,selected:[...draft.selected],note:draft.note,stay:draft.stay});
   if(['sent','skip'].includes(action))return execute({action,contactId:c.id,rev:c.rev});
   return null;
  }
- return {read,navigate,select,edit,act,retry,cancel(){if(!busy&&!pending){clear();view='card';changed();}}};
+ return {read,navigate,select,edit,act,retry,back(){if(!busy&&!pending){view='card';changed();}},reset(){if(!busy&&!pending&&!stale){clear();changed();}}};
 }
 function mount(win){
  const doc=win.document,get=x=>doc.getElementById(x),tg=win.Telegram?.WebApp,initData=tg?.initData||'';
@@ -65,33 +68,34 @@ function mount(win){
  function render(s){
   const snap=s.snapshot,card=snap?.card,disabled=s.busy||!!s.pending||s.stale;
   for(const name of ['home','card','outcomes','report'])get(name).hidden=s.view!==name;
+  get('delight').hidden=!snap;
   get('nav-home').className=s.view==='home'?'active':'';get('nav-report').className=s.view==='report'?'active':'';
   get('nav-home').disabled=get('nav-report').disabled=s.busy||!!s.pending;
   get('start').disabled=disabled||!snap;get('start').textContent=card?'Продолжить общение':'Начать общение';
-  get('retry').hidden=s.busy||!s.pending;get('refresh').hidden=!s.stale||s.busy||!!s.pending;
-  get('undo').hidden=!snap?.undoKey;get('undo').disabled=disabled;
+  get('retry').hidden=s.busy||!s.pending;get('refresh').hidden=!s.stale||s.busy||!!s.pending;get('refresh').textContent=s.dirty?'Обновить и сбросить черновик':'Обновить карточку';
+  get('undo').hidden=!snap?.undoKey;get('undo').disabled=disabled||s.dirty;
   if(snap){
    effect(d=>d.show(snap.progress.count,snap.progress.quota));get('goal').textContent=snap.goal;get('due').textContent='Пора связаться: '+snap.due+(snap.paused?' · Новые клиенты на паузе':'');
    get('metrics').replaceChildren();for(const [k,label] of [['sent','Первичные касания'],['follow','Продолжения'],['answers','Ответы'],['interest','Есть интерес'],['feedback','Отзывы'],['booked','Записи'],['missed','Нет ответа на звонок']]){const r=doc.createElement('div'),l=doc.createElement('span'),v=doc.createElement('strong');r.className='metric';l.textContent=label;v.textContent=String(snap.report[k]);r.append(l,v);get('metrics').append(r);}
   }
   if(card){
    get('name').textContent=card.name;get('phone').textContent=card.phone;get('stage').textContent=card.stage;get('script').textContent=card.script;get('script-box').hidden=!card.script;get('outcome-name').textContent=card.name;
-   get('card-actions').hidden=!card.canRecord;get('sent').disabled=get('outcome').disabled=get('skip').disabled=disabled;
-   get('sent').hidden=!card.canSend;get('next').hidden=card.status==='claimed';get('next').disabled=disabled;
+   get('card-actions').hidden=!card.canRecord;get('outcome').disabled=disabled;get('sent').disabled=get('skip').disabled=disabled||s.dirty;get('outcome').textContent=s.dirty?'Продолжить отметку':'Итог общения';
+   get('sent').hidden=!card.canSend;get('next').hidden=card.status==='claimed';get('next').disabled=disabled||s.dirty;
    get('history').replaceChildren();for(const h of card.history){const p=doc.createElement('p');p.textContent=h.day+' · '+h.label+(h.note?' · '+h.note:'');get('history').append(p);}if(!card.history.length)get('history').textContent='Пока нет касаний.';
   }
   for(const [i,b] of buttons.entries()){const on=s.draft.selected.includes(items[i][0]);b.className=on?'on':'';b.textContent=(on?'✓ ':'')+items[i][1];b.setAttribute('aria-pressed',String(on));b.disabled=disabled;}
   if(get('note').value!==s.draft.note)get('note').value=s.draft.note;get('stay').checked=s.draft.stay;
-  get('note').disabled=get('stay').disabled=get('cancel').disabled=disabled;get('save').disabled=disabled||!s.draft.selected.length;
+  get('note').readOnly=disabled;get('stay').disabled=get('reset').disabled=disabled;get('cancel').disabled=s.busy||!!s.pending;get('reset').hidden=!s.dirty;get('save').disabled=disabled||!s.draft.selected.length;
   get('save').textContent=s.busy?'Сохраняем…':'Подтвердить';
-  try{if(s.pending||s.draft.selected.length||s.draft.note)tg?.enableClosingConfirmation?.();else tg?.disableClosingConfirmation?.();}catch(_){}
+  try{if(s.pending||s.dirty)tg?.enableClosingConfirmation?.();else tg?.disableClosingConfirmation?.();}catch(_){}
  }
  async function handle(p){
   if(!p)return;notice('Выполняем…');const r=await p;if(!r)return;
   if(r.ok){
    const receipt=r.receipt;
    if(receipt&&receipt.action!=='next'){
-    if(!r.replayed)effect(d=>d.confirmed({confirmed:true,eventId:receipt.id,before:receipt.before,after:receipt.after,quota:receipt.quota,outcomes:receipt.outcomes,undo:receipt.action==='undo'}));
+    if(!r.replayed&&receipt.action!=='skip')effect(d=>d.confirmed({confirmed:true,eventId:receipt.id,before:receipt.before,after:receipt.after,quota:receipt.quota,outcomes:receipt.outcomes,undo:receipt.action==='undo'}));
     notice(receipt.action==='undo'?'Отметка отменена':receipt.action==='skip'?'Отложено до завтра':'Результат сохранён','good');
    }else notice(r.snapshot.card?'Готово':'Можно начать общение','good');
   }else{
@@ -103,7 +107,7 @@ function mount(win){
  c=createController(send,id,render);
  get('start').addEventListener('click',()=>{const s=c.read();if(s.snapshot?.card)c.navigate('card');else handle(c.act('next'));});
  get('next').addEventListener('click',()=>handle(c.act('next')));get('sent').addEventListener('click',()=>handle(c.act('sent')));get('skip').addEventListener('click',()=>handle(c.act('skip')));get('outcome').addEventListener('click',()=>c.navigate('outcomes'));
- get('note').addEventListener('input',()=>c.edit('note',get('note').value));get('stay').addEventListener('change',()=>c.edit('stay',get('stay').checked));get('save').addEventListener('click',()=>handle(c.act('outcome')));get('cancel').addEventListener('click',()=>c.cancel());
+ get('note').addEventListener('input',()=>c.edit('note',get('note').value));get('stay').addEventListener('change',()=>c.edit('stay',get('stay').checked));get('save').addEventListener('click',()=>handle(c.act('outcome')));get('cancel').addEventListener('click',()=>c.back());get('reset').addEventListener('click',()=>c.reset());
  get('retry').addEventListener('click',()=>handle(c.retry()));get('refresh').addEventListener('click',()=>handle(c.act('home')));get('undo').addEventListener('click',()=>handle(c.act('undo')));
  get('nav-home').addEventListener('click',()=>c.navigate('home'));get('nav-report').addEventListener('click',()=>c.navigate('report'));
  for(const [button,key] of [['copy-name','name'],['copy-phone','phone'],['copy-script','script']])get(button).addEventListener('click',async()=>{const value=c.read().snapshot?.card?.[key];if(!value)return;try{await win.navigator.clipboard.writeText(value);notice('Скопировано','good');}catch(_){notice('Копирование недоступно. Выделите текст вручную.');}});
