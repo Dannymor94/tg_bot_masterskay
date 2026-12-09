@@ -31,6 +31,15 @@ async function run(api){
  ck(api.continueTarget({...ws,dayWorkspace:{...ws.dayWorkspace,activeId:null}}).kind==='next','no active next');
  ck(api.daySections(ws).map(x=>x.key).join(',')==='active,overdue','group order');
  ck(api.dayRows({plan:[{status:'waiting',done:false}]} )[0].group==='waiting','legacy safe fallback');
+ const log=[],fixture={...card,canSend:true,history:[{day:'2026-12-09',label:'First'}],historyPage:{schema:1,offset:0,pageSize:20,total:21,hasNext:true}};
+ let ids=0,lost=false;
+ const hc=api.createController(async q=>{log.push({...q});if(lost)throw Error('offline');return {ok:true,requestId:q.requestId,snapshot:snap(q.action==='history'?{...fixture,history:[{day:'2026-12-08',label:'Older'}],historyPage:{...fixture.historyPage,offset:20,hasNext:false}}:fixture,0)}},()=>String(++ids).padStart(32,'0'),()=>{});
+ await hc.act('home');hc.navigate('card');hc.setChannel('wa');
+ ck(log.length===1&&hc.read().channel==='wa','local channel no request');
+ lost=true;await hc.act('history');const frozenHistory=JSON.stringify(log.at(-1));ck(hc.read().pending&&hc.read().channel==='wa','history retry keeps channel');
+ lost=false;await hc.retry();ck(JSON.stringify(log.at(-1))===frozenHistory&&hc.read().snapshot.card.history.length===2,'history appended once');
+ ck(hc.read().channel==='wa'&&hc.read().view==='card'&&hc.read().snapshot.progress.count===0,'read preserves channel and progress');
+ const hCount=log.length;await hc.act('history');ck(log.length===hCount,'no extra history request after last page');
  ck(api.toggle(['talked'],'talked').length===0,'deselect');
  return n;
 }

@@ -57,6 +57,7 @@ function createController(send,id,notify){
    if(operation.action==='history'){
      const old=snapshot?.card,next=r.snapshot.card;
      if(!old||!next||next.id!==old.id||next.rev!==old.rev||next.historyPage?.offset!==operation.offset)throw Error('history');
+     if(!Array.isArray(next.history)||next.history.length>20||next.historyPage.total!==old.historyPage.total)throw Error('history page changed');
      snapshot={...r.snapshot,card:{...next,history:[...old.history,...next.history]}};pending=null;stale=false;return r;
    }
    snapshot=r.snapshot;pending=null;stale=false;channel='';

@@ -21,3 +21,5 @@ Hardening: catalog response query/scope/stage validation, native Telegram confir
 
 ## UX-04 / T-915 — contact card and history
 Owned history grouped by explicit interaction record; legacy evidence labeled, corrected record remains visible, never used for latest note; 20 rows per read, revision-checked. Context note, next date and purpose, config/script version; quick local channel selection with no outbound links in DEMO. Ordinary chat search now uses same owned/unassigned scope; free preview minimal and direct foreign open denied. No real data, deployment or new live channel verification. HIGH cumulative review and browser CI pending.
+
+Hardening: numeric ordering for same-time history entries, quick buttons without redundant visible selector, history read retry and channel preservation tests. 44 controller checks. Revision and page totals guard concurrent change; old versions remain labeled. No real device/browser testing.

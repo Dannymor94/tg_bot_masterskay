@@ -1911,7 +1911,7 @@ function cardHistory_(s,c,a,offset=0){
    rows.push({day:r.day,at:r.at,label:ACTION[r.kind]||r.kind,note:r.note||'',channel:CHANNELS[r.actualChannel]||'Не указан',
      basis:'legacy',corrected:false,confirmedContact:null,version:r.version,reasons:[],needs:[],key:'legacy:'+String(i).padStart(8,'0')});
  }
- rows.sort((x,y)=>Date.parse(y.at)-Date.parse(x.at)||y.key.localeCompare(x.key));
+ rows.sort((x,y)=>Date.parse(y.at)-Date.parse(x.at)||y.key.localeCompare(x.key,'en',{numeric:true}));
  const page=rows.slice(offset,offset+20).map(({key,...r})=>r),last=rows.find(r=>!r.corrected&&r.label!=='Заметка');
  return {offset,pageSize:20,total:rows.length,hasNext:offset+page.length<rows.length,rows:page,
    latestNote:rows.find(r=>!r.corrected&&r.note)?.note||'',last:last?{day:last.day,label:last.label,channel:last.channel,basis:last.basis}:null};
