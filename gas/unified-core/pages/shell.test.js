@@ -58,6 +58,7 @@ async function run(src,html){
  ck(nodes['insight-cohort-note'].textContent.includes('30 дней')&&calls===fc,'attribution horizon local');
  ck(nodes['period-trend'].children.length===7&&nodes['period-members'].children.length===1&&!nodes['period-members-wrap'].hidden,'team detail and trend rendered');
  nodes['nav-home'].click();ck(!c.read().periodReport&&nodes['period-result'].hidden,'leave report clears data');
+ const sc2=calls;nodes['sync-home'].click();await settle();ck(calls===sc2+1&&lastRequest.action==='home','explicit clean refresh');ck(!api.safeRefresh({...c.read(),dirty:true})&&!api.safeRefresh({...c.read(),pending:{}})&&!api.safeRefresh({...c.read(),view:'card'}),'no automatic refresh while editing or pending');
  ck(html.indexOf('id="delight-burst"')>html.indexOf('</nav>'),'effect overlay outside hidden main plant');
  return n;
 }

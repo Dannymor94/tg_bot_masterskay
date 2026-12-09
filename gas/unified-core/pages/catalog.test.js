@@ -14,7 +14,7 @@ async function run(src,html){
  const ownedCard={...own,phone:'+12025550100',canRecord:true,canSend:true,history:[],script:'Test'};
  const win={document:doc,localStorage:storage,scrollTo(){},matchMedia:()=>({matches:false}),crypto:{getRandomValues:a=>a.fill(calls.length+1)},Telegram:{WebApp:{initData:'synthetic',ready(){},expand(){},showConfirm(text,fn){confirm=fn;}}},CRMDelight:{mount:()=>({show(){},selection(){},confirmed(){throw Error('no reward for take');}})},fetch:async(url,opt)=>{
    const q=JSON.parse(opt.body);calls.push(q);if(mode==='lost')throw Error('offline');
-   let r={protocol:q.protocol,requestId:q.requestId,ok:true,snapshot:snap(null)};
+   let r={protocol:q.protocol,release:mode==='version'?'1.1':q.release,requestId:q.requestId,ok:true,snapshot:snap(null)};
    if(q.action==='catalog'){const rows=q.query==='missing'?[]:q.offset===20?[free]:[own,free];r.catalog={schema:1,query:q.query,scope:q.scope,stage:q.stage,offset:q.offset,pageSize:20,total:q.query==='missing'?0:21,hasPrevious:q.offset>0,hasNext:q.offset===0,counts:{write:20,interest:1},rows};}
    if(q.action==='open')r.snapshot=snap(ownedCard);
    if(q.action==='take'){claimed=true;r.snapshot=snap({...ownedCard,...free,canTake:false,canOpen:true});r.receipt={id:q.requestId,action:'take',before:0,after:0,quota:10};}
@@ -41,6 +41,7 @@ async function run(src,html){
  nodes['catalog-load'].click();await settle();ck(calls.at(-1).stage==='interest','filter submitted');
  mode='lost';nodes['catalog-load'].click();await settle();const frozen=JSON.stringify(calls.at(-1));ck(!nodes.retry.hidden&&c.read().pending,'lost catalog retry');
  mode='ok';nodes.retry.click();await settle();ck(JSON.stringify(calls.at(-1))===frozen&&!c.read().pending,'same request retry');
+ mode='version';nodes['nav-home'].click();nodes['sync-home'].click();await settle();ck(c.read().stale&&!c.read().pending&&nodes.start.disabled&&nodes.status.textContent.includes('Версии'),'mismatched release blocks work');mode='ok';nodes.refresh.click();await settle();ck(!c.read().stale&&!nodes.start.disabled,'matched version restores work');
  return n;
 }
 if(require.main===module)run(src,html).then(n=>console.log(JSON.stringify({passed:n}))).catch(e=>{console.error(e);process.exitCode=1;});
