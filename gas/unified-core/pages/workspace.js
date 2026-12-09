@@ -143,7 +143,7 @@ function mount(win){
   if(r.ok){
    const receipt=r.receipt;
    if(receipt&& !['next','plan','resume','schedule'].includes(receipt.action)){
-    if(!r.replayed&&receipt.action!=='skip')effect(d=>d.confirmed({confirmed:true,eventId:receipt.id,before:receipt.before,after:receipt.after,quota:receipt.quota,outcomes:receipt.outcomes,undo:receipt.action==='undo'}));
+    if(!r.replayed&&receipt.action!=='skip'&&r.snapshot.progress.basis==='confirmed')effect(d=>d.confirmed({confirmed:true,eventId:receipt.id,before:receipt.before,after:receipt.after,quota:receipt.quota,outcomes:receipt.outcomes,undo:receipt.action==='undo'}));
     notice(receipt.action==='undo'?'Отметка отменена':receipt.action==='skip'?'Отложено до завтра':'Результат сохранён'+(receipt.channel?' · '+channels[receipt.channel]:''),'good');
    }else notice(r.snapshot.card?'Готово':'Можно начать общение','good');
   }else{

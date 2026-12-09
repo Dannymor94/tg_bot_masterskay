@@ -81,7 +81,7 @@
    }
    return true;
   }
-  burst.addEventListener('animationend',()=>burst.classList.remove('celebrate'));
+  burst.addEventListener('animationend',e=>{if(e.target===burst.lastElementChild)burst.classList.remove('celebrate');});
   last=phrase('welcome','',i++);applyPrefs();show(0,10);
   return {confirmed,selection(){haptic('selectionChanged');},show};
  }

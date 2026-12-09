@@ -6,3 +6,5 @@ T-906 frontend: four font sizes persisted independently of auth; higher contrast
 
 ## UX-01 / T-912 — shared shell
 Three persistent tabs (Today, Clients, Reports), visible active state, local search and completion filter limited to existing authorized day plan (explicitly labeled; full base UX-03 pending). Card back returns to original list, draft return banner, compact progress on working screens and full plant only Today. Local font/theme/effects preferences, no personal data persisted. Report basis labels legacy vs confirmed coverage. No backend changes, no live publication; Controller checks: 34. Static ID references verified. Browser/accessibility testing pending. MEDIUM local presentation on unreviewed HIGH parent stack; no merge/deploy.
+
+Hardening: confetti overlay outside the hidden full plant; rewards only on confirmed-basis server snapshots. Static HTML/JS ID check and mocked DOM transport scenario: 16 checks, 34 controller checks. Browser layout, actual Telegram keyboard and safe-area behavior not verified.

@@ -1,0 +1,39 @@
+// node gas/unified-core/pages/shell.test.js
+const fs=require('node:fs'),path=require('node:path');
+const src=fs.readFileSync(path.join(__dirname,'workspace.js'),'utf8'),html=fs.readFileSync(path.join(__dirname,'index.html'),'utf8');
+async function run(src,html){
+ const m={exports:{}};
+ // Network and clock are explicit test doubles; no real outbound HTTP or timers.
+ new Function('module','AbortController','setTimeout','clearTimeout',src)(m,class{constructor(){this.signal={}}abort(){}},()=>1,()=>{});
+ const api=m.exports;
+ let n=0;const ck=(x,msg)=>{if(!x)throw Error(msg);n++};
+ const ids=[...html.matchAll(/\bid="([^"]+)"/g)].map(x=>x[1]);ck(ids.length>=70&&ids.length===new Set(ids).size,'unique IDs');
+ const refs=[...src.matchAll(/get\('([^']+)'\)/g)].map(x=>x[1]);ck(refs.every(x=>ids.includes(x)),'all literal DOM refs exist');
+ function node(){return {textContent:'',value:'',dataset:{},hidden:false,disabled:false,children:[],attrs:{},className:'',handlers:{},addEventListener(k,f){this.handlers[k]=f},setAttribute(k,v){this.attrs[k]=v},append(...x){this.children.push(...x)},replaceChildren(){this.children=[]},focus(){this.focused=true},click(){if(!this.disabled)return this.handlers.click?.()},change(){return this.handlers.change?.()},input(){return this.handlers.input?.()}};}
+ const nodes=Object.fromEntries(ids.map(k=>[k,node()])),doc={documentElement:node(),getElementById:k=>{if(!nodes[k])throw Error('missing '+k);return nodes[k]},createElement:()=>node()};
+ const data={},storage={getItem:k=>data[k]??null,setItem:(k,v)=>data[k]=v};
+ let calls=0,mode='ok',closing=false,effects=0;
+ const plan=[{id:'demo-01',rev:1,name:'Демо Анна',done:false,stage:'Новый',status:'claimed',canOpen:true},{id:'demo-02',rev:1,name:'Демо Мария',done:true,stage:'Есть интерес',status:'waiting',canOpen:true}];
+ const card={...plan[0],phone:'+12025550100',canRecord:true,canSend:true,history:[],script:'Test'};
+ const win={document:doc,localStorage:storage,scrollTo(){},matchMedia:()=>({matches:false}),crypto:{getRandomValues:a=>a.fill(calls+1)},Telegram:{WebApp:{initData:'synthetic',ready(){},expand(){},enableClosingConfirmation(){closing=true},disableClosingConfirmation(){closing=false}}},CRMDelight:{mount:()=>({show(){},selection(){},confirmed(){effects++}})},fetch:async(url,opt)=>{calls++;const q=JSON.parse(opt.body);if(mode==='lost')throw Error('offline');return {ok:true,json:async()=>({protocol:q.protocol,requestId:q.requestId,ok:true,snapshot:{mode:'DEMO',plan,planCreated:true,goal:'Test',due:0,card,progress:{count:1,quota:10,basis:'confirmed'},report:{channels:{}},undoKey:null},receipt:q.action==='outcome'?{id:q.requestId,action:'outcome',before:0,after:1,quota:10,outcomes:q.selected}:null})}}};
+ const settle=async()=>{for(let i=0;i<30;i++)await Promise.resolve();};
+ const c=api.mount(win);await settle();
+ ck(calls===1&&!nodes.home.hidden&&!nodes.delight.hidden,'authenticated home');
+ nodes['nav-clients'].click();ck(!nodes.clients.hidden&&nodes.delight.hidden&&calls===1,'local clients tab');
+ nodes['client-search'].value='МАРИЯ';nodes['client-search'].input();ck(nodes['client-list'].children.length===1,'search narrows');
+ nodes['filter-open'].click();ck(nodes['client-list'].children.length===0,'filter empty');
+ nodes['filter-all'].click();nodes['client-search'].value='';nodes['client-search'].input();ck(nodes['client-list'].children.length===2,'reset filter');
+ nodes.theme.value='dark';nodes.theme.change();ck(doc.documentElement.dataset.theme==='dark'&&data['masterskaya-theme-v1']==='dark'&&calls===1,'theme local');
+ nodes.font.click();ck(doc.documentElement.dataset.font==='large','font local');
+ await c.act('open',plan[0]);ck(!nodes.card.hidden&&!nodes['compact-progress'].hidden&&nodes.delight.hidden,'compact card');
+ nodes['card-back'].click();ck(!nodes.clients.hidden,'back to list');
+ c.navigate('card');nodes.outcome.click();nodes['channel-outcome'].value='wa';nodes['channel-outcome'].change();nodes.choices.children[0].click();nodes.note.value='Synthetic';nodes.note.input();
+ const before=calls;nodes['nav-report'].click();ck(!nodes['draft-banner'].hidden&&closing&&calls===before,'draft retained across tab');
+ nodes['return-draft'].click();ck(!nodes.outcomes.hidden&&nodes.note.value==='Synthetic','return to draft');
+ mode='lost';nodes.save.click();await settle();ck(effects===0&&!nodes.retry.hidden&&nodes['nav-home'].disabled,'failed save no effect, retry offered');
+ mode='ok';nodes.retry.click();await settle();ck(effects===1&&!nodes.card.hidden&&nodes['draft-banner'].hidden&&!closing,'confirmed effect once');
+ ck(html.indexOf('id="delight-burst"')>html.indexOf('</nav>'),'effect overlay outside hidden main plant');
+ return n;
+}
+if(require.main===module)run(src,html).then(n=>console.log(JSON.stringify({passed:n}))).catch(e=>{console.error(e);process.exitCode=1;});
+module.exports=run;
