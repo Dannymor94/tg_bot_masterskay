@@ -54,6 +54,11 @@ function createController(send,id,notify){
    }
    if(!r.snapshot||r.snapshot.mode!=='DEMO'||!r.snapshot.progress)throw Error('snapshot');
    if(operation.action==='catalog'&&(!r.catalog||r.catalog.schema!==1||!Array.isArray(r.catalog.rows)||r.catalog.rows.length>20||r.catalog.query!==operation.query||r.catalog.scope!==operation.scope||r.catalog.stage!==operation.stage))throw Error('catalog');
+   if(operation.action==='history'){
+     const old=snapshot?.card,next=r.snapshot.card;
+     if(!old||!next||next.id!==old.id||next.rev!==old.rev||next.historyPage?.offset!==operation.offset)throw Error('history');
+     snapshot={...r.snapshot,card:{...next,history:[...old.history,...next.history]}};pending=null;stale=false;return r;
+   }
    snapshot=r.snapshot;pending=null;stale=false;channel='';
    if(operation.action==='catalog'){catalog=r.catalog;view='clients';origin='clients';clear();return r;}
    if(operation.action!=='open')catalog=null;
@@ -69,6 +74,7 @@ function createController(send,id,notify){
   if(action==='home')return !dirty()||stale?execute({action}):null;
   if(dirty()&&action!=='outcome')return null;
   if(['next','plan'].includes(action))return execute({action});
+  if(action==='history'&&view==='card'&&c?.historyPage?.hasNext)return execute({action,contactId:c.id,rev:c.rev,offset:c.historyPage.offset+c.historyPage.pageSize});
   if(action==='catalog'&&entry&&snapshot?.capabilities?.catalog===1)return execute({action,query:entry.query,scope:entry.scope,stage:entry.stage,offset:entry.offset});
   if(action==='open'&&entry&&[...dayRows(snapshot),...(catalog?.rows||[])].some(x=>x.id===entry.id&&x.rev===entry.rev&&x.canOpen))return execute({action,contactId:entry.id,rev:entry.rev});
   if(action==='take'&&view==='clients'&&entry&&catalog?.rows.some(x=>x.id===entry.id&&x.rev===entry.rev&&x.canTake))return execute({action,contactId:entry.id,rev:entry.rev});
@@ -129,13 +135,14 @@ function mount(win){
    get('metrics').replaceChildren();for(const [k,label] of [['sent','Первичные касания'],['follow','Продолжения'],['answers','Ответы'],['interest','Есть интерес'],['feedback','Отзывы'],['booked','Записи'],['missed','Нет ответа на звонок']]){const r=doc.createElement('div'),l=doc.createElement('span'),v=doc.createElement('strong');r.className='metric';l.textContent=label;v.textContent=String(snap.report[k]);r.append(l,v);get('metrics').append(r);}
   }
   if(card){
+   get('card-next').textContent=card.nextDueDay?[card.nextGoal||'Следующее общение',card.nextDueDay.split('-').reverse().join('.')].join(' · '):'';get('card-note').textContent=card.lastNote||'';get('card-context').hidden=!card.nextDueDay&&!card.lastNote;get('script-version').textContent=card.scriptVersion?'Версия '+card.scriptVersion:'';
    get('name').textContent=card.name;get('phone').textContent=card.phone;get('stage').textContent=card.stage;get('script').textContent=card.script;get('script-box').hidden=!card.script;get('outcome-name').textContent=card.name;
    get('resume').hidden=!card.canResume||card.canRecord;get('resume').disabled=disabled||s.dirty;get('card-actions').hidden=!card.canRecord;get('outcome').disabled=disabled;get('sent').disabled=disabled||s.dirty||!s.channel||s.channel==='call';get('skip').disabled=disabled||s.dirty;get('outcome').textContent=s.dirty?'Продолжить отметку':'Итог общения';
    get('sent').hidden=!card.canSend||s.channel==='call';get('sent').textContent=s.channel&&s.channel!=='call'?'Отметить отправку · '+channels[s.channel]:'Отметить отправку';get('next').hidden=card.status==='claimed';get('next').disabled=disabled||s.dirty;
-   get('history').replaceChildren();for(const h of card.history){const p=doc.createElement('p');p.textContent=h.day+' · '+h.label+(h.channel?' · '+h.channel:'')+(h.note?' · '+h.note:'');get('history').append(p);}if(!card.history.length)get('history').textContent='Пока нет касаний.';
+   get('history').replaceChildren();for(const h of card.history){const p=doc.createElement('div'),label=doc.createElement('strong'),meta=doc.createElement('small');p.className='history-entry'+(h.corrected?' corrected':'');label.textContent=h.label;meta.textContent=[h.day,h.channel,h.corrected?'Отменено':h.basis==='legacy'||!h.basis?'Прежний учёт':h.confirmedContact?'Касание подтверждено':'Отметка сотрудника'].filter(Boolean).join(' · ');p.append(label,meta);for(const v of [h.note,(h.reasons||[]).join(', '),(h.needs||[]).join(', ')].filter(Boolean)){const t=doc.createElement('p');t.textContent=v;p.append(t);}get('history').append(p);}if(!card.history.length)get('history').textContent='Пока нет записей.';get('history-more').hidden=!card.historyPage?.hasNext;get('history-more').disabled=disabled||s.dirty;get('history-count').textContent=card.historyPage?card.history.length+' из '+card.historyPage.total:'';
   }
   for(const [i,b] of buttons.entries()){const on=s.draft.selected.includes(items[i][0]);b.className=on?'on':'';b.textContent=(on?'✓ ':'')+items[i][1];b.setAttribute('aria-pressed',String(on));b.disabled=disabled||(items[i][0]==='call_missed'&&s.channel!=='call');}
-  for(const key of ['channel-card','channel-outcome']){get(key).value=s.channel;get(key).disabled=disabled;}
+  for(const key of ['channel-card','channel-outcome']){get(key).value=s.channel;get(key).disabled=disabled;}for(const k of Object.keys(channels)){const b=get('pick-'+k);b.className='small'+(s.channel===k?' on':'');b.setAttribute('aria-pressed',String(s.channel===k));b.disabled=disabled;}
   if(get('note').value!==s.draft.note)get('note').value=s.draft.note;get('stay').checked=s.draft.stay;
   get('note').readOnly=disabled;get('stay').disabled=get('reset').disabled=disabled;get('cancel').disabled=s.busy||!!s.pending;get('reset').hidden=!s.dirty;get('save').disabled=disabled||!s.channel||!s.draft.selected.length;
   get('save').textContent=s.busy?'Сохраняем…':'Подтвердить';
@@ -225,6 +232,7 @@ function mount(win){
  }
  items.forEach(([k,label])=>{const b=doc.createElement('button');b.type='button';b.textContent=label;b.addEventListener('click',()=>{c.select(k);effect(d=>d.selection());});buttons.push(b);get('choices').append(b);});
  c=createController(send,id,render);
+ get('history-more').addEventListener('click',()=>handle(c.act('history')));for(const k of Object.keys(channels))get('pick-'+k).addEventListener('click',()=>c.setChannel(k));
  get('prepare').addEventListener('click',()=>handle(c.act('plan')));get('resume').addEventListener('click',()=>handle(c.act('resume')));
  for(const key of ['channel-card','channel-outcome'])get(key).addEventListener('change',()=>c.setChannel(get(key).value));
  get('start').addEventListener('click',()=>{const s=c.read();if(s.dirty){c.navigate('outcomes');return;}const t=continueTarget(s.snapshot);if(t.kind==='card')c.navigate('card');else if(t.kind==='open')handle(c.act('open',t.row));else handle(c.act('next'));});
