@@ -8,7 +8,7 @@ function run(src){
  const init=()=>api.init(settings,contacts,scripts),s=init(),staff=['101','202'],admins=['101'],now='2026-12-09T08:00:00.000Z',rows=[];
  const fixture=(action,fields)=>['sent','outcome'].includes(action)?{channel:fields.selected?.includes('call_missed')?'call':'wa',...fields}:fields;
  const req=(action,fields={},id='a'.repeat(32))=>api.parse(JSON.stringify({protocol:'crm-demo-v1',initData:'fixture',requestId:id,action,...fixture(action,fields)}));
- const digest='b'.repeat(64),execute=(actor,r,d=digest)=>{const x=api.web({state:s},actor,r,now,staff,admins,d);if(x.row){rows.push(x.row);const p=JSON.parse(x.row[6]);s.seen.add(x.row[0]);s.webReceipts[x.row[0]]=p.receipt;}return x};
+ const digest='b'.repeat(64),execute=(actor,r,d=digest)=>{const x=api.web({state:s},actor,r,now,staff,admins,d,true);if(x.row){rows.push(x.row);const p=JSON.parse(x.row[6]);s.seen.add(x.row[0]);s.webReceipts[x.row[0]]=p.receipt;}return x};
  ck(!api.parse('{}'),'malformed');ck(!req('admin'),'no arbitrary admin');ck(!req('outcome',{contactId:'demo-01',rev:0,selected:['call_missed','booked'],note:'',stay:false}),'exclusive');ck(!req('outcome',{contactId:'demo-01',rev:0,selected:['booked','not_now'],note:'',stay:false}),'exclusive booking');ck(!req('sent',{contactId:'demo-01',rev:0,owner:'202'}),'no owner injection');
  const raw='auth_date=1000&user='+encodeURIComponent(JSON.stringify({id:101}))+'&hash='+'a'.repeat(64);
  ck(api.auth(raw,1001,staff,()=> 'a'.repeat(64))==='101','signed identity');ck(!api.auth(raw,1001,['202'],()=> 'a'.repeat(64)),'foreign identity');ck(!api.auth(raw,1601,staff,()=> 'a'.repeat(64)),'expired');ck(!api.auth(raw,1001,staff,()=> 'b'.repeat(64)),'bad signature');
@@ -27,7 +27,7 @@ function run(src){
  const miss=execute('101',req('outcome',{contactId:sent.snapshot.card.id,rev:sent.snapshot.card.rev,selected:['call_missed'],note:'',stay:false},'9'.repeat(32)));ck(miss.ok&&miss.snapshot.progress.count===2,'miss not a completed touch');
  const again=miss.snapshot.card;ck(again&&again.id!==sent.snapshot.card.id,'replacement after miss');
  // Old Telegram callback uses the same planner state; a stale web write must fail.
- const p=api.plan(s,{actor:'101',kind:'callback',input:'a:'+again.id+':'+again.rev+':sent'},now,staff,admins);rows.push(['u:123',now,'tg:101','','first_sent',1,JSON.stringify({ops:p.ops}),'OK']);s.seen.add('u:123');
+ const p=api.plan(s,{actor:'101',kind:'callback',analyticsEnabled:true,input:'a:'+again.id+':'+again.rev+':sent'},now,staff,admins);rows.push(['u:123',now,'tg:101','','first_sent',1,JSON.stringify({ops:p.ops}),'OK']);s.seen.add('u:123');
  ck(!execute('101',req('sent',{contactId:again.id,rev:again.rev},'0'.repeat(32))).ok,'cross-channel stale');
  const replay=init();for(const r of rows){const v=JSON.parse(r[6]);v.ops.forEach(op=>api.apply(replay,op));replay.seen.add(r[0]);if(v.receipt)replay.webReceipts[r[0]]=v.receipt;}
  ck(JSON.stringify(replay.contacts)===JSON.stringify(s.contacts)&&JSON.stringify(replay.activities)===JSON.stringify(s.activities),'mixed journal replay');
@@ -53,7 +53,7 @@ function run(src){
  const signed=actor=>'auth_date='+Math.floor(Date.now()/1000)+'&user='+encodeURIComponent(JSON.stringify({id:Number(actor)}))+'&hash='+'a'.repeat(64);
  const call=(action,fields={},id='a'.repeat(32),actor='101')=>JSON.parse(transport.post({postData:{type:'text/plain',contents:JSON.stringify({protocol:'crm-demo-v1',initData:signed(actor),requestId:id,action,...fixture(action,fields)})}}));
  ck(call('home').code==='DISABLED'&&appends===0,'default off');
- props.CRM_WEB_DEMO_ENABLED='yes';ck(call('home',{},'a'.repeat(32),'999').code==='AUTH','auth before data');
+ props.CRM_WEB_DEMO_ENABLED='yes';props.CRM_ANALYTICS_V1_ENABLED='yes';ck(call('home',{},'a'.repeat(32),'999').code==='AUTH','auth before data');
  ck(call('home').ok&&appends===0,'read only transport');hold=true;ck(call('next').code==='BUSY'&&appends===0,'lock busy');hold=false;
  const started=call('next',{},'1'.repeat(32));ck(started.ok&&appends===1&&!locked,'append under lock');const current=started.snapshot.card;
  failAppend=true;const sentFields={contactId:current.id,rev:current.rev};ck(call('sent',sentFields,'2'.repeat(32)).code==='SERVER'&&appends===1,'append failure no success');failAppend=false;
@@ -63,7 +63,7 @@ function run(src){
  const saved=call('outcome',fields,'3'.repeat(32));ck(saved.ok&&saved.snapshot.card.id===ready.id,'stay on ready card');
  const duplicate=call('outcome',fields,'3'.repeat(32));ck(duplicate.replayed&&duplicate.snapshot.card.id===ready.id,'stay recovered after response lost');
  ck(call('outcome',{...fields,note:'Changed'},'3'.repeat(32)).code==='CONFLICT','body conflict');
- delete props.CRM_WEB_DEMO_ENABLED;ck(call('home').code==='DISABLED','disable web');
+ delete props.CRM_WEB_DEMO_ENABLED;delete props.CRM_ANALYTICS_V1_ENABLED;ck(call('home').code==='DISABLED','disable web');
  const loaded=transport.load(transport.cfg()).state;ck(loaded.seen.size===3&&loaded.activities.some(x=>x.note==='Test'),'mixed-compatible rollback state retained');
  // Ordinary bot remains usable with web disabled; webhook authenticates separately.
  const update={update_id:77,message:{from:{id:101},chat:{id:101,type:'private'},text:'Продолжить общение'}};

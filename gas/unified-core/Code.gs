@@ -256,6 +256,22 @@ function demoProfile_(id,name) {
 const AN_OUTCOMES_=['talked','reply','call_missed','interest','feedback','objection','booked','not_now','referral'];
 const AN_ACTIONS_=['sent','multi','skip','closed','invalid','optout',...AN_OUTCOMES_];
 const AN_CHANNELS_=['wa','tg','max','call','other','unknown'];
+function analyticsEnabled_(){return PropertiesService.getScriptProperties().getProperty('CRM_ANALYTICS_V1_ENABLED')==='yes';}
+function analyticsCheckRow_(s,ops,key,actor,receipt){
+  const interactions=ops.filter(o=>o.type==='interaction_v1').map(o=>o.record);
+  const tagged=ops.filter(o=>o.type==='activity'&&o.record.analyticsIntent);
+  const corrections=ops.filter(o=>o.type==='interaction_void_v1');
+  for(const r of interactions){
+    require_(actor==='tg:'+r.actor&&r.source===(key.startsWith('m:')?'miniapp':'chat')&&
+      (r.source!=='miniapp'||receipt&&receipt.action===(r.action==='multi'?'outcome':r.action))&&
+      tagged.some(o=>o.record.actionKey===r.actionKey),'Interaction row provenance mismatch');
+  }
+  for(const o of tagged)require_(interactions.filter(r=>r.actionKey===o.record.actionKey).length===1,'Missing or duplicate interaction in row');
+  for(const o of ops.filter(o=>o.type==='undo_activity'&&s.interactions['i:'+o.key])){
+    require_(corrections.filter(v=>v.key===o.key&&v.actor===o.actor).length===1,'Missing interaction correction in row');
+  }
+  for(const v of corrections)require_(actor==='tg:'+v.actor&&ops.some(o=>o.type==='undo_activity'&&o.key===v.key&&o.actor===v.actor),'Unpaired interaction correction');
+}
 function analyticsCampaign_(s,v){
   require_(Number.isSafeInteger(v)&&v>=1&&s.versions[v],'Unknown analytics config version');
   const label=s.versions[v].campaign;let first=v;
@@ -310,6 +326,9 @@ function analyticsApply_(s,op){
     require_(e.length>0&&e.every(x=>x.at===r.at&&x.version===r.configVersion)&&
       (r.action==='sent'?e.some(x=>kind.includes(x.kind)):kind.every(k=>e.some(x=>x.kind===k)))&&
       (e.find(x=>x.kind==='note')?.note||'')===r.note,'Interaction evidence mismatch');
+    require_(e.every(x=>x.analyticsIntent&&x.analyticsIntent.action===r.action&&
+      x.analyticsIntent.source===r.source&&x.analyticsIntent.phase===r.scriptPhase&&
+      JSON.stringify(x.analyticsIntent.selected)===JSON.stringify(r.selected)),'Explicit action evidence mismatch');
     // Preferred channel must never be treated as actual. Old chat has no explicit channel except missed calls.
     require_(r.source==='chat'?(r.channel===(f.missedCall?'call':'unknown')):
       e.filter(x=>x.kind!=='note').every(x=>x.actualChannel===r.channel||(!x.actualChannel&&r.channel==='unknown')),
@@ -344,6 +363,10 @@ function analyticsPeriod_(s,filter){
       (!filter.campaignKey||!p.analytics||p.analytics.campaignKey===filter.campaignKey);
   });
   const known=plans.filter(([,p])=>p.analytics?.schema===1),unknown=plans.length-known.length;
+  const knownKeys=new Map(known);
+  const unmatched=new Set(rows.filter(r=>r.facts.confirmedContact&&
+    knownKeys.get(r.actor+':'+r.day)?.analytics.campaignKey!==r.campaignKey)
+    .map(r=>r.actor+':'+r.day+':'+r.clientId)).size;
   let quota=0,achieved=0;
   if(!filter.channel)for(const [key,p] of known){
     const [actor,day]=key.split(':');quota+=p.quota;
@@ -355,7 +378,7 @@ function analyticsPeriod_(s,filter){
     attemptedClients:metric('attempt'),repliedClients:metric('reply'),interestClients:metric('interest'),
     feedbackClients:metric('feedback'),bookingReportedClients:metric('bookingReported'),missedCallAttempts:count(r=>r.facts.missedCall),
     channels,plan:filter.channel?null:{quota,achieved,knownPersonDays:known.length,unknownPersonDays:unknown,
-      rate:quota&&unknown===0&&legacy.length===0?achieved/quota:null},
+      unmatchedConfirmedPersonDays:unmatched,rate:quota&&unknown===0&&legacy.length===0&&unmatched===0?achieved/quota:null},
     quality:{legacyActivityRows:filter.campaignKey||filter.channel?null:legacy.length,
       legacyClients:filter.campaignKey||filter.channel?null:new Set(legacy.map(r=>r.id)).size,
       unknownChannelInteractions:count(r=>r.channel==='unknown'),manualInteractions:rows.length,
@@ -393,7 +416,9 @@ function apply_(s,op) {
     require_(!!s.contacts[op.id],'Unknown contact');
     require_(op.patch.rev===s.contacts[op.id].rev+1,'Contact revision conflict');
     Object.assign(s.contacts[op.id],op.patch);
-  }else if(op.type==='plan'){require_(Array.isArray(op.plan.ids)&&!s.plans[op.key],'Duplicate day plan');s.plans[op.key]=copy_(op.plan);}
+  }else if(op.type==='plan'){require_(Array.isArray(op.plan.ids)&&!s.plans[op.key],'Duplicate day plan');
+    if(op.plan.analytics){const a=op.plan.analytics;require_(a.schema===1&&a.configVersion===s.cfg.version&&a.campaignKey===analyticsCampaign_(s,a.configVersion).key&&op.plan.quota===s.cfg.quota,'Invalid analytics plan metadata');}
+    s.plans[op.key]=copy_(op.plan);}
   else if(op.type==='plan_extend'){
     const p=s.plans[op.key];require_(p&&s.contacts[op.id]&&!p.ids.includes(op.id),'Invalid plan extension');
     p.ids.push(op.id);
@@ -435,6 +460,7 @@ function loadCRM_(cfg){
       require_(receipt&&receipt.actor===parts[1]&&receipt.id===parts[2]&&/^[a-f0-9]{64}$/.test(receipt.digest)&&typeof receipt.action==='string','Invalid web receipt');
       state.webReceipts[key]=receipt;
     }
+    analyticsCheckRow_(state,payload.ops,key,String(r[2]),payload.receipt);
     payload.ops.forEach(op=>apply_(state,op));state.seen.add(key);
   });
   return {state,history,spike};
@@ -760,10 +786,11 @@ function plan_(s,event,now,staff,admins){
   function pending(value){emit({type:'pending',actor:a,value});}
   function clear(){if(s.pending[a])pending(null);}
   function patch(c,changes){emit({type:'contact',id:c.id,patch:Object.assign({},changes,{rev:c.rev+1})});}
-  let actionKey='';
+  let actionKey='',analyticsIntent=null;
   function activity(c,kind,note){
     const record={id:c.id,actor:a,kind,day:d,at:now,version:c.version};
     if(actionKey)record.actionKey=actionKey;
+    if(analyticsIntent)record.analyticsIntent=copy_(analyticsIntent);
     if(c.channel)record.preferredChannel=c.channel;
     if(event.kind==='web'&&event.web.channel&&kind!=='note')record.actualChannel=event.web.channel;
     if(note)record.note=note;emit({type:'activity',record});
@@ -786,7 +813,8 @@ function plan_(s,event,now,staff,admins){
       patch(c,{owner:a,status:'queued',version:s.cfg.version,due:''});chosen.push(c);
     });
     const campaign=analyticsCampaign_(s,s.cfg.version);
-    const plan={quota:q,ids:chosen.map(c=>c.id),analytics:{schema:1,campaignKey:campaign.key,configVersion:s.cfg.version}};
+    const plan={quota:q,ids:chosen.map(c=>c.id)};
+    if(event.analyticsEnabled===true)plan.analytics={schema:1,campaignKey:campaign.key,configVersion:s.cfg.version};
     emit({type:'plan',key,plan});return s.plans[key];
   }
   function claim(c){
@@ -893,9 +921,10 @@ function plan_(s,event,now,staff,admins){
     const reversible=['multi','sent','skip','call_missed','reply','interest','feedback','referral','objection','talked','booked','not_now','closed'];
     const before=copy_(c),start=ops.length;
     actionKey=a+':'+c.id+':'+c.rev;
+    if(event.analyticsEnabled===true&&AN_ACTIONS_.includes(k))analyticsIntent={action:k,source:event.kind==='web'?'miniapp':'chat',phase:before.phase,selected:k==='multi'?AN_OUTCOMES_.filter(x=>draft.selected.includes(x)):[]};
     const result=actionCore(c,k,draft);
     const count=ops.slice(start).filter(op=>op.type==='activity'&&op.record.actionKey===actionKey).length;
-    if(count&&AN_ACTIONS_.includes(k)){
+    if(count&&analyticsIntent){
       const records=ops.slice(start).filter(op=>op.type==='activity'&&op.record.actionKey===actionKey).map(op=>op.record);
       emit({type:'interaction_v1',record:analyticsMake_(s,event,before,c,k,k==='multi'?draft.selected:[],records,now,actionKey)});
     }
@@ -904,7 +933,7 @@ function plan_(s,event,now,staff,admins){
       if(result.markup&&result.markup.inline_keyboard)
         result.markup.inline_keyboard.push([btn_('↶ Отменить отметку','undo:'+actionKey)]);
     }else if(count){emit({type:'undo_set',actor:a,value:null});}
-    actionKey='';
+    actionKey='';analyticsIntent=null;
     return result;
   }
   function undo(key){
@@ -1146,7 +1175,7 @@ function doPost(e){
     e.postData.contents.length>65536)return ack_();
   let u;try{u=JSON.parse(e.postData.contents);}catch(_){return ack_();}
   const event=parseCRM_(u,cfg.staff);if(!event)return ack_();
-  event.compact=chatCompactEnabled_();
+  event.compact=chatCompactEnabled_();event.analyticsEnabled=analyticsEnabled_();
   if(event.kind==='message'&&event.input==='/mini')return miniIssue_(cfg,event);
   const lock=LockService.getScriptLock();
   if(!lock.tryLock(5000))throw new Error('CRM busy');
@@ -1160,6 +1189,7 @@ function doPost(e){
     const activity=plan.ops.find(x=>x.type==='activity'),change=plan.ops.find(x=>x.type==='contact');
     const kind=activity?activity.record.kind:change?'claim':plan.ops.some(x=>x.type==='config')?'config':'view';
     const contact=activity?activity.record.id:change?change.id:'';
+    analyticsCheckRow_(s,plan.ops,id,'tg:'+event.actor,null);
     const payload=JSON.stringify({ops:plan.ops});
     require_(payload.length<45000,'Event too large');
     history.appendRow([id,now,'tg:'+event.actor,contact,kind,s.cfg.version,payload,'RECEIVED']);
@@ -1549,7 +1579,7 @@ function webSnapshot_(s,a,now,cardId){
    report:{sent:v.sent,follow:v.follow,answers:v.answers,interest:v.interest,feedback:v.feedback,booked:v.booked,missed:v.missed,channels:channelStats_(s,d,a)},
    card,undoKey:u&&uc&&uc.owner===a&&uc.rev===u.rev&&Date.parse(now)-Date.parse(u.at)>=0&&Date.parse(now)-Date.parse(u.at)<=600000&&!['optout','invalid'].includes(uc.status)?u.key:null};
 }
-function webPlan_(loaded,a,request,now,staff,admins,digest){
+function webPlan_(loaded,a,request,now,staff,admins,digest,analyticsEnabled=false){
  const s=loaded.state,w=request.command,key='m:'+a+':'+request.requestId;
  if(s.seen.has(key)){
    const r=s.webReceipts[key];
@@ -1564,13 +1594,14 @@ function webPlan_(loaded,a,request,now,staff,admins,digest){
    return {ok:true,snapshot:webSnapshot_(s,a,now,c.id)};
  }
  const before=touched_(s,a,day_(now)).size;
- const plan=plan_(s,{actor:a,kind:'web',input:'',web:w},now,staff,admins);
+ const plan=plan_(s,{actor:a,kind:'web',input:'',web:w,analyticsEnabled},now,staff,admins);
  if(plan.code)return {ok:false,code:plan.code,snapshot:webSnapshot_(s,a,now,null)};
  const after=touched_(s,a,day_(now)).size,p=roster_(s,a,day_(now));
  const receipt={actor:a,id:request.requestId,digest,action:w.action,before,after,quota:p?p.quota:s.cfg.quota,
    outcomes:w.action==='outcome'?w.selected:[],channel:w.channel||null,cardId:plan.response?.cardId||null,
    cardRev:plan.response?.cardId?s.contacts[plan.response.cardId].rev:null};
  const activity=plan.ops.find(x=>x.type==='activity'),change=plan.ops.find(x=>x.type==='contact');
+ analyticsCheckRow_(s,plan.ops,key,'tg:'+a,receipt);
  const payload=JSON.stringify({ops:plan.ops,receipt});
  require_(payload.length<45000,'Event too large');
  // Single authoritative append under the same script lock as Telegram callbacks.
@@ -1589,7 +1620,7 @@ function webCRM_(e,cfg){
    if(!a)return reply({ok:false,code:'AUTH'});
    lock=LockService.getScriptLock();locked=lock.tryLock(1500);
    if(!locked)return reply({ok:false,code:'BUSY'});
-   const loaded=loadCRM_(cfg),result=webPlan_(loaded,a,req,new Date().toISOString(),cfg.staff,cfg.admins,webDigest_(req.command));
+   const loaded=loadCRM_(cfg),result=webPlan_(loaded,a,req,new Date().toISOString(),cfg.staff,cfg.admins,webDigest_(req.command),analyticsEnabled_());
    if(result.row){loaded.history.appendRow(result.row);SpreadsheetApp.flush();}
    delete result.row;
    if(result.receipt){const r=result.receipt;result.receipt={id:r.id,action:r.action,before:r.before,after:r.after,quota:r.quota,outcomes:r.outcomes,channel:r.channel||null};}

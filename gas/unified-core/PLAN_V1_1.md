@@ -3,7 +3,7 @@ Approved by owner 2026-12-09. Synthetic only, no production deployment. Baseline
 
 | Task | Status | Dependency / next step |
 |---|---|---|
-| AN-01 | IN_REVIEW (increment 1) | Versioned manual interaction facts, correction, period projection; next stable campaign/plan contract, structured reasons and follow-up task events |
+| AN-01 | IN_REVIEW (increment 1) | Versioned manual interaction facts, default-off switch, correction, period projection; next stable campaign/plan contract, structured reasons and follow-up task events |
 | UX-01 | Pending | Shared shell, accessibility |
 | UX-02 | Pending | Accurate plan and next actions |
 | UX-03 | Pending | Role-safe list/search |
@@ -20,3 +20,4 @@ Approved by owner 2026-12-09. Synthetic only, no production deployment. Baseline
 | QA-01 | Pending | Required CI, independent HIGH review, browser/device and rollback |
 
 Main Python PLAN is unrelated to these owner-approved GAS tasks; track here to avoid miscounting formal tasks. No merges/deployments performed.
+T-908 requires HIGH independent review of journal provenance, correction, legacy compatibility, report denominators and rollback before merge. Coordinator self-check is not independent. Required CI not run in connector runtime.
