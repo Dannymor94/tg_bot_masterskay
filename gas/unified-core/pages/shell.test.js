@@ -49,6 +49,9 @@ async function run(src,html){
  ck(!nodes.home.hidden&&!closing&&effects===1&&nodes.status.textContent.includes('Задача сохранена'),'confirmed schedule no celebration');
  const rc=calls;nodes['nav-report'].click();await settle();ck(calls===rc+1&&lastRequest.action==='report'&&lastRequest.scope==='mine'&&!nodes['period-result'].hidden&&nodes['legacy-report'].hidden,'report default one request');
  ck(nodes['period-metrics'].children.length===10&&nodes['period-follow'].children.length===6,'report metrics rendered');
+ ck(nodes['dashboard-kpis'].children.length===4&&nodes['dashboard-trend'].children.length===1,'overview and daily trend rendered');
+ ck(nodes['dashboard-cohort'].textContent.includes('Нет завершённых')&&nodes['dashboard-reasons'].children.length===1,'no invented conversion and top reasons');
+ ck(nodes['dashboard-signals'].children.length>=1,'action and quality signals');
  nodes['report-period'].value='week';nodes['report-period'].change();ck(nodes['period-result'].hidden&&calls===rc+1,'filter local and old result hidden');
  nodes['report-scope'].value='team';nodes['report-scope'].change();nodes['report-load'].click();await settle();ck(calls===rc+2&&lastRequest.scope==='team'&&lastRequest.period==='week','team one query');
  ck(!nodes['funnel-section'].hidden&&nodes['funnel-stages'].children.length===10,'funnel rendered');

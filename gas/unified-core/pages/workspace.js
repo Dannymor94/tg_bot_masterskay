@@ -2,7 +2,7 @@
 (function(root,factory){const api=factory();if(typeof module==='object'&&module.exports)module.exports=api;else api.mount(root);})(typeof window==='object'?window:this,function(){
 'use strict';
 const API='https://script.google.com/macros/s/AKfycbxsNrbLKPw8nfgli-ZpqDexGPO7sc3eEZqkqf-ieq5wdS_A51jFZNndH7cvgCt0iekY0A/exec';
-const protocol='crm-demo-v1',release='1.2.0-r4';
+const protocol='crm-demo-v1',release='1.2.0-r5';
 const channels={wa:'WhatsApp',tg:'Telegram',max:'MAX',call:'Звонок',other:'Другой'};
 const sizes=['compact','normal','large','xlarge'];
 const themes=['system','light','dark'];
@@ -74,6 +74,22 @@ function adminCommand(a,d){
 }
 function launchSection(hash){return ['#due','#admin','#report'].includes(hash)?hash.slice(1):'';}
 function workFinished(snap){return !!(snap?.planCreated&&snap.progress.count>=snap.progress.quota&&snap.dayWorkspace?.schema===1&&!dayRows(snap).some(r=>!r.paused&&['active','overdue','today','remaining'].includes(r.group)&&(!r.done||r.group==='active')));}
+
+function dashboardModel(p){
+ const v=p.summary,h=p.funnel?.horizons?.[7]?.mature,prev=p.comparison?.summary,plan=v.plan;
+ const diff=k=>typeof prev?.[k]==='number'?v[k]-prev[k]:null;
+ const cards=[['Клиенты с касанием',v.confirmedClients,diff('confirmedClients')],['Получен ответ',v.repliedClients,diff('repliedClients')],['Есть интерес',v.interestClients,diff('interestClients')],['Запись отмечена',v.bookingReportedClients,diff('bookingReportedClients')]];
+ const top=t=>Object.values(t?.byCode||{}).filter(x=>x.clients>0).sort((a,b)=>b.clients-a.clients||a.label.localeCompare(b.label,'ru')).slice(0,3);
+ const signals=[];
+ if(p.followup?.backlog?.overdue>0)signals.push({kind:'due',text:'Просрочено задач: '+p.followup.backlog.overdue+'. Проверьте сроки повторного общения.'});
+ if(p.followup?.backlog?.open>0)signals.push({kind:'open',text:'Открытых задач на момент отчёта: '+p.followup.backlog.open+'.'});
+ if(v.quality?.legacyActivityRows>0)signals.push({kind:'quality',text:'Старых строк вне подтверждённого учёта: '+v.quality.legacyActivityRows+'. Сравнивайте периоды с осторожностью.'});
+ if(v.quality?.unknownChannelInteractions>0)signals.push({kind:'quality',text:'Канал не указан в '+v.quality.unknownChannelInteractions+' взаимодействиях.'});
+ const n=p.insights?.needs,r=p.insights?.reasons;
+ if(n?.unknownClients>0)signals.push({kind:'quality',text:'Потребности не отмечены у '+n.unknownClients+' из '+n.eligibleClients+' клиентов.'});
+ if(r?.unknownClients>0)signals.push({kind:'quality',text:'Причины не отмечены у '+r.unknownClients+' из '+r.eligibleClients+' клиентов с сомнениями или «Не сейчас».'});
+ return {cards,plan,cohort:h?.entered?{entered:h.entered,replied:h.replied,bookings:h.allBookings,replyRate:h.rates.replied,bookingRate:h.rates.allBookings}:null,signals,needs:top(n),reasons:top(r),trend:p.trend||[],comparison:p.comparison||null};
+}
 
 function safeRefresh(s){return !!(s?.snapshot&&s.view==='home'&&!s.dirty&&!s.pending&&!s.busy&&!s.stale);}
 function actionBlock(s,action){
@@ -363,7 +379,7 @@ function mount(win){
  function renderPeriodReport(s){
   const enabled=s.snapshot?.capabilities?.reports===1,team=s.snapshot?.capabilities?.teamReports===1;
   get('period-controls').hidden=!enabled;get('legacy-report').hidden=enabled;
-  get('report-title').textContent=enabled?'Отчёты':'Мой отчёт';
+  get('report-title').textContent=enabled?'Аналитика':'Мой отчёт';
   get('report-team-option').hidden=!team;if(!team)get('report-scope').value='mine';
   const blocked=s.busy||!!s.pending||s.stale||s.dirty;
   const advanced=s.snapshot?.capabilities?.reportFilters===1;
@@ -384,11 +400,11 @@ function mount(win){
   if(!match||blocked||s.view!=='report'){get('report-export-text').hidden=true;get('report-export-text').value='';}
   get('period-result').hidden=!enabled||!match;
   get('period-hint').textContent=s.dirty?'Сначала завершите или отмените черновик.':s.busy?'Загрузка отчёта…':!q&&enabled?'Укажите корректные даты (не более 90 дней, не позднее сегодня по МСК).':match?'':'Выберите период и нажмите «Показать».';
-  if(!match){for(const k of ['period-metrics','period-trend','period-members','period-follow','funnel-stages','funnel-cohorts','funnel-campaigns','insight-channels','insight-scripts','insight-feedback','insight-reasons','insight-needs','insight-first-channels','insight-first-scripts'])get(k).replaceChildren();get('period-meta').textContent='';get('period-quality').textContent='';return;}
+  if(!match){for(const k of ['dashboard-kpis','dashboard-trend','dashboard-signals','dashboard-reasons','dashboard-needs','period-metrics','period-trend','period-members','period-follow','funnel-stages','funnel-cohorts','funnel-campaigns','insight-channels','insight-scripts','insight-feedback','insight-reasons','insight-needs','insight-first-channels','insight-first-scripts'])get(k).replaceChildren();get('period-meta').textContent='';get('period-quality').textContent='';return;}
   const pct=v=>typeof v==='number'?Math.round(v*100)+'%':'—';
   const plan=v=>v===null?'Неприменимо к фильтру':v?.knownPersonDays?String(v.achieved)+' / '+v.quota+' · '+pct(v.rate):'План не сформирован / нет данных';
   const add=(parent,label,value)=>{const r=doc.createElement('div'),l=doc.createElement('span'),v=doc.createElement('strong');r.className='metric';l.textContent=label;v.textContent=String(value);r.append(l,v);parent.append(r);};
-  const v=p.summary;
+  const v=p.summary;renderDashboard(p);
   get('period-meta').textContent=p.period.from+' — '+p.period.to+' · МСК · '+p.asOf.replace('T',' ').slice(0,16)+' UTC'+(p.filters?.channel?' · Канал: '+(channels[p.filters.channel]||'Не указан'):'')+(p.filters?.campaignKey?' · '+p.filters.campaignKey:'')+(p.filters?.employee?' · Сотрудник '+p.filters.employee:'');
   get('period-quality').textContent='Уникальные клиенты за период; дни и сотрудники не суммируются. Отметки ручные, запись не подтверждена системой бронирования. Старых строк вне подтверждённого учёта: '+(v.quality.legacyActivityRows??'нет раздельной истории')+'. Процент плана отсутствует при неполном или смешанном учёте.';
   const metrics=get('period-metrics');metrics.replaceChildren();add(metrics,'Зачтено по известным планам',plan(v.plan));
@@ -403,6 +419,25 @@ function mount(win){
    const v=m.summary;
    for(const [k,label] of [['interactions','Взаимодействия'],['attempts','Попытки'],['messagesSent','Отмеченные отправки'],['confirmedClients','Клиенты с касанием'],['repliedClients','Клиенты с ответом'],['interestClients','Есть интерес'],['feedbackClients','Получен отзыв'],['bookingReportedClients','Запись отмечена'],['missedCallAttempts','Не дозвонились']])add(details,label,v[k]);
    add(details,'Старых строк вне подтверждённого учёта',v.quality.legacyActivityRows);members.append(details);
+  }
+ }
+
+ function renderDashboard(p){
+  const m=dashboardModel(p),pct=v=>typeof v==='number'?Math.round(v*100)+'%':'—',kpis=get('dashboard-kpis');kpis.replaceChildren();
+  for(const [label,value,delta] of m.cards){
+    const tile=doc.createElement('div'),l=doc.createElement('small'),n=doc.createElement('strong'),d=doc.createElement('small');
+    tile.className='dashboard-kpi';l.textContent=label;n.textContent=String(value);d.className='dashboard-delta';d.textContent=delta===null?'':(delta>0?'+':'')+delta+' к пред. периоду';tile.append(l,n,d);kpis.append(tile);
+  }
+  get('dashboard-comparison').textContent=m.comparison?'Предыдущий период: '+m.comparison.period.from+' — '+m.comparison.period.to+(m.comparison.partialToday?' · Сегодня ещё не завершено. Разница — предварительная.':''):'Сравнение недоступно.';
+  get('dashboard-plan').textContent=m.plan?.knownPersonDays?'Зачтено по известным планам: '+m.plan.achieved+' / '+m.plan.quota+' · '+pct(m.plan.rate):'План: нет сопоставимых данных для этого фильтра.';
+  get('dashboard-cohort').textContent=m.cohort?'Завершённое окно 7 дней · N='+m.cohort.entered+' · ответы '+m.cohort.replied+'/'+m.cohort.entered+' ('+pct(m.cohort.replyRate)+') · записи отмечены '+m.cohort.bookings+'/'+m.cohort.entered+' ('+pct(m.cohort.bookingRate)+')':'Нет завершённых 7-дневных когорт в выбранном периоде. Конверсия пока не определена.';
+  const trend=get('dashboard-trend');trend.replaceChildren();const max=Math.max(1,...m.trend.map(d=>d.confirmedClients));
+  for(const d of m.trend){const row=doc.createElement('div'),label=doc.createElement('span'),bar=doc.createElement('progress'),n=doc.createElement('strong');row.className='dashboard-bar';label.textContent=d.day.slice(5);bar.max=max;bar.value=d.confirmedClients;bar.setAttribute('aria-label',d.day+' · клиенты с касанием');n.textContent=String(d.confirmedClients);row.append(label,bar,n);trend.append(row);}
+  const signals=get('dashboard-signals');signals.replaceChildren();for(const x of m.signals){const row=doc.createElement('p');row.className='dashboard-signal '+x.kind;row.textContent=x.text;signals.append(row);}
+  get('dashboard-no-signals').hidden=m.signals.length>0;
+  for(const [id,rows,t] of [['dashboard-reasons',m.reasons,p.insights?.reasons],['dashboard-needs',m.needs,p.insights?.needs]]){
+    const el=get(id);el.replaceChildren();if(!rows.length){const l=doc.createElement('p');l.textContent='Нет отмеченных данных.';el.append(l);}
+    for(const x of rows){const row=doc.createElement('div'),label=doc.createElement('span'),bar=doc.createElement('progress'),n=doc.createElement('strong');row.className='dashboard-tag';label.textContent=x.label;const den=x.denominator??t.knownClients;bar.max=Math.max(1,den);bar.value=x.clients;bar.setAttribute('aria-label',x.label);n.textContent=x.clients+' / '+den;row.append(label,bar,n);el.append(row);}
   }
  }
 
@@ -515,5 +550,5 @@ function mount(win){
  if(initData)handle(c.act('home')).then(()=>{const target=launchSection(win.location?.hash),s=c.read();if(!s.snapshot||s.stale||s.pending)return;if(target==='admin'&&s.snapshot.capabilities?.adminSettings===1)c.navigate('admin');else if(target==='due'){c.navigate('clients');get('catalog-scope').value='mine';get('catalog-stage').value='due';loadCatalog();}else if(target==='report'){c.navigate('report');if(s.snapshot.capabilities?.reports===1)loadReport();}});else notice('Откройте CRM через кнопку Telegram.','bad');
  return c;
 }
-return {release,helpParse,helpChoice,launchSection,adminCommand,workFinished,safeRefresh,actionBlock,reportFields,reportMatches,toggle,createController,mount,fontSize,nextFont,themePref,visibleClients,tabFor,dayRows,daySections,continueTarget,addDay,scheduleValid};
+return {release,dashboardModel,helpParse,helpChoice,launchSection,adminCommand,workFinished,safeRefresh,actionBlock,reportFields,reportMatches,toggle,createController,mount,fontSize,nextFont,themePref,visibleClients,tabFor,dayRows,daySections,continueTarget,addDay,scheduleValid};
 });

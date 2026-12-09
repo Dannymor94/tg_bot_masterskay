@@ -1979,7 +1979,7 @@ function miniSign_(check,token){
 }
 
 // V1.0 shared-core API. Disabled by default; DEMO only. No doGet or public HTML RPC.
-const WEB_PROTOCOL_='crm-demo-v1',CRM_RELEASE_='1.2.0-r4';
+const WEB_PROTOCOL_='crm-demo-v1',CRM_RELEASE_='1.2.0-r5';
 function webParse_(raw){
  if(typeof raw!=='string'||raw.length>14000)return null;
  let v;try{v=JSON.parse(raw);}catch(_){return null;}
@@ -2272,6 +2272,7 @@ function reportCsv_(r){
  const rows=[['section','metric','value','denominator'],['metadata','scope',r.scope,''],['metadata','from',r.period.from,''],['metadata','to',r.period.to,''],['metadata','timezone',r.period.timezone,''],['metadata','as_of',r.asOf,'']];
  for(const [k,v] of Object.entries(r.filters))rows.push(['filter',k,v,'']);
  for(const [k,v] of Object.entries(r.summary))if(typeof v==='number')rows.push(['summary',k,v,'']);
+ if(r.comparison){rows.push(['comparison','from',r.comparison.period.from,''],['comparison','to',r.comparison.period.to,''],['comparison','partial_today',r.comparison.partialToday,'']);for(const [k,v] of Object.entries(r.comparison.summary))if(typeof v==='number')rows.push(['previous_summary',k,v,'']);}
  if(r.summary.plan)for(const k of ['quota','achieved','knownPersonDays','unknownPersonDays','rate'])rows.push(['plan',k,r.summary.plan[k],k==='rate'?r.summary.plan.quota:'']);
  for(const [k,v] of Object.entries(r.summary.quality))rows.push(['quality',k,v,'']);
  for(const d of r.trend)rows.push(['day',d.day,d.confirmedClients,'']);
@@ -2303,6 +2304,12 @@ function reportRead_(s,a,w,now,staff,admins,enabled){
  const days=(Date.parse(to)-Date.parse(from))/86400000+1;
  const filter={from,to,...(w.scope==='mine'?{actor:a}:w.employee?{actor:w.employee}:{}),...(w.campaignKey?{campaignKey:w.campaignKey}:{}),...(w.channel?{channel:w.channel}:{})};
  const period=analyticsPeriod_(s,filter),summary=reportSummary_(period),follow=w.channel?null:followReport_(s,filter,now);
+ // Same filters, previous nonoverlapping calendar window. A current partial day is disclosed.
+ const prevTo=new Date(Date.parse(from)-86400000).toISOString().slice(0,10),prevFrom=new Date(Date.parse(from)-days*86400000).toISOString().slice(0,10);
+ const previous=reportSummary_(analyticsPeriod_(s,{...filter,from:prevFrom,to:prevTo}));
+ const comparison={schema:1,period:{from:prevFrom,to:prevTo},summary:previous,partialToday:to===today,
+   comparablePlan:summary.plan?.rate!=null&&previous.plan?.rate!=null&&summary.plan.basis===previous.plan.basis};
+
  // Partition once for daily projections. Full journal mapping is preserved for legacy detection.
  const daily=Object.create(null),mapped=new Set(Object.values(s.interactions).map(r=>r.actionKey));
  for(let i=days-1;i>=0;i--){const d=new Date(Date.parse(to)-i*86400000).toISOString().slice(0,10);daily[d]={interactions:Object.create(null),interactionVoids:s.interactionVoids,activities:[],plans:Object.create(null)};}
@@ -2313,7 +2320,7 @@ function reportRead_(s,a,w,now,staff,admins,enabled){
  // Team total includes historical actors; breakdown is explicitly current authorized staff.
  const members=w.scope==='team'?(w.employee?[w.employee]:[...new Set(staff)]).map(actor=>({actor,summary:reportSummary_(analyticsPeriod_(s,{...filter,actor}))})): [];
  return {ok:true,report:{schema:1,scope:w.scope,periodKey:w.period,period:{from,to,timezone:'Europe/Moscow'},asOf:now,
-   summary,trend,filters:{campaignKey:w.campaignKey||'',channel:w.channel||'',employee:w.employee||''},funnel:cohortReport_(s,filter,now),insights:reportInsights_(s,filter,period),followup:follow?{backlog:follow.backlog,cohort:follow.cohort,reschedules:follow.reschedules,quality:follow.quality}:null,members}};
+   summary,comparison,trend,filters:{campaignKey:w.campaignKey||'',channel:w.channel||'',employee:w.employee||''},funnel:cohortReport_(s,filter,now),insights:reportInsights_(s,filter,period),followup:follow?{backlog:follow.backlog,cohort:follow.cohort,reschedules:follow.reschedules,quality:follow.quality}:null,members}};
 }
 
 function webPlan_(loaded,a,request,now,staff,admins,digest,analyticsEnabled=false,creditEnabled=false){

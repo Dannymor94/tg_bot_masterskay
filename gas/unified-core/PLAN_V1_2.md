@@ -1,6 +1,6 @@
 # CRM V1.2 — approved package
 
-26 tasks; GAS + Sheets + Pages; no production changes. Release 1.2.0-r4. Candidate does not imply live readiness.
+26 tasks; GAS + Sheets + Pages; no production changes. Release 1.2.0-r5. Candidate does not imply live readiness.
 
 | Task | Status | Scope |
 |---|---|---|
@@ -21,11 +21,11 @@
 | MENU-03 | candidate | 3 staff tabs / 4 admin tabs from server capability. |
 | MENU-04 | candidate | Explicit more / legacy fallback; admin legacy retained. |
 | ADM-01 | candidate | Versioned campaign, quota, goal and script editor, staff overview; owner-only access changes. |
-| AN-01 | pending |  |
-| AN-02 | pending |  |
+| AN-01 | candidate | Personal overview, actions/quality signals, daily trend, top needs/reasons. |
+| AN-02 | candidate | Team overview with existing administrator filters, cohort conversion and drilldowns. |
 | AN-03 | pending |  |
-| AN-04 | pending |  |
-| AN-05 | pending |  |
+| AN-04 | partial | Equal-length previous period comparison of activity counts, CSV, partial-day disclosure; existing channel/script cohort details. |
+| AN-05 | partial | Data-quality signals, explicit completed cohort denominator and manual booking warning; audit pending. |
 | QA-01 | pending |  |
 | QA-02 | pending |  |
 | QA-03 | pending |  |
@@ -46,3 +46,5 @@ R3 additional controller regression: prevent switching from unsaved client resul
 R4 (ADM-01 extension / UX-05): shared optional reply guidance per 8 communication goals (includes all 5 existing follow-up goals); up to 3 variants of 400 characters per goal. TXT UTF-8 upload or paste with --- separator, explicit save, admin-only, existing config lock/version/replay. Shared latest library visible to already assigned owned nonterminal cards, separate from pinned recommended script/version; no outbound sends, no activity or script-use evidence. Staff can adapt locally and copy. Clearing a group intentionally removes variants; old versions preserved. No new storage or service. Browser and live GAS verification pending.
 
 R4 UI tests: default task goal, variant selection, local adaptation, copy without activity/network, same card retains text, other card resets, TXT parsing into draft, invalid file preserves draft, cancel restores library. Actual browser file chooser and clipboard require device acceptance.
+
+R5: comparison uses identical filters, previous equal disjoint MSK calendar window; current day partial, differences descriptive only. No causal inference or verified delivery claim. Dashboard uses completed 7-day cohort rates, not period activity ratios. Detailed existing reports retained. Browser/real GAS latency and exact-head CI pending.

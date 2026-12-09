@@ -20,14 +20,17 @@ function run(src){
  }
  const before=JSON.stringify(s),r=go('101','report',q).report;ck(r.trend.length===8&&r.trend[0].day===q.from&&r.trend.at(-1).day===q.to,'custom inclusive trend');
  ck(r.summary.confirmedClients===2&&r.funnel.horizons[7].observed.entered===2,'custom period');
+ ck(r.comparison.period.from==='2026-11-23'&&r.comparison.period.to==='2026-11-30'&&!r.comparison.partialToday,'equal disjoint window');
+ ck(r.comparison.summary.confirmedClients===0,'no invented previous activity');
+ ck(go('101','report',{scope:'team',period:'today'}).report.comparison.partialToday,'partial day labelled');
  const ch=go('101','report',{...q,channel:'wa'}).report;
  ck(ch.summary.confirmedClients===1&&ch.summary.plan===null&&ch.followup===null,'channel quota/followup not fabricated');
  ck(ch.insights.total.confirmed===1&&ch.funnel.horizons[7].observed.entered===1,'channel semantics');
- ck(ch.trend.every(d=>d.plan===null),'daily quota omitted');
+ ck(ch.trend.every(d=>d.plan===null),'daily quota omitted');ck(ch.comparison.summary.plan===null&&!ch.comparison.comparablePlan,'comparison respects channel filters');
  const emp=go('101','report',{...q,employee:'202'}).report;ck(emp.members.length===1&&emp.summary.confirmedClients===1&&emp.filters.employee==='202','authorized employee scope');
  const camp=go('101','report',{...q,campaignKey:'legacy-epoch:1'}).report;ck(camp.summary.confirmedClients===2&&camp.summary.plan===null,'campaign filter no cross-campaign quota');
  const ex=go('101','report_export',{...q,channel:'wa'});ck(ex.ok&&!ex.row&&!ex.report&&ex.reportExport.csv.includes('"filter","channel","wa"'),'aggregate export');
- ck(!/demo-\d|Демо |SECRET/.test(ex.reportExport.csv),'no raw clients or notes');ck(JSON.stringify(s)===before,'report/export no mutation');
+ ck(ex.reportExport.csv.includes('previous_summary'),'comparison exported');ck(!/demo-\d|Демо |SECRET/.test(ex.reportExport.csv),'no raw clients or notes');ck(JSON.stringify(s)===before,'report/export no mutation');
  ck(go('202','home').snapshot.reportOptions.employees.length===0,'employee options hidden');ck(go('101','home').snapshot.capabilities.reportExport===1,'admin export capability');
  return n;
 }
