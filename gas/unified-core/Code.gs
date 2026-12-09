@@ -1163,7 +1163,7 @@ function plan_(s,event,now,staff,admins){
       (c.status==='ready'||(c.status==='waiting'&&c.due&&c.due<=now)));
     urgent.sort((x,y)=>STAGES[stage_(s,x)].rank-STAGES[stage_(s,y)].rank||x.due.localeCompare(y.due));
     if(urgent.length){extendPlan(urgent[0]);return claim(urgent[0]);}
-    if(candidates.length&&t.size<plan.quota)return claim(candidates[0]);
+    if(candidates.length)return claim(candidates[0]);
     if(t.size<plan.quota&&!s.cfg.paused){
       const free=Object.values(s.contacts).find(c=>c.status==='new');
       if(free){extendPlan(free);return claim(free);}
@@ -1321,6 +1321,12 @@ function plan_(s,event,now,staff,admins){
     let r=null,code=null;
     if(w.action==='next'){clear();r=next();}
     else if(w.action==='plan'){clear();ensureDay();r=dayList_(s,a,d);}
+    else if(w.action==='extra'){
+      const p=roster_(s,a,d),t=touched_(s,a,d);
+      if(!p||t.size<p.quota||s.cfg.paused||!creditPlan_(s,a,d))code='REQUEST';
+      else{const free=Object.values(s.contacts).filter(c=>c.status==='new'&&!c.owner).slice(0,w.count);
+        if(!free.length)code='REQUEST';else{clear();for(const c of free){patch(c,{owner:a,status:'queued',version:s.cfg.version,due:''});extendPlan(c);}r=dayList_(s,a,d);}}
+    }
     else if(w.action==='schedule'){
       const c=own(w.contactId,w.rev),due=followDate_(w.dueDay,now);
       if(!c||!['claimed','ready','waiting','queued'].includes(c.status))code='STALE';
@@ -1921,17 +1927,17 @@ function miniSign_(check,token){
 }
 
 // V1.0 shared-core API. Disabled by default; DEMO only. No doGet or public HTML RPC.
-const WEB_PROTOCOL_='crm-demo-v1',CRM_RELEASE_='1.2.0-r1';
+const WEB_PROTOCOL_='crm-demo-v1',CRM_RELEASE_='1.2.0-r2';
 function webParse_(raw){
  if(typeof raw!=='string'||raw.length>14000)return null;
  let v;try{v=JSON.parse(raw);}catch(_){return null;}
  if(!v||typeof v!=='object'||Array.isArray(v)||v.protocol!==WEB_PROTOCOL_||
    typeof v.initData!=='string'||!v.initData||v.initData.length>8192||
    typeof v.requestId!=='string'||!/^[a-f0-9]{32}$/.test(v.requestId))return null;
- const fields={home:[],next:[],plan:[],report:['scope','period'],report_export:['scope','period'],catalog:['query','scope','stage','offset'],history:['contactId','rev','offset'],take:['contactId','rev'],open:['contactId','rev'],resume:['contactId','rev'],schedule:['contactId','rev','dueDay','goal'],sent:['contactId','rev','channel'],skip:['contactId','rev'],
+ const fields={home:[],next:[],plan:[],extra:['count'],report:['scope','period'],report_export:['scope','period'],catalog:['query','scope','stage','offset'],history:['contactId','rev','offset'],take:['contactId','rev'],open:['contactId','rev'],resume:['contactId','rev'],schedule:['contactId','rev','dueDay','goal'],sent:['contactId','rev','channel'],skip:['contactId','rev'],
    outcome:['contactId','rev','selected','note','stay','channel'],undo:['undoKey']};
  if(typeof v.action!=='string'||!Object.prototype.hasOwnProperty.call(fields,v.action))return null;
- const extras=(v.action==='outcome'?['reasons','needs']:['report','report_export'].includes(v.action)?['from','to','campaignKey','channel','employee']:[]).filter(k=>Object.prototype.hasOwnProperty.call(v,k));
+ const extras=(v.action==='catalog'?['pageSize','generation']:v.action==='outcome'?['reasons','needs']:['report','report_export'].includes(v.action)?['from','to','campaignKey','channel','employee']:[]).filter(k=>Object.prototype.hasOwnProperty.call(v,k));
  const hasRelease=Object.prototype.hasOwnProperty.call(v,'release');
  if(hasRelease&&v.release!==CRM_RELEASE_)return null;
  const keys=['protocol','initData','requestId','action'].concat(fields[v.action],extras,hasRelease?['release']:[]);
@@ -1941,6 +1947,7 @@ function webParse_(raw){
  if(['sent','outcome'].includes(v.action)&&(typeof v.channel!=='string'||!Object.prototype.hasOwnProperty.call(CHANNELS,v.channel)))return null;
  if(v.action==='sent'&&v.channel==='call')return null;
  if(v.action==='catalog'&&!catalogQuery_(v))return null;
+ if(v.action==='extra'&&![1,5,10].includes(v.count))return null;
  if(['report','report_export'].includes(v.action)&&!reportQuery_(v))return null;
  if(v.action==='history'&&(!Number.isSafeInteger(v.offset)||v.offset<0||v.offset>200000||v.offset%20!==0))return null;
  if(v.action==='schedule'&&(!followDay_(v.dueDay)||!followGoal_(v.goal)))return null;
@@ -1953,7 +1960,7 @@ function webParse_(raw){
  // Canonical operation identity excludes short-lived authentication; selected order is semantically irrelevant.
  const command={action:v.action};fields[v.action].forEach(k=>command[k]=k==='selected'?WEB_OUTCOME_KEYS_.filter(x=>v.selected.includes(x)):v[k]);
  if(v.action==='outcome'){if(v.reasons?.length)command.reasons=analyticsOrderedTags_(v.reasons,AN_REASONS_);if(v.needs?.length)command.needs=analyticsOrderedTags_(v.needs,AN_NEEDS_);}
- if(['report','report_export'].includes(v.action))extras.forEach(k=>command[k]=v[k]);
+ if(['catalog','report','report_export'].includes(v.action))extras.forEach(k=>command[k]=v[k]);
  return {requestId:v.requestId,initData:v.initData,command};
 }
 function webDigest_(command){
@@ -1996,7 +2003,8 @@ function catalogQuery_(w){
  return typeof w.query==='string'&&w.query.length<=80&&w.query.trim()===w.query&&
    !/[\u0000-\u001f\u007f]/.test(w.query)&&CATALOG_SCOPES_.includes(w.scope)&&
    (['all','due'].includes(w.stage)||Object.prototype.hasOwnProperty.call(STAGES,w.stage))&&
-   Number.isSafeInteger(w.offset)&&w.offset>=0&&w.offset<=10000&&w.offset%CATALOG_PAGE_===0;
+   Number.isSafeInteger(w.offset)&&w.offset>=0&&w.offset<=10000&&w.offset%(w.pageSize??CATALOG_PAGE_)===0&&
+   (w.pageSize===undefined?w.generation===undefined:w.pageSize===10&&(w.offset===0?w.generation===undefined:typeof w.generation==='string'&&/^\d{4}-\d{2}-\d{2}:\d+$/.test(w.generation)));
 }
 function clientCatalog_(s,a,now,w){
  require_(catalogQuery_(w),'Invalid catalog query');
@@ -2018,9 +2026,10 @@ function clientCatalog_(s,a,now,w){
  }
  rows.sort((x,y)=>Number(y.isDue)-Number(x.isDue)||STAGES[x.stageKey].rank-STAGES[y.stageKey].rank||
    x.name.localeCompare(y.name,'ru')||x.id.localeCompare(y.id));
- const offset=Math.min(w.offset,Math.max(0,Math.floor((rows.length-1)/CATALOG_PAGE_)*CATALOG_PAGE_));
- return {schema:1,query:w.query,scope:w.scope,stage:w.stage,offset,pageSize:CATALOG_PAGE_,total:rows.length,
-   counts,rows:rows.slice(offset,offset+CATALOG_PAGE_),hasPrevious:offset>0,hasNext:offset+CATALOG_PAGE_<rows.length};
+ const pageSize=w.pageSize??CATALOG_PAGE_,generation=d+':'+s.seen.size,reset=pageSize===10&&w.offset>0&&w.generation!==generation;
+ const offset=reset?0:Math.min(w.offset,Math.max(0,Math.floor((rows.length-1)/pageSize)*pageSize));
+ return {schema:1,query:w.query,scope:w.scope,stage:w.stage,offset,pageSize,total:rows.length,
+   ...(pageSize===10?{generation,reset}:{}),counts,rows:rows.slice(offset,offset+pageSize),hasPrevious:offset>0,hasNext:offset+pageSize<rows.length};
 }
 
 // UX-04: explicit grouped history, legacy records labeled separately.
@@ -2257,7 +2266,7 @@ function reportRead_(s,a,w,now,staff,admins,enabled){
 function webPlan_(loaded,a,request,now,staff,admins,digest,analyticsEnabled=false,creditEnabled=false){
  const s=loaded.state,w=request.command,key='m:'+a+':'+request.requestId;
  if(['report','report_export'].includes(w.action)){if(s.seen.has(key))return {ok:false,code:'CONFLICT'};if(w.action==='report_export'&&!admins.includes(a))return {ok:false,code:'FORBIDDEN'};const r=reportRead_(s,a,w,now,staff,admins,analyticsEnabled);return w.action==='report_export'&&r.ok?{ok:true,reportExport:reportCsv_(r.report)}:r;}
- const snap=(id,offset=0)=>{const x=webSnapshot_(s,a,now,id,offset);x.capabilities.structuredOutcomes=analyticsEnabled===true?1:0;x.capabilities.scheduling=analyticsEnabled===true?1:0;x.capabilities.reports=analyticsEnabled===true?1:0;x.capabilities.teamReports=analyticsEnabled===true&&admins.includes(a)?1:0;x.capabilities.reportFilters=analyticsEnabled===true?1:0;x.capabilities.reportExport=analyticsEnabled===true&&admins.includes(a)?1:0;if(analyticsEnabled===true)x.reportOptions=reportOptions_(s,a,staff,admins);if(x.card)x.card.canSchedule=analyticsEnabled===true&&['claimed','ready','waiting','queued'].includes(x.card.status);if(analyticsEnabled===true&&x.card?.status==='waiting'&&x.card.phase!=='first')x.card.canRecord=true;return x;};
+ const snap=(id,offset=0)=>{const x=webSnapshot_(s,a,now,id,offset);x.capabilities.catalogMore=1;x.capabilities.extraClients=creditEnabled===true&&creditPlan_(s,a,day_(now))?1:0;x.extra={available:s.cfg.paused?0:Object.values(s.contacts).filter(c=>c.status==='new'&&!c.owner).length,aboveGoal:Math.max(0,x.progress.count-x.progress.quota)};x.capabilities.structuredOutcomes=analyticsEnabled===true?1:0;x.capabilities.scheduling=analyticsEnabled===true?1:0;x.capabilities.reports=analyticsEnabled===true?1:0;x.capabilities.teamReports=analyticsEnabled===true&&admins.includes(a)?1:0;x.capabilities.reportFilters=analyticsEnabled===true?1:0;x.capabilities.reportExport=analyticsEnabled===true&&admins.includes(a)?1:0;if(analyticsEnabled===true)x.reportOptions=reportOptions_(s,a,staff,admins);if(x.card)x.card.canSchedule=analyticsEnabled===true&&['claimed','ready','waiting','queued'].includes(x.card.status);if(analyticsEnabled===true&&x.card?.status==='waiting'&&x.card.phase!=='first')x.card.canRecord=true;return x;};
  if(s.seen.has(key)){
    const r=s.webReceipts[key];
    if(!r||r.digest!==digest)return {ok:false,code:'CONFLICT'};
@@ -2265,6 +2274,7 @@ function webPlan_(loaded,a,request,now,staff,admins,digest,analyticsEnabled=fals
    const retained=c&&c.owner===a&&c.rev===r.cardRev&&(!active||active.id===c.id)?c.id:null;
    return {ok:true,replayed:true,receipt:r,snapshot:snap(retained)};
  }
+ if(w.action==='extra'&&(!creditEnabled||!creditPlan_(s,a,day_(now))))return {ok:false,code:'DISABLED'};
  if((w.reasons?.length||w.needs?.length||w.selected?.includes('reply')||w.action==='schedule')&&analyticsEnabled!==true)return {ok:false,code:'DISABLED'};
  if(w.action==='home')return {ok:true,snapshot:snap(null)};
  if(w.action==='catalog')return {ok:true,snapshot:snap(null),catalog:clientCatalog_(s,a,now,w)};

@@ -53,12 +53,14 @@ button.primary,button.on{background:var(--accent);color:var(--accent-text)}:focu
 /* V1.2 r1: interaction feedback and semantic controls. */
 :root{--control-bg:color-mix(in srgb,var(--text) 7%,var(--bg));--control-line:color-mix(in srgb,var(--text) 42%,var(--bg))}button{background:var(--control-bg);border-color:var(--control-line);transition:transform .12s,background-color .15s,border-color .15s}button:active:not(:disabled){transform:scale(.985)}button.primary{background:#246743;border:1px solid #34774e;color:#fff}button.secondary{color:var(--text);border:1px solid var(--control-line);background:var(--control-bg)}button.result-action{background:#285c91;color:white;border:1px solid #3978b6}button:disabled{opacity:.64}button[data-copied=yes]{background:#246743;color:white;border-color:#34774e}#choices button{--semantic:#466b83;border:2px solid var(--semantic);background:color-mix(in srgb,var(--semantic) 12%,var(--bg));color:var(--text)}#choices button.on{background:var(--semantic);color:white}#choices .outcome-interest{--semantic:#2f7047}#choices .outcome-booked{--semantic:#176c65}#choices .outcome-feedback{--semantic:#62519a}#choices .outcome-objection{--semantic:#98571d}#choices .outcome-not_now{--semantic:#555961}#choices .outcome-referral{--semantic:#8d407e}#choices .outcome-reply,#choices .outcome-talked{--semantic:#285f99}#choices .outcome-call_missed{--semantic:#98504b}.channel-quick button{border-color:var(--control-line)}.channel-quick button.on{background:#285c91;border-color:#285c91;color:#fff}.action-hint{font-size:.875rem;color:var(--text);margin:8px 0}.action-hint:empty{display:none}.action-toast{position:fixed;left:50%;bottom:calc(16px + env(safe-area-inset-bottom));transform:translateX(-50%);width:min(520px,calc(100% - 24px));padding:14px 16px;border:1px solid #86b598;border-radius:12px;box-shadow:0 6px 24px #0005;background:#204f37;color:#fff;font-weight:600;z-index:40;pointer-events:none;animation:toast-in .16s ease-out}.action-toast.bad{background:#7f332d;border-color:#d6a5a0}@keyframes toast-in{from{opacity:0;transform:translate(-50%,8px)}to{opacity:1;transform:translate(-50%,0)}}:root[data-motion=off] *{animation:none!important;transition:none!important}
 
-#offline-panel{max-width:560px;margin:12px auto;padding:12px 14px;border:1px solid var(--line);border-radius:12px}#offline-panel select{font:inherit;width:100%;min-height:44px;background:var(--secondary);color:var(--text);border:1px solid var(--line);border-radius:10px;padding:8px}#offline-panel p{font-size:.875rem}#offline-panel button{min-height:44px}</style></head><body><aside id="offline-panel"><strong>Автономное демо · V1.2 · r1</strong><p>Все данные вымышлены. Связи с рабочим GAS, Telegram и таблицей нет. Дата демо: 9 декабря 2026 (МСК). При смене роли или перезагрузке данные сбрасываются.</p><label for="offline-role">Роль для проверки</label><select id="offline-role"><option value="101">Администратор 101</option><option value="202">Сотрудник 202</option></select><p>Локальные запросы: <strong id="offline-requests">0</strong></p><button id="offline-failure" class="small">Имитировать потерю ответа</button><button id="offline-reset" class="small">Сбросить демо</button></aside><main>
-<header><div class="brand"><strong>Мастерская</strong><small>V1.2 · r1 · ДЕМО</small></div><div class="header-right"><button id="quick-search" class="small icon-button" aria-label="Поиск по дневному списку"><svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10" cy="10" r="6"/><path d="m15 15 6 6"/></svg></button><button id="font" class="small font-control" aria-label="Изменить размер текста">Аа</button></div></header><details id="settings" class="settings"><summary>Оформление</summary><label for="theme">Тема</label><select id="theme"><option value="system">Как в Telegram / системе</option><option value="light">Светлая</option><option value="dark">Тёмная</option></select><label><input id="pref-motion" type="checkbox"> Анимации</label><label><input id="pref-haptic" type="checkbox"> Вибрация</label><label><input id="pref-humor" type="checkbox"> Фразы с улыбкой</label></details>
+#extra-box{border-color:#34774e}#extra-box h3{margin:0 0 6px}#day-shown{display:block;text-align:center}#catalog-pages{justify-content:center}#catalog-next{min-width:132px}
+
+#offline-panel{max-width:560px;margin:12px auto;padding:12px 14px;border:1px solid var(--line);border-radius:12px}#offline-panel select{font:inherit;width:100%;min-height:44px;background:var(--secondary);color:var(--text);border:1px solid var(--line);border-radius:10px;padding:8px}#offline-panel p{font-size:.875rem}#offline-panel button{min-height:44px}</style></head><body><aside id="offline-panel"><strong>Автономное демо · V1.2 · r2</strong><p>Все данные вымышлены. Связи с рабочим GAS, Telegram и таблицей нет. Дата демо: 9 декабря 2026 (МСК). При смене роли или перезагрузке данные сбрасываются.</p><label for="offline-role">Роль для проверки</label><select id="offline-role"><option value="101">Администратор 101</option><option value="202">Сотрудник 202</option></select><p>Локальные запросы: <strong id="offline-requests">0</strong></p><button id="offline-failure" class="small">Имитировать потерю ответа</button><button id="offline-reset" class="small">Сбросить демо</button></aside><main>
+<header><div class="brand"><strong>Мастерская</strong><small>V1.2 · r2 · ДЕМО</small></div><div class="header-right"><button id="quick-search" class="small icon-button" aria-label="Поиск по дневному списку"><svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10" cy="10" r="6"/><path d="m15 15 6 6"/></svg></button><button id="font" class="small font-control" aria-label="Изменить размер текста">Аа</button></div></header><details id="settings" class="settings"><summary>Оформление</summary><label for="theme">Тема</label><select id="theme"><option value="system">Как в Telegram / системе</option><option value="light">Светлая</option><option value="dark">Тёмная</option></select><label><input id="pref-motion" type="checkbox"> Анимации</label><label><input id="pref-haptic" type="checkbox"> Вибрация</label><label><input id="pref-humor" type="checkbox"> Фразы с улыбкой</label></details>
 <p id="status" role="status" aria-live="polite">Открываем CRM…</p><div id="action-toast" class="action-toast" aria-hidden="true" hidden></div>
 <button id="retry" hidden>Повторить безопасно</button><button id="refresh" hidden>Обновить карточку</button>
 <aside id="delight" class="delight" aria-label="Дневной прогресс"><div class="delight-top"><svg id="plant" data-growth="0" viewBox="0 0 96 96" aria-hidden="true"><path class="pot" d="M29 70h38l-5 19H34z"/><path class="stem" d="M48 72V23"/><path class="leaf leaf-one" d="M48 51Q24 52 24 31Q47 31 48 51Z"/><path class="leaf leaf-two" d="M48 38Q69 39 74 17Q51 17 48 38Z"/><path class="leaf leaf-three" d="M48 65Q74 66 77 47Q55 44 48 65Z"/><g class="bloom"><circle cx="48" cy="16" r="10"/><circle cx="38" cy="20" r="7"/><circle cx="58" cy="20" r="7"/><circle class="flower-center" cx="48" cy="20" r="4"/></g></svg><div class="delight-body"><small>Сегодня · уникальные касания</small><strong id="delight-count">—</strong><progress id="delight-progress" max="10" value="0" aria-label="Дневной прогресс"></progress><p id="delight-message" aria-live="polite"></p></div></div></aside>
-<div id="compact-progress" class="compact-progress" hidden><span>Сегодня</span><strong id="compact-count">—</strong><progress id="compact-bar" max="10" value="0" aria-label="Дневной прогресс"></progress></div><div id="draft-banner" class="draft-banner" hidden>Есть несохранённые изменения. <button id="return-draft" class="small">Вернуться к отметке</button></div><section id="home"><div class="row"><h1>Сегодня</h1><small id="day-date"></small></div><div class="row"><small id="release-status"></small><button id="sync-home" class="small" disabled>Обновить данные</button></div><p id="day-basis" class="muted"></p><div id="day-summary" class="day-summary"></div><p id="goal"></p><button id="start" class="primary" disabled>Продолжить общение</button><p class="muted" id="due"></p><div class="row"><h2>План на сегодня</h2><small id="plan-count"></small></div><button id="prepare" hidden>Сформировать план</button><div id="day-plan"></div><p id="day-overflow" class="muted"></p><p class="muted" id="plan-empty"></p></section>
+<div id="compact-progress" class="compact-progress" hidden><span>Сегодня</span><strong id="compact-count">—</strong><progress id="compact-bar" max="10" value="0" aria-label="Дневной прогресс"></progress></div><div id="draft-banner" class="draft-banner" hidden>Есть несохранённые изменения. <button id="return-draft" class="small">Вернуться к отметке</button></div><section id="home"><div class="row"><h1>Сегодня</h1><small id="day-date"></small></div><div class="row"><small id="release-status"></small><button id="sync-home" class="small" disabled>Обновить данные</button></div><p id="day-basis" class="muted"></p><div id="day-summary" class="day-summary"></div><p id="goal"></p><button id="start" class="primary" disabled>Продолжить общение</button><p class="muted" id="due"></p><div class="row"><h2>План на сегодня</h2><small id="plan-count"></small></div><button id="prepare" hidden>Сформировать план</button><div id="extra-box" class="panel" hidden><h3>План выполнен</h3><p>Можно взять дополнительных клиентов. Дневная цель останется прежней.</p><p id="extra-note" class="muted"></p><div class="channel-quick"><button id="extra-1" class="small">+1 клиент</button><button id="extra-5" class="small">+5 клиентов</button><button id="extra-10" class="small">+10 клиентов</button></div></div><div id="day-plan"></div><small id="day-shown"></small><button id="day-more" hidden>Показать ещё 10</button><p id="day-overflow" class="muted"></p><p class="muted" id="plan-empty"></p></section>
 <section id="card" hidden><button id="card-back" class="small secondary">← Назад к списку</button><div class="row"><small id="stage"></small><button class="small" id="copy-name">Копировать ФИО</button></div><h1 id="name"></h1><div class="row"><span id="phone"></span><button class="small" id="copy-phone">Копировать</button></div><div id="card-context" class="panel" hidden><small>Контекст общения</small><p id="card-next"></p><p id="card-note"></p></div><div id="script-box" class="panel"><small>Рекомендуемая фраза · <span id="script-version"></span></small><p id="script"></p><button id="copy-script">Копировать текст</button></div><p class="muted">Демо-номер. Звонки и переходы к клиентам отключены.</p><button id="resume" class="primary" hidden>Взять в работу</button><div id="card-actions"><div class="channel-picker"><p class="muted" id="channel-quick-label">Канал общения</p><div class="channel-quick" role="group" aria-label="Быстрый выбор канала"><button id="pick-wa" class="small" aria-pressed="false">WhatsApp</button><button id="pick-tg" class="small" aria-pressed="false">Telegram</button><button id="pick-max" class="small" aria-pressed="false">MAX</button><button id="pick-call" class="small" aria-pressed="false">Звонок</button><button id="pick-other" class="small" aria-pressed="false">Другой</button></div><select id="channel-card" hidden aria-hidden="true" tabindex="-1"><option value="">Выберите, где общались</option><option value="wa">WhatsApp</option><option value="tg">Telegram</option><option value="max">MAX</option><option value="call">Звонок</option><option value="other">Другой</option></select></div><p id="sent-hint" class="action-hint" aria-live="polite"></p><button class="primary" id="sent" aria-describedby="sent-hint">Отметить отправку</button><button id="outcome" class="result-action">Итог общения</button><button id="skip" class="secondary">Отложить до завтра</button></div><button id="schedule-open" class="secondary" hidden>Назначить следующее общение</button><details id="task-timeline-box" hidden><summary>История задач · последние 10</summary><div id="task-timeline"></div></details><details><summary>История общения</summary><div id="history"></div><small id="history-count"></small><button id="history-more" hidden>Показать ещё</button></details><button id="next" hidden>Следующий клиент</button></section>
 <section id="schedule" hidden><h1>Следующее общение</h1><p id="schedule-name"></p><p id="schedule-current" class="muted"></p><p id="schedule-original" class="muted"></p><div class="schedule-presets" role="group" aria-label="Быстрый выбор даты"><button id="schedule-d0" class="small" aria-pressed="false">Сегодня</button><button id="schedule-d1" class="small" aria-pressed="false">Завтра</button><button id="schedule-d3" class="small" aria-pressed="false">Через 3 дня</button><button id="schedule-d7" class="small" aria-pressed="false">Через неделю</button><button id="schedule-d30" class="small" aria-pressed="false">Через 30 дней</button></div><label for="schedule-date">Дата (МСК)</label><input id="schedule-date" type="date"><label for="schedule-goal">Цель общения</label><select id="schedule-goal"><option value="follow">Вернуться к разговору</option><option value="reply">Уточнить ответ</option><option value="schedule">Подобрать занятие</option><option value="feedback">Получить обратную связь</option><option value="other">Другое</option></select><p id="schedule-hint" class="muted" aria-live="polite"></p><button id="schedule-save" class="primary" disabled>Сохранить задачу</button><button id="schedule-cancel" class="secondary">Отменить изменения</button></section><section id="outcomes" hidden><h1>Как прошло общение?</h1><p class="muted" id="outcome-name"></p><div class="channel-picker"><p class="muted">Канал общения</p><div class="channel-quick" role="group" aria-label="Канал результата"><button id="outcome-pick-wa" class="small" aria-pressed="false">WhatsApp</button><button id="outcome-pick-tg" class="small" aria-pressed="false">Telegram</button><button id="outcome-pick-max" class="small" aria-pressed="false">MAX</button><button id="outcome-pick-call" class="small" aria-pressed="false">Звонок</button><button id="outcome-pick-other" class="small" aria-pressed="false">Другой</button></div><select id="channel-outcome" hidden aria-hidden="true" tabindex="-1"><option value="">Выберите, где общались</option><option value="wa">WhatsApp</option><option value="tg">Telegram</option><option value="max">MAX</option><option value="call">Звонок</option><option value="other">Другой</option></select></div><div id="choices" class="grid"></div><p id="outcome-summary" class="muted" aria-live="polite"></p><div id="tags-reasons" hidden><h3>Что мешает посещать?</h3><div id="tag-list-reasons" class="tag-grid" role="group" aria-label="Причины"></div></div><div id="tags-needs" hidden><h3>Что интересует клиента?</h3><div id="tag-list-needs" class="tag-grid" role="group" aria-label="Потребности"></div></div><label for="note">Заметка (необязательно)</label><textarea id="note" rows="2" maxlength="240" placeholder="Что важно помнить о разговоре?"></textarea><label class="check"><input id="stay" type="checkbox"> Продолжить этот диалог</label><p id="save-hint" class="action-hint" aria-live="polite"></p><button class="primary" id="save" aria-describedby="save-hint" disabled>Подтвердить</button><button id="cancel" class="secondary">К карточке</button><button id="reset" class="secondary" hidden>Сбросить выбор и заметку</button></section>
 <section id="clients" hidden><h1>Клиенты</h1><p class="muted" id="catalog-hint">Пока доступен Ваш дневной список.</p><label for="client-search">Поиск по ФИО / телефону</label><input id="client-search" type="search" autocomplete="off" maxlength="80" placeholder="Имя или номер"><div id="catalog-controls" hidden><label for="catalog-scope">Клиенты</label><select id="catalog-scope"><option value="all">Мои и свободные</option><option value="mine">Мои</option><option value="available">Свободные</option></select><label for="catalog-stage">Этап общения</label><select id="catalog-stage"><option value="all">Все этапы</option><option value="due">Пора связаться</option><option value="write">Нужно написать</option><option value="waiting">Ждём ответа</option><option value="replied">Есть ответ</option><option value="interest">Есть интерес</option><option value="feedback">Отзыв</option><option value="referral">Рекомендация</option><option value="objection">Сомнения</option><option value="deferred">Не сейчас</option><option value="result">Результат</option><option value="blocked">Исключён</option></select><button id="catalog-load" class="primary">Показать</button><details><summary>Воронка общения · по текущим этапам</summary><p class="muted">Распределение клиентов, не конверсия.</p><div id="catalog-counts" class="filter-row"></div></details></div><div id="legacy-filters" class="filter-row" role="group" aria-label="Фильтр клиентов"><button id="filter-all" class="small" aria-pressed="true">Все</button><button id="filter-open" class="small" aria-pressed="false">Осталось</button><button id="filter-done" class="small" aria-pressed="false">Выполнено</button></div><div id="client-list"></div><p id="client-empty" class="muted"></p><div id="catalog-pages" class="row" hidden><button id="catalog-prev" class="small">Назад</button><small id="catalog-range"></small><button id="catalog-next" class="small">Далее</button></div></section><section id="report" hidden><h1 id="report-title">Мой отчёт</h1><div id="period-controls" hidden><label for="report-scope">Кто</label><select id="report-scope"><option value="mine" selected>Мои результаты</option><option id="report-team-option" value="team" hidden>Вся команда</option></select><label for="report-period">Период (МСК)</label><select id="report-period"><option value="today" selected>Сегодня</option><option value="week">Последние 7 дней</option><option value="month">Последние 30 дней</option><option id="report-custom-option" value="custom" hidden>Другой период</option></select><div id="report-custom" hidden><label for="report-from">С</label><input id="report-from" type="date"><label for="report-to">По</label><input id="report-to" type="date"></div><details id="report-advanced" hidden><summary>Дополнительные фильтры</summary><label for="report-campaign">Кампания</label><select id="report-campaign"></select><p class="muted" id="report-campaign-note"></p><label for="report-channel">Канал</label><select id="report-channel"><option value="">Все каналы</option><option value="wa">WhatsApp</option><option value="tg">Telegram</option><option value="max">MAX</option><option value="call">Звонок</option><option value="other">Другой</option><option value="unknown">Не указан</option></select><div id="report-employee-wrap" hidden><label for="report-employee">Сотрудник</label><select id="report-employee"></select></div></details><button id="report-load" class="primary">Показать</button><p class="muted" id="period-hint"></p><div id="period-result" hidden><button id="report-export" hidden>Экспорт CSV (агрегаты)</button><textarea id="report-export-text" readonly hidden aria-label="CSV отчёта"></textarea><p id="period-meta" class="muted"></p><div id="period-metrics"></div><p id="period-quality" class="muted"></p><details><summary>Динамика по дням</summary><div id="period-trend"></div></details><section id="funnel-section" hidden><h2>Воронка общения</h2><p class="muted">Последовательность подтверждённых фактов, не текущие этапы базы. Окно включает день первого касания. Отмеченная запись не равна подтверждённому бронированию. Прямые записи не добавляются искусственно к интересу.</p><label for="funnel-horizon">Окно наблюдения</label><select id="funnel-horizon"><option value="7" selected>7 дней</option><option value="30">30 дней</option></select><label class="check"><input id="funnel-mature" type="checkbox"> Только завершившие окно</label><p class="muted" id="funnel-coverage"></p><div id="funnel-stages"></div><details><summary>По датам первого касания</summary><div id="funnel-cohorts"></div></details><details><summary>По кампаниям</summary><div id="funnel-campaigns"></div><p class="muted" id="funnel-campaign-note"></p></details></section><section id="insight-section" hidden><h2>Каналы и сценарии</h2><details><summary>Активность по каналам</summary><p class="muted" id="insight-channel-note"></p><div id="insight-channels"></div></details><details><summary>Активность по версиям сценариев</summary><p class="muted" id="insight-script-note"></p><div id="insight-scripts"></div></details><details><summary>Конверсия по первому касанию</summary><p class="muted" id="insight-cohort-note"></p><h3>Канал первого касания</h3><div id="insight-first-channels"></div><h3>Версия и этап первого касания</h3><div id="insight-first-scripts"></div></details><h2>Обратная связь и потребности</h2><p class="muted">Уникальные клиенты за период. Результаты не исключают друг друга. Отсутствие ответа не считается отказом. Содержание и тон отзывов не оценивались.</p><div id="insight-feedback"></div><details><summary>Причины сомнений и «Не сейчас»</summary><p class="muted" id="insight-reason-note"></p><div id="insight-reasons"></div></details><details><summary>Потребности клиентов</summary><p class="muted" id="insight-need-note"></p><div id="insight-needs"></div></details></section><h2>Повторное общение</h2><p class="muted">Открытые задачи — на момент загрузки. Своевременность — по первоначальному сроку за выбранный период, только отслеживаемые задачи.</p><p id="followup-filter-note" class="muted"></p><div id="period-follow"></div><div id="period-members-wrap" hidden><h2>По сотрудникам</h2><p class="muted">Текущий состав. Общий итог включает исторические отметки бывших сотрудников.</p><div id="period-members"></div></div></div></div><div id="legacy-report"><p id="report-basis" class="muted"></p><div id="metrics"></div><h2>По каналам связи</h2><div id="channel-metrics"></div><p class="muted">Уникальные клиенты по каждому каналу, включая попытки. Один клиент может учитываться в нескольких каналах.</p><p class="muted">Учитываются уникальные клиенты за день. Данные демонстрационные.</p></div></section>
@@ -1229,7 +1231,7 @@ function plan_(s,event,now,staff,admins){
       (c.status==='ready'||(c.status==='waiting'&&c.due&&c.due<=now)));
     urgent.sort((x,y)=>STAGES[stage_(s,x)].rank-STAGES[stage_(s,y)].rank||x.due.localeCompare(y.due));
     if(urgent.length){extendPlan(urgent[0]);return claim(urgent[0]);}
-    if(candidates.length&&t.size<plan.quota)return claim(candidates[0]);
+    if(candidates.length)return claim(candidates[0]);
     if(t.size<plan.quota&&!s.cfg.paused){
       const free=Object.values(s.contacts).find(c=>c.status==='new');
       if(free){extendPlan(free);return claim(free);}
@@ -1387,6 +1389,12 @@ function plan_(s,event,now,staff,admins){
     let r=null,code=null;
     if(w.action==='next'){clear();r=next();}
     else if(w.action==='plan'){clear();ensureDay();r=dayList_(s,a,d);}
+    else if(w.action==='extra'){
+      const p=roster_(s,a,d),t=touched_(s,a,d);
+      if(!p||t.size<p.quota||s.cfg.paused||!creditPlan_(s,a,d))code='REQUEST';
+      else{const free=Object.values(s.contacts).filter(c=>c.status==='new'&&!c.owner).slice(0,w.count);
+        if(!free.length)code='REQUEST';else{clear();for(const c of free){patch(c,{owner:a,status:'queued',version:s.cfg.version,due:''});extendPlan(c);}r=dayList_(s,a,d);}}
+    }
     else if(w.action==='schedule'){
       const c=own(w.contactId,w.rev),due=followDate_(w.dueDay,now);
       if(!c||!['claimed','ready','waiting','queued'].includes(c.status))code='STALE';
@@ -1987,17 +1995,17 @@ function miniSign_(check,token){
 }
 
 // V1.0 shared-core API. Disabled by default; DEMO only. No doGet or public HTML RPC.
-const WEB_PROTOCOL_='crm-demo-v1',CRM_RELEASE_='1.2.0-r1';
+const WEB_PROTOCOL_='crm-demo-v1',CRM_RELEASE_='1.2.0-r2';
 function webParse_(raw){
  if(typeof raw!=='string'||raw.length>14000)return null;
  let v;try{v=JSON.parse(raw);}catch(_){return null;}
  if(!v||typeof v!=='object'||Array.isArray(v)||v.protocol!==WEB_PROTOCOL_||
    typeof v.initData!=='string'||!v.initData||v.initData.length>8192||
    typeof v.requestId!=='string'||!/^[a-f0-9]{32}$/.test(v.requestId))return null;
- const fields={home:[],next:[],plan:[],report:['scope','period'],report_export:['scope','period'],catalog:['query','scope','stage','offset'],history:['contactId','rev','offset'],take:['contactId','rev'],open:['contactId','rev'],resume:['contactId','rev'],schedule:['contactId','rev','dueDay','goal'],sent:['contactId','rev','channel'],skip:['contactId','rev'],
+ const fields={home:[],next:[],plan:[],extra:['count'],report:['scope','period'],report_export:['scope','period'],catalog:['query','scope','stage','offset'],history:['contactId','rev','offset'],take:['contactId','rev'],open:['contactId','rev'],resume:['contactId','rev'],schedule:['contactId','rev','dueDay','goal'],sent:['contactId','rev','channel'],skip:['contactId','rev'],
    outcome:['contactId','rev','selected','note','stay','channel'],undo:['undoKey']};
  if(typeof v.action!=='string'||!Object.prototype.hasOwnProperty.call(fields,v.action))return null;
- const extras=(v.action==='outcome'?['reasons','needs']:['report','report_export'].includes(v.action)?['from','to','campaignKey','channel','employee']:[]).filter(k=>Object.prototype.hasOwnProperty.call(v,k));
+ const extras=(v.action==='catalog'?['pageSize','generation']:v.action==='outcome'?['reasons','needs']:['report','report_export'].includes(v.action)?['from','to','campaignKey','channel','employee']:[]).filter(k=>Object.prototype.hasOwnProperty.call(v,k));
  const hasRelease=Object.prototype.hasOwnProperty.call(v,'release');
  if(hasRelease&&v.release!==CRM_RELEASE_)return null;
  const keys=['protocol','initData','requestId','action'].concat(fields[v.action],extras,hasRelease?['release']:[]);
@@ -2007,6 +2015,7 @@ function webParse_(raw){
  if(['sent','outcome'].includes(v.action)&&(typeof v.channel!=='string'||!Object.prototype.hasOwnProperty.call(CHANNELS,v.channel)))return null;
  if(v.action==='sent'&&v.channel==='call')return null;
  if(v.action==='catalog'&&!catalogQuery_(v))return null;
+ if(v.action==='extra'&&![1,5,10].includes(v.count))return null;
  if(['report','report_export'].includes(v.action)&&!reportQuery_(v))return null;
  if(v.action==='history'&&(!Number.isSafeInteger(v.offset)||v.offset<0||v.offset>200000||v.offset%20!==0))return null;
  if(v.action==='schedule'&&(!followDay_(v.dueDay)||!followGoal_(v.goal)))return null;
@@ -2019,7 +2028,7 @@ function webParse_(raw){
  // Canonical operation identity excludes short-lived authentication; selected order is semantically irrelevant.
  const command={action:v.action};fields[v.action].forEach(k=>command[k]=k==='selected'?WEB_OUTCOME_KEYS_.filter(x=>v.selected.includes(x)):v[k]);
  if(v.action==='outcome'){if(v.reasons?.length)command.reasons=analyticsOrderedTags_(v.reasons,AN_REASONS_);if(v.needs?.length)command.needs=analyticsOrderedTags_(v.needs,AN_NEEDS_);}
- if(['report','report_export'].includes(v.action))extras.forEach(k=>command[k]=v[k]);
+ if(['catalog','report','report_export'].includes(v.action))extras.forEach(k=>command[k]=v[k]);
  return {requestId:v.requestId,initData:v.initData,command};
 }
 function webDigest_(command){
@@ -2062,7 +2071,8 @@ function catalogQuery_(w){
  return typeof w.query==='string'&&w.query.length<=80&&w.query.trim()===w.query&&
    !/[\u0000-\u001f\u007f]/.test(w.query)&&CATALOG_SCOPES_.includes(w.scope)&&
    (['all','due'].includes(w.stage)||Object.prototype.hasOwnProperty.call(STAGES,w.stage))&&
-   Number.isSafeInteger(w.offset)&&w.offset>=0&&w.offset<=10000&&w.offset%CATALOG_PAGE_===0;
+   Number.isSafeInteger(w.offset)&&w.offset>=0&&w.offset<=10000&&w.offset%(w.pageSize??CATALOG_PAGE_)===0&&
+   (w.pageSize===undefined?w.generation===undefined:w.pageSize===10&&(w.offset===0?w.generation===undefined:typeof w.generation==='string'&&/^\d{4}-\d{2}-\d{2}:\d+$/.test(w.generation)));
 }
 function clientCatalog_(s,a,now,w){
  require_(catalogQuery_(w),'Invalid catalog query');
@@ -2084,9 +2094,10 @@ function clientCatalog_(s,a,now,w){
  }
  rows.sort((x,y)=>Number(y.isDue)-Number(x.isDue)||STAGES[x.stageKey].rank-STAGES[y.stageKey].rank||
    x.name.localeCompare(y.name,'ru')||x.id.localeCompare(y.id));
- const offset=Math.min(w.offset,Math.max(0,Math.floor((rows.length-1)/CATALOG_PAGE_)*CATALOG_PAGE_));
- return {schema:1,query:w.query,scope:w.scope,stage:w.stage,offset,pageSize:CATALOG_PAGE_,total:rows.length,
-   counts,rows:rows.slice(offset,offset+CATALOG_PAGE_),hasPrevious:offset>0,hasNext:offset+CATALOG_PAGE_<rows.length};
+ const pageSize=w.pageSize??CATALOG_PAGE_,generation=d+':'+s.seen.size,reset=pageSize===10&&w.offset>0&&w.generation!==generation;
+ const offset=reset?0:Math.min(w.offset,Math.max(0,Math.floor((rows.length-1)/pageSize)*pageSize));
+ return {schema:1,query:w.query,scope:w.scope,stage:w.stage,offset,pageSize,total:rows.length,
+   ...(pageSize===10?{generation,reset}:{}),counts,rows:rows.slice(offset,offset+pageSize),hasPrevious:offset>0,hasNext:offset+pageSize<rows.length};
 }
 
 // UX-04: explicit grouped history, legacy records labeled separately.
@@ -2323,7 +2334,7 @@ function reportRead_(s,a,w,now,staff,admins,enabled){
 function webPlan_(loaded,a,request,now,staff,admins,digest,analyticsEnabled=false,creditEnabled=false){
  const s=loaded.state,w=request.command,key='m:'+a+':'+request.requestId;
  if(['report','report_export'].includes(w.action)){if(s.seen.has(key))return {ok:false,code:'CONFLICT'};if(w.action==='report_export'&&!admins.includes(a))return {ok:false,code:'FORBIDDEN'};const r=reportRead_(s,a,w,now,staff,admins,analyticsEnabled);return w.action==='report_export'&&r.ok?{ok:true,reportExport:reportCsv_(r.report)}:r;}
- const snap=(id,offset=0)=>{const x=webSnapshot_(s,a,now,id,offset);x.capabilities.structuredOutcomes=analyticsEnabled===true?1:0;x.capabilities.scheduling=analyticsEnabled===true?1:0;x.capabilities.reports=analyticsEnabled===true?1:0;x.capabilities.teamReports=analyticsEnabled===true&&admins.includes(a)?1:0;x.capabilities.reportFilters=analyticsEnabled===true?1:0;x.capabilities.reportExport=analyticsEnabled===true&&admins.includes(a)?1:0;if(analyticsEnabled===true)x.reportOptions=reportOptions_(s,a,staff,admins);if(x.card)x.card.canSchedule=analyticsEnabled===true&&['claimed','ready','waiting','queued'].includes(x.card.status);if(analyticsEnabled===true&&x.card?.status==='waiting'&&x.card.phase!=='first')x.card.canRecord=true;return x;};
+ const snap=(id,offset=0)=>{const x=webSnapshot_(s,a,now,id,offset);x.capabilities.catalogMore=1;x.capabilities.extraClients=creditEnabled===true&&creditPlan_(s,a,day_(now))?1:0;x.extra={available:s.cfg.paused?0:Object.values(s.contacts).filter(c=>c.status==='new'&&!c.owner).length,aboveGoal:Math.max(0,x.progress.count-x.progress.quota)};x.capabilities.structuredOutcomes=analyticsEnabled===true?1:0;x.capabilities.scheduling=analyticsEnabled===true?1:0;x.capabilities.reports=analyticsEnabled===true?1:0;x.capabilities.teamReports=analyticsEnabled===true&&admins.includes(a)?1:0;x.capabilities.reportFilters=analyticsEnabled===true?1:0;x.capabilities.reportExport=analyticsEnabled===true&&admins.includes(a)?1:0;if(analyticsEnabled===true)x.reportOptions=reportOptions_(s,a,staff,admins);if(x.card)x.card.canSchedule=analyticsEnabled===true&&['claimed','ready','waiting','queued'].includes(x.card.status);if(analyticsEnabled===true&&x.card?.status==='waiting'&&x.card.phase!=='first')x.card.canRecord=true;return x;};
  if(s.seen.has(key)){
    const r=s.webReceipts[key];
    if(!r||r.digest!==digest)return {ok:false,code:'CONFLICT'};
@@ -2331,6 +2342,7 @@ function webPlan_(loaded,a,request,now,staff,admins,digest,analyticsEnabled=fals
    const retained=c&&c.owner===a&&c.rev===r.cardRev&&(!active||active.id===c.id)?c.id:null;
    return {ok:true,replayed:true,receipt:r,snapshot:snap(retained)};
  }
+ if(w.action==='extra'&&(!creditEnabled||!creditPlan_(s,a,day_(now))))return {ok:false,code:'DISABLED'};
  if((w.reasons?.length||w.needs?.length||w.selected?.includes('reply')||w.action==='schedule')&&analyticsEnabled!==true)return {ok:false,code:'DISABLED'};
  if(w.action==='home')return {ok:true,snapshot:snap(null)};
  if(w.action==='catalog')return {ok:true,snapshot:snap(null),catalog:clientCatalog_(s,a,now,w)};
@@ -2512,7 +2524,7 @@ function webCRM_(e,cfg){
 (function(root,factory){const api=factory();if(typeof module==='object'&&module.exports)module.exports=api;else api.mount(root);})(typeof window==='object'?window:this,function(){
 'use strict';
 const API='https://offline.invalid/crm';
-const protocol='crm-demo-v1',release='1.2.0-r1';
+const protocol='crm-demo-v1',release='1.2.0-r2';
 const channels={wa:'WhatsApp',tg:'Telegram',max:'MAX',call:'Звонок',other:'Другой'};
 const sizes=['compact','normal','large','xlarge'];
 const themes=['system','light','dark'];
@@ -2620,10 +2632,17 @@ function createController(send,id,notify){
      snapshot={...r.snapshot,card:{...next,history:[...old.history,...next.history]}};pending=null;stale=false;return r;
    }
    if(operation.action==='schedule'&&(r.receipt?.id!==operation.requestId||r.receipt.action!=='schedule'))throw Error('schedule receipt');
+   if(operation.action==='catalog'){
+     const p=r.catalog,old=catalog;
+     if(operation.pageSize===10){if(p.pageSize!==10||p.rows.length>10||typeof p.generation!=='string'||new Set(p.rows.map(x=>x.id)).size!==p.rows.length)throw Error('catalog page');
+       if(operation.offset>0&&!p.reset){if(!old||p.generation!==old.generation||p.offset!==old.offset+old.pageSize||p.rows.some(x=>old.rows.some(y=>y.id===x.id)))throw Error('catalog changed');catalog={...p,rows:[...old.rows,...p.rows]};}
+       else{if(p.offset!==0)throw Error('catalog reset');catalog=p;}
+     }else catalog=p;
+     snapshot=r.snapshot;pending=null;stale=false;channel='';view='clients';origin='clients';clear();return r;
+   }
    snapshot=r.snapshot;pending=null;stale=false;channel='';
-   if(operation.action==='catalog'){catalog=r.catalog;view='clients';origin='clients';clear();return r;}
    if(operation.action!=='open')catalog=null;
-   if(['home','plan','schedule'].includes(operation.action)){origin='home';view='home';clear();}
+   if(['home','plan','extra','schedule'].includes(operation.action)){origin='home';view='home';clear();}
    else if(['open','take'].includes(operation.action)){if(['home','clients'].includes(view))origin=view;view=snapshot.card?'card':origin;clear();}
    else {view=snapshot.card?'card':'home';clear();}
    return operation.action==='schedule'?{...r,savedSchedule:{dueDay:operation.dueDay,goal:operation.goal}}:r;
@@ -2639,8 +2658,9 @@ function createController(send,id,notify){
     if(action==='report_export'){const p=periodReport.period;if(!p?.from||!p?.to)return null;return execute({action,...q,period:'custom',from:p.from,to:p.to});}
     return execute({action,...q});}
   if(['next','plan'].includes(action))return execute({action});
+  if(action==='extra'&&view==='home'&&snapshot?.capabilities?.extraClients===1&&!snapshot.paused&&snapshot.progress.count>=snapshot.progress.quota&&snapshot.extra?.available>0&&[1,5,10].includes(entry))return execute({action,count:entry});
   if(action==='history'&&view==='card'&&c?.historyPage?.hasNext)return execute({action,contactId:c.id,rev:c.rev,offset:c.historyPage.offset+c.historyPage.pageSize});
-  if(action==='catalog'&&entry&&snapshot?.capabilities?.catalog===1)return execute({action,query:entry.query,scope:entry.scope,stage:entry.stage,offset:entry.offset});
+  if(action==='catalog'&&entry&&snapshot?.capabilities?.catalog===1)return execute({action,query:entry.query,scope:entry.scope,stage:entry.stage,offset:entry.offset,...(snapshot.capabilities.catalogMore===1?{pageSize:10,...(entry.offset>0&&catalog?{generation:catalog.generation}:{})}:{})});
   if(action==='open'&&entry&&[...dayRows(snapshot),...(catalog?.rows||[])].some(x=>x.id===entry.id&&x.rev===entry.rev&&x.canOpen))return execute({action,contactId:entry.id,rev:entry.rev});
   if(action==='take'&&view==='clients'&&entry&&catalog?.rows.some(x=>x.id===entry.id&&x.rev===entry.rev&&x.canTake))return execute({action,contactId:entry.id,rev:entry.rev});
   if(action==='resume'&&c?.canResume)return execute({action,contactId:c.id,rev:c.rev});
@@ -2656,7 +2676,7 @@ function createController(send,id,notify){
 function mount(win){
  const doc=win.document,get=x=>doc.getElementById(x),tg=win.Telegram?.WebApp,initData=tg?.initData||'';
  const status=get('status'),toast=get('action-toast'),buttons=[],tagButtons=[];let toastTimer=null,lastSynced=0;
- let theme='system',query='',filter='all',lastView=null;try{theme=themePref(win.localStorage);}catch(_){}
+ let theme='system',query='',filter='all',lastView=null,dayLimit=10,dayKey='',scrollPositions={home:0,clients:0};try{theme=themePref(win.localStorage);}catch(_){}
  function showTheme(){doc.documentElement.dataset.theme=theme;get('theme').value=theme;}
  showTheme();get('theme').addEventListener('change',()=>{const v=get('theme').value;if(!themes.includes(v))return;theme=v;try{win.localStorage.setItem('masterskaya-theme-v1',theme);}catch(_){}showTheme();});
  let size='normal';try{size=fontSize(win.localStorage);}catch(_){}
@@ -2683,7 +2703,7 @@ function mount(win){
   const tab=tabFor(s.view,s.origin);
   for(const name of ['home','clients','report']){const b=get('nav-'+name);b.className=tab===name?'active':'';b.setAttribute('aria-current',tab===name?'page':'false');b.disabled=s.busy||!!s.pending||!snap;}
   get('quick-search').disabled=s.busy||!!s.pending||!snap;get('card-back').disabled=s.busy||!!s.pending;
-  if(lastView!==s.view){lastView=s.view;try{win.scrollTo(0,0);}catch(_){}}
+  const switched=lastView!==s.view;if(switched){if(lastView==='home'||lastView==='clients')scrollPositions[lastView]=win.scrollY||0;lastView=s.view;}
   
   const target=continueTarget(snap);get('start').disabled=disabled||!snap||(s.dirty&&!card);get('start').textContent=s.dirty?(s.schedule?'Продолжить планирование':'Продолжить отметку'):target.kind==='next'?(snap?.planCreated?'Следующий клиент':'Начать общение'):'Продолжить общение';
   get('retry').hidden=s.busy||!s.pending;get('refresh').hidden=!s.stale||s.busy||!!s.pending;get('refresh').textContent=s.dirty?'Обновить и сбросить черновик':'Обновить карточку';
@@ -2719,10 +2739,15 @@ function mount(win){
   if(get('note').value!==s.draft.note)get('note').value=s.draft.note;get('stay').checked=s.draft.stay;
   get('note').readOnly=disabled;get('stay').disabled=get('reset').disabled=disabled;get('cancel').disabled=s.busy||!!s.pending;get('reset').hidden=!s.dirty;const block=actionBlock(s,'outcome');get('save').disabled=!!block;get('save-hint').textContent=block;
   get('save').textContent=s.busy?'Сохраняем…':!s.channel?'Выберите канал':!s.draft.selected.length?'Выберите результат':'Подтвердить';
+  if(switched){try{win.scrollTo(0,scrollPositions[s.view]||0);}catch(_){}}
   try{if(s.pending||s.dirty)tg?.enableClosingConfirmation?.();else tg?.disableClosingConfirmation?.();}catch(_){}
  }
  function renderDay(s){
   const snap=s.snapshot,w=snap.dayWorkspace,plan=snap.plan||[],list=get('day-plan');
+  if(dayKey!==snap.day){dayLimit=10;dayKey=snap.day;}
+  const extra=snap.capabilities?.extraClients===1&&snap.progress.count>=snap.progress.quota&&!snap.paused;
+  get('extra-box').hidden=!extra;get('extra-note').textContent=extra?'Свободно: '+(snap.extra?.available||0)+' · Сверх цели: '+(snap.extra?.aboveGoal||0):'';
+  for(const n of [1,5,10])get('extra-'+n).disabled=!extra||!snap.extra?.available||s.busy||!!s.pending||s.dirty||s.stale;
   get('day-date').textContent=snap.day?snap.day.split('-').reverse().join('.')+' · МСК':'';
   get('plan-count').textContent=snap.planCreated?(w?.planDone??plan.filter(r=>r.done).length)+' из '+(w?.planSize??plan.length)+' в списке':'План не сформирован';
   get('day-basis').textContent=snap.progress.basis==='confirmed'?'Подтверждённые касания'+(snap.progress.legacyActivityRows?' · часть старых отметок не учтена':''):'Прежняя методика учёта';
@@ -2732,17 +2757,19 @@ function mount(win){
   }
   get('day-overflow').textContent=w?.hiddenOffPlan?'Ещё '+w.hiddenOffPlan+' задач вне плана. Показаны первые 100.':'';
   list.replaceChildren();
-  for(const g of daySections(snap)){
+  let remaining=dayLimit;const total=dayRows(snap).length;
+  get('day-more').hidden=total<=dayLimit;get('day-more').disabled=s.busy||!!s.pending||s.dirty||s.stale;get('day-shown').textContent='Показано '+Math.min(dayLimit,total)+' из '+total;
+  for(const g of daySections(snap)){if(remaining<=0)break;
     const section=doc.createElement('div'),heading=doc.createElement('h3');
     section.className='day-group';heading.textContent=g.label+' · '+g.rows.length;section.append(heading);
-    for(const x of g.rows){
+    for(const x of g.rows.slice(0,remaining)){
       const b=doc.createElement('button'),a=doc.createElement('span'),z=doc.createElement('small');
       b.className='plan-row group-'+g.key+(x.done?' done':'')+(g.key==='active'?' current':'');
       a.textContent=(x.done?'✓ ':'')+x.name;
       z.textContent=[x.stage,x.goal,x.dueDay?'Срок: '+x.dueDay.split('-').reverse().join('.'):x.due?'Срок указан в карточке':'',!x.inPlan?'Вне плана':'',x.done&&['active','today','overdue'].includes(g.key)?'Касание уже учтено':'',x.paused?'На паузе':''].filter(Boolean).join(' · ');
       b.append(a,z);b.disabled=s.busy||!!s.pending||s.stale||s.dirty||!x.canOpen;b.addEventListener('click',()=>handle(c.act('open',x)));section.append(b);
     }
-    list.append(section);
+    list.append(section);remaining-=g.rows.length;
   }
  }
  const catalogStages=[["all","Все этапы"],["due","Пора связаться"],["write","Нужно написать"],["waiting","Ждём ответа"],["replied","Есть ответ"],["interest","Есть интерес"],["feedback","Отзыв"],["referral","Рекомендация"],["objection","Сомнения"],["deferred","Не сейчас"],["result","Результат"],["blocked","Исключён"]];
@@ -2761,8 +2788,8 @@ function mount(win){
   get('catalog-pages').hidden=!full||!s.catalog;get('catalog-counts').replaceChildren();
   if(full){
     const p=s.catalog,params=catalogParams(),changed=!!p&&(params.query!==p.query||params.scope!==p.scope||params.stage!==p.stage);
-    get('catalog-prev').disabled=disabled||changed||!p?.hasPrevious;get('catalog-next').disabled=disabled||changed||!p?.hasNext;
-    get('catalog-range').textContent=p&&p.total?(p.offset+1)+'–'+(p.offset+p.rows.length)+' из '+p.total:'0';
+    const more=s.snapshot?.capabilities?.catalogMore===1;get('catalog-prev').hidden=more;get('catalog-next').textContent=more?'Показать ещё 10':'Далее';get('catalog-prev').disabled=disabled||changed||!p?.hasPrevious;get('catalog-next').disabled=disabled||changed||!p?.hasNext;
+    get('catalog-range').textContent=p&&p.total?(more?'Показано '+p.rows.length:(p.offset+1)+'–'+(p.offset+p.rows.length))+' из '+p.total:'0';
     if(p){
       for(const [k,label] of catalogStages.filter(([k])=>k!=='all'&&k!=='due'&&Object.prototype.hasOwnProperty.call(p.counts,k))){
         const b=doc.createElement('button');b.className='small stage-chip stage-'+k;b.textContent=label+' · '+p.counts[k];b.disabled=disabled||changed;b.setAttribute('aria-pressed',String(p.stage===k));b.addEventListener('click',()=>{get('catalog-stage').value=k;loadCatalog();});get('catalog-counts').append(b);
@@ -2777,7 +2804,7 @@ function mount(win){
         list.append(b);
       }
     }
-    get('client-empty').textContent=changed?'Параметры изменены. Нажмите «Показать».':!p?'Нажмите «Показать», чтобы обновить список.':p.total?'':'Нет подходящих клиентов.';
+    get('client-empty').textContent=p?.reset&&!changed?'База обновилась. Показаны первые 10 актуальных клиентов.':changed?'Параметры изменены. Нажмите «Показать».':!p?'Нажмите «Показать», чтобы обновить список.':p.total?'':'Нет подходящих клиентов.';
     return;
   }
   const matches=visibleClients(s.snapshot?.plan,query,filter);
@@ -2898,6 +2925,8 @@ function mount(win){
    if(r.snapshot)lastSynced=Date.now();const receipt=r.receipt;
    if(r.reportExport){const x=r.reportExport;get('report-export-text').value=x.csv;get('report-export-text').hidden=false;try{const url=win.URL.createObjectURL(new win.Blob(['\uFEFF',x.csv],{type:'text/csv;charset=utf-8'}));const a=doc.createElement('a');a.href=url;a.download=x.filename;a.click();setTimeout(()=>win.URL.revokeObjectURL(url),1000);}catch(_){}notice('CSV подготовлен. Если файл не скачался, скопируйте текст.','good');return;}
    if(r.report){notice('Отчёт загружен','good');return;}
+   if(receipt?.action==='extra'){notice('Дополнительные клиенты добавлены. Дневная цель не изменена.','good',true);return;}
+   if(r.catalog?.reset){notice('Список обновился. Начните с первой десятки.','good',true);return;}
    if(receipt?.action==='schedule'&&r.savedSchedule){notice((r.replayed?'Сохранение ранее подтверждено':'Задача сохранена')+' · '+r.savedSchedule.dueDay+' · '+followGoals[r.savedSchedule.goal],'good',true);}
    else if(receipt&& !['next','plan','resume','schedule','take'].includes(receipt.action)){
     if(!r.replayed&&receipt.action!=='skip'&&r.snapshot.progress.basis==='confirmed')effect(d=>d.confirmed({confirmed:true,eventId:receipt.id,before:receipt.before,after:receipt.after,quota:receipt.quota,outcomes:receipt.outcomes,undo:receipt.action==='undo'}));
@@ -2914,6 +2943,7 @@ function mount(win){
  c=createController(send,id,render);
  get('schedule-open').addEventListener('click',()=>c.beginSchedule());get('schedule-date').addEventListener('change',()=>c.editSchedule('dueDay',get('schedule-date').value));get('schedule-goal').addEventListener('change',()=>c.editSchedule('goal',get('schedule-goal').value));for(const n of [0,1,3,7,30])get('schedule-d'+n).addEventListener('click',()=>c.editSchedule('dueDay',addDay(c.read().snapshot.day,n)));get('schedule-save').addEventListener('click',()=>handle(c.act('schedule')));get('schedule-cancel').addEventListener('click',()=>c.cancelSchedule());
  get('history-more').addEventListener('click',()=>handle(c.act('history')));for(const k of Object.keys(channels))for(const prefix of ['pick-','outcome-pick-'])get(prefix+k).addEventListener('click',()=>c.setChannel(k));
+ get('day-more').addEventListener('click',()=>{dayLimit+=10;renderDay(c.read());});for(const n of [1,5,10])get('extra-'+n).addEventListener('click',()=>handle(c.act('extra',n)));
  get('prepare').addEventListener('click',()=>handle(c.act('plan')));get('resume').addEventListener('click',()=>handle(c.act('resume')));
  for(const key of ['channel-card','channel-outcome'])get(key).addEventListener('change',()=>c.setChannel(get(key).value));
  get('start').addEventListener('click',()=>{const s=c.read();if(s.dirty){c.navigate(s.schedule?'schedule':'outcomes');return;}const t=continueTarget(s.snapshot);if(t.kind==='card')c.navigate('card');else if(t.kind==='open')handle(c.act('open',t.row));else handle(c.act('next'));});

@@ -2,7 +2,7 @@
 (function(root,factory){const api=factory();if(typeof module==='object'&&module.exports)module.exports=api;else api.mount(root);})(typeof window==='object'?window:this,function(){
 'use strict';
 const API='https://script.google.com/macros/s/AKfycbxsNrbLKPw8nfgli-ZpqDexGPO7sc3eEZqkqf-ieq5wdS_A51jFZNndH7cvgCt0iekY0A/exec';
-const protocol='crm-demo-v1',release='1.2.0-r1';
+const protocol='crm-demo-v1',release='1.2.0-r2';
 const channels={wa:'WhatsApp',tg:'Telegram',max:'MAX',call:'Звонок',other:'Другой'};
 const sizes=['compact','normal','large','xlarge'];
 const themes=['system','light','dark'];
@@ -110,10 +110,17 @@ function createController(send,id,notify){
      snapshot={...r.snapshot,card:{...next,history:[...old.history,...next.history]}};pending=null;stale=false;return r;
    }
    if(operation.action==='schedule'&&(r.receipt?.id!==operation.requestId||r.receipt.action!=='schedule'))throw Error('schedule receipt');
+   if(operation.action==='catalog'){
+     const p=r.catalog,old=catalog;
+     if(operation.pageSize===10){if(p.pageSize!==10||p.rows.length>10||typeof p.generation!=='string'||new Set(p.rows.map(x=>x.id)).size!==p.rows.length)throw Error('catalog page');
+       if(operation.offset>0&&!p.reset){if(!old||p.generation!==old.generation||p.offset!==old.offset+old.pageSize||p.rows.some(x=>old.rows.some(y=>y.id===x.id)))throw Error('catalog changed');catalog={...p,rows:[...old.rows,...p.rows]};}
+       else{if(p.offset!==0)throw Error('catalog reset');catalog=p;}
+     }else catalog=p;
+     snapshot=r.snapshot;pending=null;stale=false;channel='';view='clients';origin='clients';clear();return r;
+   }
    snapshot=r.snapshot;pending=null;stale=false;channel='';
-   if(operation.action==='catalog'){catalog=r.catalog;view='clients';origin='clients';clear();return r;}
    if(operation.action!=='open')catalog=null;
-   if(['home','plan','schedule'].includes(operation.action)){origin='home';view='home';clear();}
+   if(['home','plan','extra','schedule'].includes(operation.action)){origin='home';view='home';clear();}
    else if(['open','take'].includes(operation.action)){if(['home','clients'].includes(view))origin=view;view=snapshot.card?'card':origin;clear();}
    else {view=snapshot.card?'card':'home';clear();}
    return operation.action==='schedule'?{...r,savedSchedule:{dueDay:operation.dueDay,goal:operation.goal}}:r;
@@ -129,8 +136,9 @@ function createController(send,id,notify){
     if(action==='report_export'){const p=periodReport.period;if(!p?.from||!p?.to)return null;return execute({action,...q,period:'custom',from:p.from,to:p.to});}
     return execute({action,...q});}
   if(['next','plan'].includes(action))return execute({action});
+  if(action==='extra'&&view==='home'&&snapshot?.capabilities?.extraClients===1&&!snapshot.paused&&snapshot.progress.count>=snapshot.progress.quota&&snapshot.extra?.available>0&&[1,5,10].includes(entry))return execute({action,count:entry});
   if(action==='history'&&view==='card'&&c?.historyPage?.hasNext)return execute({action,contactId:c.id,rev:c.rev,offset:c.historyPage.offset+c.historyPage.pageSize});
-  if(action==='catalog'&&entry&&snapshot?.capabilities?.catalog===1)return execute({action,query:entry.query,scope:entry.scope,stage:entry.stage,offset:entry.offset});
+  if(action==='catalog'&&entry&&snapshot?.capabilities?.catalog===1)return execute({action,query:entry.query,scope:entry.scope,stage:entry.stage,offset:entry.offset,...(snapshot.capabilities.catalogMore===1?{pageSize:10,...(entry.offset>0&&catalog?{generation:catalog.generation}:{})}:{})});
   if(action==='open'&&entry&&[...dayRows(snapshot),...(catalog?.rows||[])].some(x=>x.id===entry.id&&x.rev===entry.rev&&x.canOpen))return execute({action,contactId:entry.id,rev:entry.rev});
   if(action==='take'&&view==='clients'&&entry&&catalog?.rows.some(x=>x.id===entry.id&&x.rev===entry.rev&&x.canTake))return execute({action,contactId:entry.id,rev:entry.rev});
   if(action==='resume'&&c?.canResume)return execute({action,contactId:c.id,rev:c.rev});
@@ -146,7 +154,7 @@ function createController(send,id,notify){
 function mount(win){
  const doc=win.document,get=x=>doc.getElementById(x),tg=win.Telegram?.WebApp,initData=tg?.initData||'';
  const status=get('status'),toast=get('action-toast'),buttons=[],tagButtons=[];let toastTimer=null,lastSynced=0;
- let theme='system',query='',filter='all',lastView=null;try{theme=themePref(win.localStorage);}catch(_){}
+ let theme='system',query='',filter='all',lastView=null,dayLimit=10,dayKey='',scrollPositions={home:0,clients:0};try{theme=themePref(win.localStorage);}catch(_){}
  function showTheme(){doc.documentElement.dataset.theme=theme;get('theme').value=theme;}
  showTheme();get('theme').addEventListener('change',()=>{const v=get('theme').value;if(!themes.includes(v))return;theme=v;try{win.localStorage.setItem('masterskaya-theme-v1',theme);}catch(_){}showTheme();});
  let size='normal';try{size=fontSize(win.localStorage);}catch(_){}
@@ -173,7 +181,7 @@ function mount(win){
   const tab=tabFor(s.view,s.origin);
   for(const name of ['home','clients','report']){const b=get('nav-'+name);b.className=tab===name?'active':'';b.setAttribute('aria-current',tab===name?'page':'false');b.disabled=s.busy||!!s.pending||!snap;}
   get('quick-search').disabled=s.busy||!!s.pending||!snap;get('card-back').disabled=s.busy||!!s.pending;
-  if(lastView!==s.view){lastView=s.view;try{win.scrollTo(0,0);}catch(_){}}
+  const switched=lastView!==s.view;if(switched){if(lastView==='home'||lastView==='clients')scrollPositions[lastView]=win.scrollY||0;lastView=s.view;}
   
   const target=continueTarget(snap);get('start').disabled=disabled||!snap||(s.dirty&&!card);get('start').textContent=s.dirty?(s.schedule?'Продолжить планирование':'Продолжить отметку'):target.kind==='next'?(snap?.planCreated?'Следующий клиент':'Начать общение'):'Продолжить общение';
   get('retry').hidden=s.busy||!s.pending;get('refresh').hidden=!s.stale||s.busy||!!s.pending;get('refresh').textContent=s.dirty?'Обновить и сбросить черновик':'Обновить карточку';
@@ -209,10 +217,15 @@ function mount(win){
   if(get('note').value!==s.draft.note)get('note').value=s.draft.note;get('stay').checked=s.draft.stay;
   get('note').readOnly=disabled;get('stay').disabled=get('reset').disabled=disabled;get('cancel').disabled=s.busy||!!s.pending;get('reset').hidden=!s.dirty;const block=actionBlock(s,'outcome');get('save').disabled=!!block;get('save-hint').textContent=block;
   get('save').textContent=s.busy?'Сохраняем…':!s.channel?'Выберите канал':!s.draft.selected.length?'Выберите результат':'Подтвердить';
+  if(switched){try{win.scrollTo(0,scrollPositions[s.view]||0);}catch(_){}}
   try{if(s.pending||s.dirty)tg?.enableClosingConfirmation?.();else tg?.disableClosingConfirmation?.();}catch(_){}
  }
  function renderDay(s){
   const snap=s.snapshot,w=snap.dayWorkspace,plan=snap.plan||[],list=get('day-plan');
+  if(dayKey!==snap.day){dayLimit=10;dayKey=snap.day;}
+  const extra=snap.capabilities?.extraClients===1&&snap.progress.count>=snap.progress.quota&&!snap.paused;
+  get('extra-box').hidden=!extra;get('extra-note').textContent=extra?'Свободно: '+(snap.extra?.available||0)+' · Сверх цели: '+(snap.extra?.aboveGoal||0):'';
+  for(const n of [1,5,10])get('extra-'+n).disabled=!extra||!snap.extra?.available||s.busy||!!s.pending||s.dirty||s.stale;
   get('day-date').textContent=snap.day?snap.day.split('-').reverse().join('.')+' · МСК':'';
   get('plan-count').textContent=snap.planCreated?(w?.planDone??plan.filter(r=>r.done).length)+' из '+(w?.planSize??plan.length)+' в списке':'План не сформирован';
   get('day-basis').textContent=snap.progress.basis==='confirmed'?'Подтверждённые касания'+(snap.progress.legacyActivityRows?' · часть старых отметок не учтена':''):'Прежняя методика учёта';
@@ -222,17 +235,19 @@ function mount(win){
   }
   get('day-overflow').textContent=w?.hiddenOffPlan?'Ещё '+w.hiddenOffPlan+' задач вне плана. Показаны первые 100.':'';
   list.replaceChildren();
-  for(const g of daySections(snap)){
+  let remaining=dayLimit;const total=dayRows(snap).length;
+  get('day-more').hidden=total<=dayLimit;get('day-more').disabled=s.busy||!!s.pending||s.dirty||s.stale;get('day-shown').textContent='Показано '+Math.min(dayLimit,total)+' из '+total;
+  for(const g of daySections(snap)){if(remaining<=0)break;
     const section=doc.createElement('div'),heading=doc.createElement('h3');
     section.className='day-group';heading.textContent=g.label+' · '+g.rows.length;section.append(heading);
-    for(const x of g.rows){
+    for(const x of g.rows.slice(0,remaining)){
       const b=doc.createElement('button'),a=doc.createElement('span'),z=doc.createElement('small');
       b.className='plan-row group-'+g.key+(x.done?' done':'')+(g.key==='active'?' current':'');
       a.textContent=(x.done?'✓ ':'')+x.name;
       z.textContent=[x.stage,x.goal,x.dueDay?'Срок: '+x.dueDay.split('-').reverse().join('.'):x.due?'Срок указан в карточке':'',!x.inPlan?'Вне плана':'',x.done&&['active','today','overdue'].includes(g.key)?'Касание уже учтено':'',x.paused?'На паузе':''].filter(Boolean).join(' · ');
       b.append(a,z);b.disabled=s.busy||!!s.pending||s.stale||s.dirty||!x.canOpen;b.addEventListener('click',()=>handle(c.act('open',x)));section.append(b);
     }
-    list.append(section);
+    list.append(section);remaining-=g.rows.length;
   }
  }
  const catalogStages=[["all","Все этапы"],["due","Пора связаться"],["write","Нужно написать"],["waiting","Ждём ответа"],["replied","Есть ответ"],["interest","Есть интерес"],["feedback","Отзыв"],["referral","Рекомендация"],["objection","Сомнения"],["deferred","Не сейчас"],["result","Результат"],["blocked","Исключён"]];
@@ -251,8 +266,8 @@ function mount(win){
   get('catalog-pages').hidden=!full||!s.catalog;get('catalog-counts').replaceChildren();
   if(full){
     const p=s.catalog,params=catalogParams(),changed=!!p&&(params.query!==p.query||params.scope!==p.scope||params.stage!==p.stage);
-    get('catalog-prev').disabled=disabled||changed||!p?.hasPrevious;get('catalog-next').disabled=disabled||changed||!p?.hasNext;
-    get('catalog-range').textContent=p&&p.total?(p.offset+1)+'–'+(p.offset+p.rows.length)+' из '+p.total:'0';
+    const more=s.snapshot?.capabilities?.catalogMore===1;get('catalog-prev').hidden=more;get('catalog-next').textContent=more?'Показать ещё 10':'Далее';get('catalog-prev').disabled=disabled||changed||!p?.hasPrevious;get('catalog-next').disabled=disabled||changed||!p?.hasNext;
+    get('catalog-range').textContent=p&&p.total?(more?'Показано '+p.rows.length:(p.offset+1)+'–'+(p.offset+p.rows.length))+' из '+p.total:'0';
     if(p){
       for(const [k,label] of catalogStages.filter(([k])=>k!=='all'&&k!=='due'&&Object.prototype.hasOwnProperty.call(p.counts,k))){
         const b=doc.createElement('button');b.className='small stage-chip stage-'+k;b.textContent=label+' · '+p.counts[k];b.disabled=disabled||changed;b.setAttribute('aria-pressed',String(p.stage===k));b.addEventListener('click',()=>{get('catalog-stage').value=k;loadCatalog();});get('catalog-counts').append(b);
@@ -267,7 +282,7 @@ function mount(win){
         list.append(b);
       }
     }
-    get('client-empty').textContent=changed?'Параметры изменены. Нажмите «Показать».':!p?'Нажмите «Показать», чтобы обновить список.':p.total?'':'Нет подходящих клиентов.';
+    get('client-empty').textContent=p?.reset&&!changed?'База обновилась. Показаны первые 10 актуальных клиентов.':changed?'Параметры изменены. Нажмите «Показать».':!p?'Нажмите «Показать», чтобы обновить список.':p.total?'':'Нет подходящих клиентов.';
     return;
   }
   const matches=visibleClients(s.snapshot?.plan,query,filter);
@@ -388,6 +403,8 @@ function mount(win){
    if(r.snapshot)lastSynced=Date.now();const receipt=r.receipt;
    if(r.reportExport){const x=r.reportExport;get('report-export-text').value=x.csv;get('report-export-text').hidden=false;try{const url=win.URL.createObjectURL(new win.Blob(['\uFEFF',x.csv],{type:'text/csv;charset=utf-8'}));const a=doc.createElement('a');a.href=url;a.download=x.filename;a.click();setTimeout(()=>win.URL.revokeObjectURL(url),1000);}catch(_){}notice('CSV подготовлен. Если файл не скачался, скопируйте текст.','good');return;}
    if(r.report){notice('Отчёт загружен','good');return;}
+   if(receipt?.action==='extra'){notice('Дополнительные клиенты добавлены. Дневная цель не изменена.','good',true);return;}
+   if(r.catalog?.reset){notice('Список обновился. Начните с первой десятки.','good',true);return;}
    if(receipt?.action==='schedule'&&r.savedSchedule){notice((r.replayed?'Сохранение ранее подтверждено':'Задача сохранена')+' · '+r.savedSchedule.dueDay+' · '+followGoals[r.savedSchedule.goal],'good',true);}
    else if(receipt&& !['next','plan','resume','schedule','take'].includes(receipt.action)){
     if(!r.replayed&&receipt.action!=='skip'&&r.snapshot.progress.basis==='confirmed')effect(d=>d.confirmed({confirmed:true,eventId:receipt.id,before:receipt.before,after:receipt.after,quota:receipt.quota,outcomes:receipt.outcomes,undo:receipt.action==='undo'}));
@@ -404,6 +421,7 @@ function mount(win){
  c=createController(send,id,render);
  get('schedule-open').addEventListener('click',()=>c.beginSchedule());get('schedule-date').addEventListener('change',()=>c.editSchedule('dueDay',get('schedule-date').value));get('schedule-goal').addEventListener('change',()=>c.editSchedule('goal',get('schedule-goal').value));for(const n of [0,1,3,7,30])get('schedule-d'+n).addEventListener('click',()=>c.editSchedule('dueDay',addDay(c.read().snapshot.day,n)));get('schedule-save').addEventListener('click',()=>handle(c.act('schedule')));get('schedule-cancel').addEventListener('click',()=>c.cancelSchedule());
  get('history-more').addEventListener('click',()=>handle(c.act('history')));for(const k of Object.keys(channels))for(const prefix of ['pick-','outcome-pick-'])get(prefix+k).addEventListener('click',()=>c.setChannel(k));
+ get('day-more').addEventListener('click',()=>{dayLimit+=10;renderDay(c.read());});for(const n of [1,5,10])get('extra-'+n).addEventListener('click',()=>handle(c.act('extra',n)));
  get('prepare').addEventListener('click',()=>handle(c.act('plan')));get('resume').addEventListener('click',()=>handle(c.act('resume')));
  for(const key of ['channel-card','channel-outcome'])get(key).addEventListener('change',()=>c.setChannel(get(key).value));
  get('start').addEventListener('click',()=>{const s=c.read();if(s.dirty){c.navigate(s.schedule?'schedule':'outcomes');return;}const t=continueTarget(s.snapshot);if(t.kind==='card')c.navigate('card');else if(t.kind==='open')handle(c.act('open',t.row));else handle(c.act('next'));});
