@@ -11,7 +11,7 @@ Approved by owner 2026-12-09. Synthetic only, no production deployment. Baseline
 | UX-05 | IN_REVIEW | Local structured outcome form, explicit inbound reply, referral continuity; CI and browser QA pending |
 | UX-06 | IN_REVIEW | Local schedule and reschedule draft, task timeline and no implicit allocation; CI/browser pending |
 | AN-02 | IN_REVIEW | Personal and administrator team reports; rolling MSK periods, canonical metrics and current staff breakdown, synthetic tests; required CI/browser/HIGH review pending |
-| AN-03 | Pending | Stable campaign IDs and cohort contract |
+| AN-03 | IN_REVIEW | First observed confirmed contact per client/campaign; ordered funnel, 7/30 MSK day horizons, maturity and direct booking; synthetic tests; CI/browser/HIGH review pending |
 | AN-04 | Pending | Actual channels and script version |
 | AN-05 | Pending | Structured reasons and feedback |
 | AN-06 | Pending | Role-safe export |
