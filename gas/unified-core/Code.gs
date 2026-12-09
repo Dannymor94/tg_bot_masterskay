@@ -252,6 +252,116 @@ function demoProfile_(id,name) {
   return {firstName:short,fullName:[sample.last,short,sample.middle].filter(Boolean).join(' '),
     phone:num>=1&&num<=100?'+1202555'+String(99+num).padStart(4,'0'):''};
 }
+// AN-01: additive versioned manual facts. Existing legacy projections are not evidence.
+const AN_OUTCOMES_=['talked','reply','call_missed','interest','feedback','objection','booked','not_now','referral'];
+const AN_ACTIONS_=['sent','multi','skip','closed','invalid','optout',...AN_OUTCOMES_];
+const AN_CHANNELS_=['wa','tg','max','call','other','unknown'];
+function analyticsCampaign_(s,v){
+  require_(Number.isSafeInteger(v)&&v>=1&&s.versions[v],'Unknown analytics config version');
+  const label=s.versions[v].campaign;let first=v;
+  while(first>1&&s.versions[first-1]&&s.versions[first-1].campaign===label)first--;
+  return {key:'legacy-epoch:'+first,label};
+}
+function analyticsTime_(v){
+  return typeof v==='string'&&/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{3})?Z$/.test(v)&&
+    Number.isFinite(Date.parse(v))&&new Date(v).toISOString()===(v.length===20?v.slice(0,-1)+'.000Z':v);
+}
+function analyticsFacts_(action,selected){
+  const flags=action==='multi'?selected:AN_OUTCOMES_.includes(action)?[action]:[];
+  const f={attempt:action==='sent'||flags.includes('talked')||flags.includes('call_missed'),
+    sent:action==='sent',dialogue:flags.includes('talked'),reply:flags.includes('reply')||flags.includes('talked'),
+    missedCall:flags.includes('call_missed'),interest:flags.includes('interest'),feedback:flags.includes('feedback'),
+    objection:flags.includes('objection'),bookingReported:flags.includes('booked'),notNow:flags.includes('not_now'),
+    referral:flags.includes('referral'),deferred:action==='skip',closed:action==='closed',invalid:action==='invalid',optout:action==='optout'};
+  f.confirmedContact=f.sent||f.dialogue||f.reply;return f;
+}
+function analyticsMake_(s,event,before,after,action,selected,records,now,key){
+  const v=records[0].version,campaign=analyticsCampaign_(s,v);
+  const channel=event.kind==='web'&&AN_CHANNELS_.includes(event.web.channel)&&event.web.channel!=='unknown'?event.web.channel:
+    (action==='call_missed'||selected.includes('call_missed'))?'call':'unknown';
+  const flags=action==='multi'?AN_OUTCOMES_.filter(k=>selected.includes(k)):[];
+  return {schema:1,id:'i:'+key,actionKey:key,actor:event.actor,clientId:before.id,at:now,day:day_(now),
+    source:event.kind==='web'?'miniapp':'chat',verification:'manual',campaignKey:campaign.key,
+    campaignLabel:campaign.label,configVersion:v,scriptPhase:before.phase,channel,action,selected:flags,
+    facts:analyticsFacts_(action,flags),note:records.find(r=>r.kind==='note')?.note||'',
+    reasons:[],nextDue:after.due||'',statusAfter:after.status};
+}
+function analyticsApply_(s,op){
+  if(op.type==='interaction_v1'){
+    const r=op.record,c=r&&s.contacts[r.clientId];
+    require_(r&&r.schema===1&&typeof r.actionKey==='string'&&r.id==='i:'+r.actionKey&&
+      /^[1-9]\d{0,15}:demo-\d{2,6}:\d+$/.test(r.actionKey)&&r.actionKey.startsWith(r.actor+':'+r.clientId+':')&&
+      c&&c.owner===r.actor&&!Object.prototype.hasOwnProperty.call(s.interactions,r.id),'Invalid interaction identity');
+    require_(analyticsTime_(r.at)&&r.day===day_(r.at)&&['miniapp','chat'].includes(r.source)&&
+      r.verification==='manual'&&AN_CHANNELS_.includes(r.channel)&&AN_ACTIONS_.includes(r.action)&&
+      Array.isArray(r.selected)&&new Set(r.selected).size===r.selected.length&&
+      (r.action==='multi'?r.selected.length>0&&r.selected.every(k=>AN_OUTCOMES_.includes(k)&&k!=='reply')&&
+        (!r.selected.includes('call_missed')||r.selected.length===1)&&!(r.selected.includes('booked')&&r.selected.includes('not_now')):r.selected.length===0),
+      'Invalid interaction facts');
+    const campaign=analyticsCampaign_(s,r.configVersion),f=analyticsFacts_(r.action,r.selected);
+    require_(campaign.key===r.campaignKey&&campaign.label===r.campaignLabel&&r.facts&&
+      Object.keys(r.facts).length===Object.keys(f).length&&Object.keys(f).every(k=>r.facts[k]===f[k])&&
+      (!f.missedCall||r.channel==='call')&&(!f.sent||r.channel!=='call')&&
+      typeof r.note==='string'&&r.note.length<=240&&Array.isArray(r.reasons)&&r.reasons.length===0&&
+      r.statusAfter===c.status&&r.nextDue===(c.due||'')&&
+      ['first','follow','reply','referral','clarify'].includes(r.scriptPhase),'Invalid interaction metadata');
+    const e=s.activities.filter(x=>x.actionKey===r.actionKey&&x.actor===r.actor&&x.id===r.clientId);
+    const kind=r.action==='sent'?['first_sent','follow_sent']:r.action==='multi'?r.selected:[r.action];
+    require_(e.length>0&&e.every(x=>x.at===r.at&&x.version===r.configVersion)&&
+      (r.action==='sent'?e.some(x=>kind.includes(x.kind)):kind.every(k=>e.some(x=>x.kind===k)))&&
+      (e.find(x=>x.kind==='note')?.note||'')===r.note,'Interaction evidence mismatch');
+    // Preferred channel must never be treated as actual. Old chat has no explicit channel except missed calls.
+    require_(r.source==='chat'?(r.channel===(f.missedCall?'call':'unknown')):
+      e.filter(x=>x.kind!=='note').every(x=>x.actualChannel===r.channel||(!x.actualChannel&&r.channel==='unknown')),
+      'Interaction channel evidence mismatch');
+    s.interactions[r.id]=copy_(r);
+  }else if(op.type==='interaction_void_v1'){
+    const r=s.interactions[op.id];
+    require_(r&&r.actor===op.actor&&r.actionKey===op.key&&!s.interactionVoids[op.id]&&analyticsTime_(op.at)&&
+      Date.parse(op.at)>=Date.parse(r.at)&&!s.activities.some(x=>x.actionKey===op.key&&x.actor===op.actor),'Invalid interaction correction');
+    s.interactionVoids[op.id]={actor:op.actor,at:op.at};
+  }else throw Error('Unknown analytics operation');
+}
+function analyticsPeriod_(s,filter){
+  const validDay=v=>typeof v==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(v)&&Number.isFinite(Date.parse(v))&&new Date(v).toISOString().slice(0,10)===v;
+  require_(filter&&validDay(filter.from)&&validDay(filter.to)&&filter.from<=filter.to&&
+    (!filter.channel||AN_CHANNELS_.includes(filter.channel)),'Invalid analytics period');
+  const scope=r=>r.day>=filter.from&&r.day<=filter.to&&(!filter.actor||r.actor===filter.actor);
+  const rows=Object.values(s.interactions).filter(r=>!s.interactionVoids[r.id]&&scope(r)&&
+    (!filter.campaignKey||r.campaignKey===filter.campaignKey)&&(!filter.channel||r.channel===filter.channel));
+  const distinct=(xs,p)=>new Set(xs.filter(p).map(r=>r.clientId)).size;
+  const count=p=>rows.filter(p).length,metric=k=>distinct(rows,r=>r.facts[k]);
+  const channels=Object.fromEntries(AN_CHANNELS_.map(k=>{
+    const a=rows.filter(r=>r.channel===k);
+    return [k,{interactions:a.length,attempts:a.filter(r=>r.facts.attempt).length,
+      clients:distinct(a,r=>r.facts.attempt||r.facts.confirmedContact),confirmed:distinct(a,r=>r.facts.confirmedContact),
+      replies:distinct(a,r=>r.facts.reply)}];
+  }));
+  const mapped=new Set(Object.values(s.interactions).map(r=>r.actionKey));
+  const legacy=s.activities.filter(r=>scope(r)&&!mapped.has(r.actionKey)&&r.kind!=='note');
+  const plans=Object.entries(s.plans).filter(([key,p])=>{
+    const [actor,day]=key.split(':');return day>=filter.from&&day<=filter.to&&(!filter.actor||filter.actor===actor)&&
+      (!filter.campaignKey||!p.analytics||p.analytics.campaignKey===filter.campaignKey);
+  });
+  const known=plans.filter(([,p])=>p.analytics?.schema===1),unknown=plans.length-known.length;
+  let quota=0,achieved=0;
+  if(!filter.channel)for(const [key,p] of known){
+    const [actor,day]=key.split(':');quota+=p.quota;
+    const ids=new Set(rows.filter(r=>r.actor===actor&&r.day===day&&r.campaignKey===p.analytics.campaignKey&&r.facts.confirmedContact).map(r=>r.clientId));
+    achieved+=Math.min(p.quota,ids.size);
+  }
+  return {schema:1,period:{from:filter.from,to:filter.to,timezone:'Europe/Moscow'},interactions:rows.length,
+    attempts:count(r=>r.facts.attempt),messagesSent:count(r=>r.facts.sent),confirmedClients:metric('confirmedContact'),
+    attemptedClients:metric('attempt'),repliedClients:metric('reply'),interestClients:metric('interest'),
+    feedbackClients:metric('feedback'),bookingReportedClients:metric('bookingReported'),missedCallAttempts:count(r=>r.facts.missedCall),
+    channels,plan:filter.channel?null:{quota,achieved,knownPersonDays:known.length,unknownPersonDays:unknown,
+      rate:quota&&unknown===0&&legacy.length===0?achieved/quota:null},
+    quality:{legacyActivityRows:filter.campaignKey||filter.channel?null:legacy.length,
+      legacyClients:filter.campaignKey||filter.channel?null:new Set(legacy.map(r=>r.id)).size,
+      unknownChannelInteractions:count(r=>r.channel==='unknown'),manualInteractions:rows.length,
+      verifiedBookings:null,verifiedAttendance:null,structuredReasons:null}};
+}
+
 function initial_(settings,contacts,scripts) {
   require_(settings.mode==='DEMO'&&settings.storage==='event_log_v1','Demo schema required');
   const quota=Number(settings.daily_goal), followDays=Number(settings.follow_days||3);
@@ -268,7 +378,7 @@ function initial_(settings,contacts,scripts) {
     paused:false,templates};
   require_(cfg.campaign.length>0&&cfg.campaign.length<=80&&cfg.goal.length>0&&cfg.goal.length<=240,'Invalid goal');
   const state={cfg,versions:{1:copy_(cfg)},contacts:Object.create(null),pending:Object.create(null),
-    activities:[],seen:new Set(),plans:Object.create(null),undo:Object.create(null),webReceipts:Object.create(null)};
+    activities:[],seen:new Set(),plans:Object.create(null),undo:Object.create(null),webReceipts:Object.create(null),interactions:Object.create(null),interactionVoids:Object.create(null)};
   contacts.forEach(r=>{
     const id=str_(r[0]),name=str_(r[1]);
     require_(/^demo-[0-9]{2,6}$/.test(id)&&name.startsWith('Демо ')&&name.length<=80&&
@@ -293,7 +403,8 @@ function apply_(s,op) {
     const matches=s.activities.filter(r=>r.actionKey===op.key&&r.actor===op.actor);
     require_(matches.length===op.count&&matches.length>0,'Undo event mismatch');
     s.activities=s.activities.filter(r=>!(r.actionKey===op.key&&r.actor===op.actor));
-  }else if(op.type==='activity') s.activities.push(op.record);
+  }else if(op.type==='interaction_v1'||op.type==='interaction_void_v1')analyticsApply_(s,op);
+  else if(op.type==='activity') s.activities.push(op.record);
   else if(op.type==='config'){
     require_(op.config.version===s.cfg.version+1,'Config revision conflict');
     s.cfg=copy_(op.config);s.versions[s.cfg.version]=copy_(s.cfg);
@@ -674,7 +785,8 @@ function plan_(s,event,now,staff,admins){
     if(!s.cfg.paused)Object.values(s.contacts).filter(c=>c.status==='new').slice(0,q-chosen.length).forEach(c=>{
       patch(c,{owner:a,status:'queued',version:s.cfg.version,due:''});chosen.push(c);
     });
-    const plan={quota:q,ids:chosen.map(c=>c.id)};
+    const campaign=analyticsCampaign_(s,s.cfg.version);
+    const plan={quota:q,ids:chosen.map(c=>c.id),analytics:{schema:1,campaignKey:campaign.key,configVersion:s.cfg.version}};
     emit({type:'plan',key,plan});return s.plans[key];
   }
   function claim(c){
@@ -783,6 +895,10 @@ function plan_(s,event,now,staff,admins){
     actionKey=a+':'+c.id+':'+c.rev;
     const result=actionCore(c,k,draft);
     const count=ops.slice(start).filter(op=>op.type==='activity'&&op.record.actionKey===actionKey).length;
+    if(count&&AN_ACTIONS_.includes(k)){
+      const records=ops.slice(start).filter(op=>op.type==='activity'&&op.record.actionKey===actionKey).map(op=>op.record);
+      emit({type:'interaction_v1',record:analyticsMake_(s,event,before,c,k,k==='multi'?draft.selected:[],records,now,actionKey)});
+    }
     if(count&&reversible.includes(k)){
       emit({type:'undo_set',actor:a,value:{key:actionKey,id:c.id,before,rev:c.rev,count,at:now}});
       if(result.markup&&result.markup.inline_keyboard)
@@ -807,6 +923,7 @@ function plan_(s,event,now,staff,admins){
     delete restored.rev;
     patch(c,restored);
     emit({type:'undo_activity',actor:a,key:u.key,count:u.count});
+    if(s.interactions['i:'+u.key])emit({type:'interaction_void_v1',id:'i:'+u.key,actor:a,key:u.key,at:now});
     emit({type:'undo_set',actor:a,value:null});
     const result=card_(s,c,a,d,false);
     result.text='Отметка отменена. Реальное сообщение или звонок не отменяется.\n\n'+result.text;

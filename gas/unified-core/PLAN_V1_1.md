@@ -1,0 +1,22 @@
+# CRM V1.1 — approved delivery tracker
+Approved by owner 2026-12-09. Synthetic only, no production deployment. Baseline design d8c1d5e. Status: AN-01 first increment candidate; not complete. All downstream tasks pending until relevant contract is tested and reviewed.
+
+| Task | Status | Dependency / next step |
+|---|---|---|
+| AN-01 | IN_REVIEW (increment 1) | Versioned manual interaction facts, correction, period projection; next stable campaign/plan contract, structured reasons and follow-up task events |
+| UX-01 | Pending | Shared shell, accessibility |
+| UX-02 | Pending | Accurate plan and next actions |
+| UX-03 | Pending | Role-safe list/search |
+| UX-04 | Pending | Card/history parity |
+| UX-05 | Pending | Structured facts and reasons |
+| UX-06 | Pending | Follow-up task contract |
+| AN-02 | Pending | AN-01; authorized reports |
+| AN-03 | Pending | Stable campaign IDs and cohort contract |
+| AN-04 | Pending | Actual channels and script version |
+| AN-05 | Pending | Structured reasons and feedback |
+| AN-06 | Pending | Role-safe export |
+| ADM-01 | Pending | Stable campaign IDs, settings |
+| TG-01 | Pending | Integrated chat hub and explicit notification policy |
+| QA-01 | Pending | Required CI, independent HIGH review, browser/device and rollback |
+
+Main Python PLAN is unrelated to these owner-approved GAS tasks; track here to avoid miscounting formal tasks. No merges/deployments performed.

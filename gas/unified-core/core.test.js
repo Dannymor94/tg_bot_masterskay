@@ -31,6 +31,7 @@ function run(src){
  ck(!execute('101',req('sent',{contactId:again.id,rev:again.rev},'0'.repeat(32))).ok,'cross-channel stale');
  const replay=init();for(const r of rows){const v=JSON.parse(r[6]);v.ops.forEach(op=>api.apply(replay,op));replay.seen.add(r[0]);if(v.receipt)replay.webReceipts[r[0]]=v.receipt;}
  ck(JSON.stringify(replay.contacts)===JSON.stringify(s.contacts)&&JSON.stringify(replay.activities)===JSON.stringify(s.activities),'mixed journal replay');
+ ck(JSON.stringify(replay.interactions)===JSON.stringify(s.interactions)&&JSON.stringify(replay.interactionVoids)===JSON.stringify(s.interactionVoids),'analytics mixed replay');
  ck(api.snap(s,'202',now,c.id).card===null,'no foreign DTO');
  ck(!req('sent',{contactId:['demo-01'],rev:1}),'strict id type');ck(!req(['next']),'strict action type');
  // Full mocked doPost, real journal reader, auth route and shared lock. Synthetic values only.
