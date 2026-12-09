@@ -92,6 +92,20 @@ async function run(api){
  ck(api.launchSection('#due')==='due'&&api.launchSection('#admin')==='admin'&&api.launchSection('#demo-01')===''&&api.launchSection('#staff')==='','only safe destinations');
  ck(api.workFinished({planCreated:true,progress:{count:10,quota:10},dayWorkspace:{schema:1,rows:[]}}),'completed day');ck(!api.workFinished({planCreated:true,progress:{count:10,quota:10},dayWorkspace:{schema:1,rows:[{group:'remaining',done:false}]}}),'extra work available');
  ck(api.toggle(['talked'],'talked').length===0,'deselect');
+ const pilot={mode:'PILOT',card:{id:'pilot-000001',phone:'+12025550123',canRecord:true,canSend:true},day:'2026-12-10'};
+ const st={snapshot:pilot,view:'card'};
+ ck(api.contactDestination(st,'wa').url==='https://wa.me/12025550123'&&api.contactDestination(st,'tg').url==='https://t.me/+12025550123'&&api.contactDestination(st,'call').url==='tel:+12025550123','explicit validated contact links');
+ ck(!api.contactDestination(st,'max')&&!api.contactDestination(st,'other'),'no invented MAX route');
+ ck(!api.contactDestination({...st,snapshot:{...pilot,mode:'DEMO'}},'wa')&&!api.contactDestination({...st,snapshot:{...pilot,card:{...pilot.card,phone:'https://example.com'}}},'tg'),'no demo or arbitrary URLs');
+ ck(!api.contactDestination({...st,stale:true},'wa')&&!api.contactDestination({...st,dirty:true},'wa')&&!api.contactDestination({...st,pending:{}},'wa')&&!api.contactDestination({...st,snapshot:{...pilot,card:{...pilot.card,canSend:false}}},'wa'),'blocked external opening');
+ const later={...card,status:'waiting',lastInteraction:{day:'2026-12-10',basis:'explicit',label:'Отправка отмечена',channel:'Telegram'}};
+ ck(api.recentSentChannel({day:'2026-12-10',card:later})==='tg'&&!api.recentSentChannel({day:'2026-12-11',card:later})&&!api.recentSentChannel({day:'2026-12-10',card:{...later,status:'claimed'}}),'recent journal channel only');
+ let linkCalls=[],current=card;
+ const linking=api.createController(async q=>{linkCalls.push(q);if(q.action==='sent')current=nextCard;if(q.action==='open')current={...later,rev:3};return {ok:true,requestId:q.requestId,snapshot:{...snap(current,1),day:'2026-12-10',plan:[{...later,rev:3,canOpen:true}]},receipt:{id:q.requestId,action:q.action}};},()=>String(++id).padStart(32,'0'),()=>{});
+ await linking.act('home');linking.navigate('card');linking.setChannel('tg');linking.navigate('outcomes');ck(linking.read().channel==='tg'&&linkCalls.length===1,'same conversation channel preserved');
+ linking.navigate('card');await linking.act('sent');ck(linking.read().snapshot.card.id===nextCard.id&&!linking.read().channel,'different client no leaked channel');
+ await linking.act('open',{id:later.id,rev:3});ck(linking.read().channel==='tg','reopen same waiting client uses journal');
+ linking.navigate('outcomes');linking.setChannel('wa');linking.select('talked');await linking.act('outcome');ck(linkCalls.at(-1).channel==='wa','changed channel recorded explicitly');
  return n;
 }
 if(require.main===module)run(api).then(n=>console.log(JSON.stringify({passed:n}))).catch(e=>{console.error(e);process.exitCode=1;});
