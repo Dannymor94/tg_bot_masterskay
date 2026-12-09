@@ -38,7 +38,7 @@ function reportFields(entry,snap){
  if(!entry||!['today','week','month','custom'].includes(entry.period)||!(entry.scope==='mine'||entry.scope==='team'&&snap?.capabilities?.teamReports===1))return null;
  const q={scope:entry.scope,period:entry.period};
  if(entry.period==='custom'){
-   if(addDay(entry.from,0)!==entry.from||addDay(entry.to,0)!==entry.to||entry.from>entry.to||entry.to>snap.day||entry.to>addDay(entry.from,89))return null;
+   if(snap?.capabilities?.reportFilters!==1||!entry.from||!entry.to||addDay(entry.from,0)!==entry.from||addDay(entry.to,0)!==entry.to||entry.from>entry.to||entry.to>snap.day||entry.to>addDay(entry.from,89))return null;
    q.from=entry.from;q.to=entry.to;
  }
  if(entry.campaignKey){if(!snap?.reportOptions?.campaigns?.some(x=>x.key===entry.campaignKey))return null;q.campaignKey=entry.campaignKey;}
@@ -112,7 +112,9 @@ function createController(send,id,notify){
   if(action==='home')return !dirty()||stale?execute({action}):null;
   if(action==='schedule')return view==='schedule'&&scheduleValid(snapshot,schedule)?execute({action,contactId:c.id,rev:c.rev,dueDay:schedule.dueDay,goal:schedule.goal}):null;
   if(dirty()&&(action!=='outcome'||schedule))return null;
-  if(['report','report_export'].includes(action)&&view==='report'&&snapshot?.capabilities?.reports===1){const q=reportFields(entry,snapshot);if(!q||action==='report_export'&&(snapshot.capabilities.reportExport!==1||!reportMatches(periodReport,q)))return null;return execute({action,...q});}
+  if(['report','report_export'].includes(action)&&view==='report'&&snapshot?.capabilities?.reports===1){const q=reportFields(entry,snapshot);if(!q||action==='report_export'&&(snapshot.capabilities.reportExport!==1||!reportMatches(periodReport,q)))return null;
+    if(action==='report_export'){const p=periodReport.period;if(!p?.from||!p?.to)return null;return execute({action,...q,period:'custom',from:p.from,to:p.to});}
+    return execute({action,...q});}
   if(['next','plan'].includes(action))return execute({action});
   if(action==='history'&&view==='card'&&c?.historyPage?.hasNext)return execute({action,contactId:c.id,rev:c.rev,offset:c.historyPage.offset+c.historyPage.pageSize});
   if(action==='catalog'&&entry&&snapshot?.capabilities?.catalog===1)return execute({action,query:entry.query,scope:entry.scope,stage:entry.stage,offset:entry.offset});
@@ -272,14 +274,15 @@ function mount(win){
   get('report-team-option').hidden=!team;if(!team)get('report-scope').value='mine';
   const blocked=s.busy||!!s.pending||s.stale||s.dirty;
   const advanced=s.snapshot?.capabilities?.reportFilters===1;
+  get('report-custom-option').hidden=!advanced;if(!advanced&&get('report-period').value==='custom')get('report-period').value='today';
+  get('report-custom').hidden=!advanced||get('report-period').value!=='custom';
   get('report-advanced').hidden=!advanced;get('report-employee-wrap').hidden=!team||get('report-scope').value!=='team';
   if(get('report-scope').value!=='team')get('report-employee').value='';
   if(advanced){
    const o=s.snapshot.reportOptions||{},sync=(id,rows,label)=>{const select=get(id),before=select.value||'';select.replaceChildren();const all=doc.createElement('option');all.value='';all.textContent=label;select.append(all);for(const r of rows){const opt=doc.createElement('option');opt.value=r.key;opt.textContent=r.label;select.append(opt);}select.value=rows.some(r=>r.key===before)?before:'';};
    sync('report-campaign',o.campaigns||[],'Все кампании');sync('report-employee',(o.employees||[]).map(id=>({key:id,label:'Сотрудник '+id})),'Все сотрудники');
    get('report-campaign-note').textContent=o.omittedCampaigns?'Доступны 100 последних кампаний; не показано '+o.omittedCampaigns+'.':'';
-   get('report-custom').hidden=get('report-period').value!=='custom';
-   for(const k of ['report-from','report-to']){get(k).max=s.snapshot.day;if(!get(k).value)get(k).value=s.snapshot.day;}
+   for(const k of ['report-from','report-to']){const el=get(k);el.max=s.snapshot.day;if(!el.dataset.initialized){el.value=s.snapshot.day;el.dataset.initialized='yes';}}
   }
   for(const k of ['report-scope','report-period','report-from','report-to','report-channel','report-campaign','report-employee'])get(k).disabled=blocked||!enabled;
   const q=reportFields(readReportFields(),s.snapshot),p=s.periodReport,match=reportMatches(p,q);
@@ -287,7 +290,7 @@ function mount(win){
   get('report-export').hidden=s.snapshot?.capabilities?.reportExport!==1;get('report-export').disabled=blocked||!match;
   if(!match||blocked||s.view!=='report'){get('report-export-text').hidden=true;get('report-export-text').value='';}
   get('period-result').hidden=!enabled||!match;
-  get('period-hint').textContent=s.dirty?'Сначала завершите или отмените черновик.':s.busy?'Загрузка отчёта…':match?'':'Выберите период и нажмите «Показать».';
+  get('period-hint').textContent=s.dirty?'Сначала завершите или отмените черновик.':s.busy?'Загрузка отчёта…':!q&&enabled?'Укажите корректные даты (не более 90 дней, не позднее сегодня по МСК).':match?'':'Выберите период и нажмите «Показать».';
   if(!match){for(const k of ['period-metrics','period-trend','period-members','period-follow','funnel-stages','funnel-cohorts','funnel-campaigns','insight-channels','insight-scripts','insight-feedback','insight-reasons','insight-needs','insight-first-channels','insight-first-scripts'])get(k).replaceChildren();get('period-meta').textContent='';get('period-quality').textContent='';return;}
   const pct=v=>typeof v==='number'?Math.round(v*100)+'%':'—';
   const plan=v=>v===null?'Неприменимо к фильтру':v?.knownPersonDays?String(v.achieved)+' / '+v.quota+' · '+pct(v.rate):'План не сформирован / нет данных';
