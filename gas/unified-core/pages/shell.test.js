@@ -12,12 +12,12 @@ async function run(src,html){
  function node(){return {textContent:'',value:'',dataset:{},hidden:false,disabled:false,children:[],attrs:{},className:'',handlers:{},addEventListener(k,f){this.handlers[k]=f},setAttribute(k,v){this.attrs[k]=v},append(...x){this.children.push(...x)},replaceChildren(){this.children=[]},focus(){this.focused=true},click(){if(!this.disabled)return this.handlers.click?.()},change(){return this.handlers.change?.()},input(){return this.handlers.input?.()}};}
  const nodes=Object.fromEntries(ids.map(k=>[k,node()])),doc={documentElement:node(),getElementById:k=>{if(!nodes[k])throw Error('missing '+k);return nodes[k]},createElement:()=>node()};
  const data={},storage={getItem:k=>data[k]??null,setItem:(k,v)=>data[k]=v};
- let calls=0,mode='ok',closing=false,effects=0;
+ let calls=0,mode='ok',closing=false,effects=0,lastRequest=null;
  const plan=[{id:'demo-01',rev:1,name:'Демо Анна',done:false,stage:'Новый',status:'claimed',canOpen:true},{id:'demo-02',rev:1,name:'Демо Мария',done:true,stage:'Есть интерес',status:'waiting',canOpen:true}];
  const outside={id:'demo-03',rev:1,name:'Демо Елена',done:false,stage:'Ждём ответа',status:'waiting',canOpen:true,group:'overdue',inPlan:false,dueDay:'2026-12-08'};
  const dayWorkspace={schema:1,activeId:'demo-01',rows:[{...plan[0],group:'active',inPlan:true},{...plan[1],group:'done',inPlan:true},outside],groups:{overdue:1,today:0,remaining:0},planSize:2,planDone:1,hiddenOffPlan:0};
- const card={...plan[0],phone:'+12025550100',canRecord:true,canSend:true,history:[],script:'Test'};
- const win={document:doc,localStorage:storage,scrollTo(){},matchMedia:()=>({matches:false}),crypto:{getRandomValues:a=>a.fill(calls+1)},Telegram:{WebApp:{initData:'synthetic',ready(){},expand(){},enableClosingConfirmation(){closing=true},disableClosingConfirmation(){closing=false}}},CRMDelight:{mount:()=>({show(){},selection(){},confirmed(){effects++}})},fetch:async(url,opt)=>{calls++;const q=JSON.parse(opt.body);if(mode==='lost')throw Error('offline');return {ok:true,json:async()=>({protocol:q.protocol,requestId:q.requestId,ok:true,snapshot:{mode:'DEMO',day:'2026-12-09',plan,dayWorkspace,planCreated:true,goal:'Test',due:1,card:q.action==='open'&&q.contactId==='demo-03'?{...card,...outside}:card,progress:{count:1,quota:10,basis:'confirmed'},report:{channels:{}},undoKey:null},receipt:q.action==='outcome'?{id:q.requestId,action:'outcome',before:0,after:1,quota:10,outcomes:q.selected}:null})}}};
+ const card={...plan[0],phone:'+12025550100',canRecord:true,canSend:true,canSchedule:true,nextDueDay:'2026-12-10',followup:{goal:'reply',originalDue:'2026-12-08T21:00:00Z'},taskTimeline:[{day:'2026-12-09',kind:'reschedule',from:'2026-12-09',to:'2026-12-10',goal:'Уточнить ответ'}],history:[],script:'Test'};
+ const win={document:doc,localStorage:storage,scrollTo(){},matchMedia:()=>({matches:false}),crypto:{getRandomValues:a=>a.fill(calls+1)},Telegram:{WebApp:{initData:'synthetic',ready(){},expand(){},enableClosingConfirmation(){closing=true},disableClosingConfirmation(){closing=false}}},CRMDelight:{mount:()=>({show(){},selection(){},confirmed(){effects++}})},fetch:async(url,opt)=>{calls++;const q=JSON.parse(opt.body);lastRequest=q;if(mode==='lost')throw Error('offline');return {ok:true,json:async()=>({protocol:q.protocol,requestId:q.requestId,ok:true,snapshot:{mode:'DEMO',day:'2026-12-09',capabilities:{scheduling:1},plan,dayWorkspace,planCreated:true,goal:'Test',due:1,card:q.action==='open'&&q.contactId==='demo-03'?{...card,...outside}:card,progress:{count:1,quota:10,basis:'confirmed'},report:{channels:{}},undoKey:null},receipt:q.action==='outcome'?{id:q.requestId,action:'outcome',before:0,after:1,quota:10,outcomes:q.selected}:q.action==='schedule'?{id:q.requestId,action:'schedule',before:1,after:1,quota:10}:null})}}};
  const settle=async()=>{for(let i=0;i<30;i++)await Promise.resolve();};
  const c=api.mount(win);await settle();
  ck(calls===1&&!nodes.home.hidden&&!nodes.delight.hidden,'authenticated home');
@@ -37,6 +37,11 @@ async function run(src,html){
  nodes['return-draft'].click();ck(!nodes.outcomes.hidden&&nodes.note.value==='Synthetic','return to draft');
  mode='lost';nodes.save.click();await settle();ck(effects===0&&!nodes.retry.hidden&&nodes['nav-home'].disabled,'failed save no effect, retry offered');
  mode='ok';nodes.retry.click();await settle();ck(effects===1&&!nodes.card.hidden&&nodes['draft-banner'].hidden&&!closing,'confirmed effect once');
+ const sc=calls;nodes['schedule-open'].click();ck(!nodes.schedule.hidden&&nodes['schedule-date'].value==='2026-12-10'&&nodes['schedule-save'].disabled,'schedule prefill and unchanged');
+ nodes['schedule-d7'].click();nodes['schedule-goal'].value='feedback';nodes['schedule-goal'].change();ck(nodes['schedule-date'].value==='2026-12-16'&&!nodes['schedule-save'].disabled&&calls===sc,'date preset local');
+ nodes['nav-home'].click();ck(!nodes['draft-banner'].hidden&&closing,'schedule draft protected');nodes['return-draft'].click();ck(!nodes.schedule.hidden,'return schedule draft');
+ nodes['schedule-save'].click();await settle();ck(calls===sc+1&&lastRequest.action==='schedule'&&lastRequest.dueDay==='2026-12-16'&&lastRequest.goal==='feedback','one schedule request');
+ ck(!nodes.home.hidden&&!closing&&effects===1&&nodes.status.textContent.includes('Задача сохранена'),'confirmed schedule no celebration');
  ck(html.indexOf('id="delight-burst"')>html.indexOf('</nav>'),'effect overlay outside hidden main plant');
  return n;
 }

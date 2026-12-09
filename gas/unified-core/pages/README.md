@@ -31,3 +31,5 @@ Hardening: referral has its own current stage (not reply or closure), waiting ca
 
 ## UX-06 / T-917 — scheduling
 Local date presets and custom date (MSK today through +90 days), purpose, tracked original and current due dates, recent task transitions. Separate draft and frozen schedule request, no confirmed contact credit, no automatic next claim in web schedule; ordinary chat flow unchanged. Unchanged tracked day+goal is rejected to avoid artificial reschedule. New API capability under existing analytics flag. No outbound reminders, live access or deployment. 13 targeted server checks; cumulative regression and independent review pending.
+
+Exact UI hardening: schedule draft and frozen retries, mismatched receipt rejected, unchanged task, date bounds, cancellation, local tab switching and one-request DOM flow. 65 controller, 25 shell DOM, 19 catalog DOM checks. Calendar uses snapshot Moscow day; real date input and device layout unverified. Schedule changes to purpose only still count as task revision in the existing transition model. No browser/CI or independent review.
