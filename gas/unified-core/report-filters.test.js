@@ -26,7 +26,7 @@ function run(src){
  const ch=go('101','report',{...q,channel:'wa'}).report;
  ck(ch.summary.confirmedClients===1&&ch.summary.plan===null&&ch.followup===null,'channel quota/followup not fabricated');
  ck(ch.insights.total.confirmed===1&&ch.funnel.horizons[7].observed.entered===1,'channel semantics');
- ck(ch.trend.every(d=>d.plan===null),'daily quota omitted');ck(ch.comparison.summary.plan===null&&!ch.comparison.comparablePlan,'comparison respects channel filters');
+ ck(ch.trend.every(d=>d.plan===null),'daily quota omitted');ck(ch.comparison.summary.plan===null&&!ch.comparison.comparablePlan,'comparison respects channel filters');ck(ch.comparison.channels.every(x=>x.channel==='wa'||x.confirmed===0),'previous channel scope');ck(Array.isArray(ch.comparison.scripts),'script comparison groups');
  const emp=go('101','report',{...q,employee:'202'}).report;ck(emp.members.length===1&&emp.summary.confirmedClients===1&&emp.filters.employee==='202','authorized employee scope');
  const camp=go('101','report',{...q,campaignKey:'legacy-epoch:1'}).report;ck(camp.summary.confirmedClients===2&&camp.summary.plan===null,'campaign filter no cross-campaign quota');
  const ex=go('101','report_export',{...q,channel:'wa'});ck(ex.ok&&!ex.row&&!ex.report&&ex.reportExport.csv.includes('"filter","channel","wa"'),'aggregate export');

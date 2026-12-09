@@ -2276,7 +2276,7 @@ function reportCsv_(r){
  const rows=[['section','metric','value','denominator'],['metadata','scope',r.scope,''],['metadata','from',r.period.from,''],['metadata','to',r.period.to,''],['metadata','timezone',r.period.timezone,''],['metadata','as_of',r.asOf,'']];
  for(const [k,v] of Object.entries(r.filters))rows.push(['filter',k,v,'']);
  for(const [k,v] of Object.entries(r.summary))if(typeof v==='number')rows.push(['summary',k,v,'']);
- if(r.comparison){rows.push(['comparison','from',r.comparison.period.from,''],['comparison','to',r.comparison.period.to,''],['comparison','partial_today',r.comparison.partialToday,'']);for(const [k,v] of Object.entries(r.comparison.summary))if(typeof v==='number')rows.push(['previous_summary',k,v,'']);}
+ if(r.comparison){rows.push(['comparison','from',r.comparison.period.from,''],['comparison','to',r.comparison.period.to,''],['comparison','partial_today',r.comparison.partialToday,'']);for(const [k,v] of Object.entries(r.comparison.summary))if(typeof v==='number')rows.push(['previous_summary',k,v,'']);for(const a of r.comparison.channels||[])for(const k of ['confirmed','replies'])rows.push(['previous_channel_'+a.channel,k,a[k],'']);for(const a of r.comparison.scripts||[])for(const k of ['confirmed','replies'])rows.push(['previous_script_'+a.version+'_'+a.phase,k,a[k],'']);}
  if(r.summary.plan)for(const k of ['quota','achieved','knownPersonDays','unknownPersonDays','rate'])rows.push(['plan',k,r.summary.plan[k],k==='rate'?r.summary.plan.quota:'']);
  for(const [k,v] of Object.entries(r.summary.quality))rows.push(['quality',k,v,'']);
  for(const d of r.trend)rows.push(['day',d.day,d.confirmedClients,'']);
@@ -2310,8 +2310,12 @@ function reportRead_(s,a,w,now,staff,admins,enabled){
  const period=analyticsPeriod_(s,filter),summary=reportSummary_(period),follow=w.channel?null:followReport_(s,filter,now);
  // Same filters, previous nonoverlapping calendar window. A current partial day is disclosed.
  const prevTo=new Date(Date.parse(from)-86400000).toISOString().slice(0,10),prevFrom=new Date(Date.parse(from)-days*86400000).toISOString().slice(0,10);
- const previous=reportSummary_(analyticsPeriod_(s,{...filter,from:prevFrom,to:prevTo}));
+ const previousFilter={...filter,from:prevFrom,to:prevTo},previousPeriod=analyticsPeriod_(s,previousFilter),previous=reportSummary_(previousPeriod);
+ const previousInsights=reportInsights_(s,previousFilter,previousPeriod);
  const comparison={schema:1,period:{from:prevFrom,to:prevTo},summary:previous,partialToday:to===today,
+   channels:previousInsights.channels.map(x=>({channel:x.channel,confirmed:x.confirmed,replies:x.replies})),
+   scripts:previousInsights.scripts.map(x=>({version:x.version,phase:x.phase,confirmed:x.confirmed,replies:x.replies})),
+   omittedScriptGroups:previousInsights.omittedScriptGroups,
    comparablePlan:summary.plan?.rate!=null&&previous.plan?.rate!=null&&summary.plan.basis===previous.plan.basis};
 
  // Partition once for daily projections. Full journal mapping is preserved for legacy detection.

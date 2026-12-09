@@ -22,6 +22,7 @@
  for(const [a,day,ch] of [['101','2026-11-25','wa'],['202','2026-11-26','tg'],['101','2026-12-04','tg'],['202','2026-12-05','max']]){
    const at=day+'T09:00:00.000Z',r=dispatch(a,'next',{},at),c=r.snapshot.card;
    const result=dispatch(a,'sent',{contactId:c.id,rev:c.rev,channel:ch},at);if(!result.ok)throw Error('seed send '+a+' '+ch+' '+result.code);
+   if(day<'2026-12-01'){const current=state.contacts[c.id];const r=dispatch(a,'outcome',{contactId:c.id,rev:current.rev,channel:ch,selected:a==='101'?['reply','interest','booked']:['reply','objection'],reasons:a==='101'?[]:['schedule'],needs:a==='101'?['evening','yoga']:['weekends','meditation'],note:'Синтетический пример.',stay:false},day+'T10:00:00.000Z');if(!r.ok)throw Error('seed early outcome '+r.code);}
  }
  for(const a of staff){
    const c=Object.values(state.contacts).find(c=>c.owner===a&&c.status==='waiting');

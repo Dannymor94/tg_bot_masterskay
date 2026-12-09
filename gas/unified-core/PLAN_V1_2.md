@@ -24,8 +24,8 @@
 | AN-01 | candidate | Personal overview, actions/quality signals, daily trend, top needs/reasons. |
 | AN-02 | candidate | Team overview with existing administrator filters, cohort conversion and drilldowns. |
 | AN-03 | candidate | Expanded time and practice categories, taxonomy V2; old events replay, separate denominator for expanded fields. |
-| AN-04 | partial | Equal-length previous period comparison of activity counts, CSV, partial-day disclosure; existing channel/script cohort details. |
-| AN-05 | partial | Data-quality signals, explicit completed cohort denominator and manual booking warning; audit pending. |
+| AN-04 | candidate | Equal-window activity, channel and matching version/phase comparison, CSV, partial-day disclosure; cohort conversion separate. |
+| AN-05 | candidate | Data-quality coverage and plan diagnostics, explicit mature cohort denominator, mixed-journal checks and manual booking warning; independent review pending. |
 | QA-01 | pending |  |
 | QA-02 | pending |  |
 | QA-03 | pending |  |
@@ -50,3 +50,5 @@ R4 UI tests: default task goal, variant selection, local adaptation, copy withou
 R5: comparison uses identical filters, previous equal disjoint MSK calendar window; current day partial, differences descriptive only. No causal inference or verified delivery claim. Dashboard uses completed 7-day cohort rates, not period activity ratios. Detailed existing reports retained. Browser/real GAS latency and exact-head CI pending.
 
 R5 taxonomy: preserve historical V1 codes and validate against their original vocabulary; V2 adds optional time/direction tags; expanded rates use V2 clients with known needs, not historical clients. Zero denominator produces null. Export carries the correct per-category denominator. No inference from old general schedule tags. Old deployment must not read V2 rows; rollback must use compatible reader. Synthetic mixed-history tests passed; actual GAS replay and rollback gate remain.
+
+R5 refinement: default 30-day view so mature cohorts are visible; prior period activity by actual channel and same version/phase only, not causal rates. Comparison includes partial-today warning; current and historical script versions are not treated as actual sent text. Quality panel lists unmapped activity, missing channel, plan coverage and missing verification; new categories retain separate denominators. Demo seeds fictional early replies, objections and booking marks through actual commands. No actual booking integration or message sending. Browser/real GAS latency and independent audit pending.
