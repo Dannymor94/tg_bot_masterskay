@@ -1,0 +1,46 @@
+// node gas/unified-core/management-reminders.test.js
+const fs=require('node:fs'),path=require('node:path');
+const src=fs.readFileSync(path.join(__dirname,'Code.gs'),'utf8');
+function run(src){
+ const api=new Function(src+'\nreturn {init:initial_,plan:plan_,apply:apply_,campaign:analyticsCampaign_,staff:staffChange_,policy:reminderPolicy_,dispatch:reminderDispatch_,due:reminderDue_,row:analyticsCheckRow_};')();
+ let n=0;const ck=(x,m)=>{if(!x)throw Error(m);n++;},reject=(fn,m)=>{let hit=false;try{fn();}catch(_){hit=true;}ck(hit,m);};
+ const settings={mode:'DEMO',storage:'event_log_v1',daily_goal:'2',follow_days:'3',campaign:'Original',goal:'Feedback'},contacts=Array.from({length:6},(_,i)=>['demo-'+String(i+1).padStart(2,'0'),'Демо '+(i+1),'','new','',0,'']),scripts=['first','reply','follow','referral','clarify'].map(k=>[k,1,k+' {name}']);
+ const s=api.init(settings,contacts,scripts),staff=['101','202'],admins=['101'],now='2026-12-09T07:00:00Z',cfg={staff,admins};
+ const go=(a,input,kind='callback',enabled=true)=>api.plan(s,{actor:a,kind,input,analyticsEnabled:enabled,creditEnabled:true,compact:true,reminderPolicy:{enabled:false}},now,staff,admins);
+ ck(go('202','admin:campaigns').response.text.includes('администратору'),'campaign admin gate');
+ ck(go('101','admin:campaigns').response.text.includes('legacy-epoch:1'),'campaign panel');
+ go('101','admin:campaign:rename:1');const renamed=go('101','Renamed','message');ck(renamed.ops.some(x=>x.type==='config')&&api.campaign(s,s.cfg.version).key==='legacy-epoch:1','rename preserves ID');
+ go('101','admin:campaign:start:2');go('101','Renamed','message');ck(api.campaign(s,s.cfg.version).key==='campaign:3','same label new campaign ID');
+ ck(!go('101','admin:campaign:rename:1').ops.some(x=>x.type==='config'),'stale version');
+ ck(go('101','e:3:campaign').response.text.includes('Переименование'),'generic edit routes to explicit campaign mode');
+ ck(go('101','admin:staff').response.text.includes('202 · Сотрудник'),'staff roles read');
+ ck(go('202','admin:staff').response.text.includes('администратору'),'staff roles gated');
+ const change={expectedStaff:staff,expectedAdmins:admins,staff:['101','303'],admins:['101']};
+ ck(api.staff(cfg,change).CRM_STAFF_IDS==='101,303','operator allowlist');
+ reject(()=>api.staff(cfg,{...change,admins:[]}), 'last admin retained');reject(()=>api.staff(cfg,{...change,admins:['999']}),'admin must be staff');reject(()=>api.staff(cfg,{...change,expectedStaff:['101']}),'stale allowlist');reject(()=>api.staff(cfg,{...change,staff:['101','101']}),'duplicate staff');
+ const pref=go('101','chat:reminders:on');ck(s.reminderPrefs['101']===true&&pref.ops.some(x=>x.type==='reminder_pref'),'opt in');
+ ck(!go('101','chat:reminders:on').ops.some(x=>x.type==='reminder_pref'),'idempotent preference');
+ ck(!go('202','chat:reminders:on','callback',false).ops.some(x=>x.type==='reminder_pref'),'disabled no opt in');
+ reject(()=>api.row(s,[{type:'reminder_pref',actor:'202',enabled:true}],'u:1','tg:101',null),'forged preference actor');
+ const replay=api.init(settings,contacts,scripts);pref.ops.filter(x=>x.type==='reminder_pref').forEach(x=>api.apply(replay,x));ck(replay.reminderPrefs['101']===true,'replay');
+ const props={},p={getProperty:k=>props[k]??null,setProperty:(k,v)=>{props[k]=v;}},sent=[];
+ const send=(c,m,v)=>{sent.push({m,v});};
+ ck(!api.policy(p).enabled&&api.dispatch(s,cfg,p,now,send).status==='skipped','default off');
+ for(const k of ['CRM_REMINDERS_ENABLED','CRM_ANALYTICS_V1_ENABLED','CRM_WEB_DEMO_ENABLED','CRM_CHAT_HUB_ENABLED'])props[k]='yes';props.CRM_REMINDER_HOUR_MSK='10';
+ Object.assign(s.contacts['demo-01'],{owner:'101',status:'waiting',due:'2026-12-08T20:00:00Z'});
+ Object.assign(s.contacts['demo-02'],{owner:'101',status:'waiting',due:'2026-12-09T20:00:00Z'});
+ Object.assign(s.contacts['demo-03'],{owner:'101',status:'optout',due:'2026-12-08T20:00:00Z'});
+ ck(api.due(s,'101',now).overdue===1&&api.due(s,'101',now).due===1,'MSK due and excluded');
+ ck(api.dispatch(s,cfg,p,'2026-12-09T06:00:00Z',send).status==='skipped','quiet hour');
+ ck(api.dispatch(s,cfg,p,now,send).status==='confirmed'&&sent.length===1,'one digest');
+ ck(sent[0].v.chat_id==='101'&&sent[0].v.protect_content&&!/demo-|Демо/.test(sent[0].v.text),'staff only aggregate');
+ ck(api.dispatch(s,cfg,p,now,send).status==='no_due'&&sent.length===1,'no duplicate');
+ const next='2026-12-10T07:00:00Z';ck(api.dispatch(s,cfg,p,next,()=>{throw Error('unknown');}).status==='unknown','uncertain transport');
+ ck(api.dispatch(s,cfg,p,next,send).status==='no_due'&&sent.length===1,'no blind retry');
+ s.cfg.paused=true;ck(api.dispatch(s,cfg,p,'2026-12-11T07:00:00Z',send).status==='skipped','campaign pause');s.cfg.paused=false;
+ go('101','chat:reminders:off','callback',false);ck(!s.reminderPrefs['101'],'opt out even disabled');
+ ck(api.dispatch(s,cfg,p,'2026-12-11T07:00:00Z',send).status==='no_due','opt out blocks');
+ ck(go('202','admin:reminders').response.text.includes('администратору'),'admin policy view gated');
+ return n;
+}
+if(require.main===module)console.log(JSON.stringify({passed:run(src)}));module.exports=run;

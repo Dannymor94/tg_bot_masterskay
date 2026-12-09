@@ -1,0 +1,48 @@
+// node gas/unified-core/cohort.test.js
+const fs=require('node:fs'),path=require('node:path');
+const src=fs.readFileSync(path.join(__dirname,'Code.gs'),'utf8');
+function run(src){
+ const api=new Function(src+'\nreturn {cohort:cohortReport_,facts:analyticsFacts_,init:initial_,parse:webParse_,web:webPlan_};')();
+ let n=0;const ck=(x,m)=>{if(!x)throw Error(m);n++;};
+ const state={interactions:{},interactionVoids:{},activities:[],versions:{1:{campaign:'A'},2:{campaign:'A renamed',campaignIdentity:{id:'legacy-epoch:1',transition:'rename'}},3:{campaign:'A',campaignIdentity:{id:'campaign:3',transition:'start'}}}};
+ let i=0;
+ const row=(client,day,action,flags=[],actor='101',campaign='legacy-epoch:1',time='09:00:00')=>{const id='i'+(++i),r={id,actionKey:id,clientId:client,actor,campaignKey:campaign,campaignLabel:campaign==='campaign:3'?'A new':'A',at:day+'T'+time+'Z',day,facts:api.facts(action,flags)};state.interactions[id]=r;return r;};
+ const r=(client,d,flags,actor='101',campaign='legacy-epoch:1',time)=>row(client,d,'multi',flags,actor,campaign,time);
+ const window={from:'2026-12-01',to:'2026-12-09'},asOf='2026-12-09T12:00:00Z',get=(filter=window,at=asOf)=>api.cohort(state,filter,at);
+ ck(get().horizons[7].observed.rates.replied===null,'empty denominator');
+ row('old','2026-11-30','sent');r('old','2026-12-02',['reply']);
+ row('a','2026-12-01','sent');r('a','2026-12-02',['reply','interest']);r('a','2026-12-07',['booked']);r('a','2026-12-07',['booked']);
+ row('b','2026-12-01','sent');r('b','2026-12-02',['booked']);r('b','2026-12-03',['reply']);r('b','2026-12-04',['interest']);
+ row('c','2026-12-01','call_missed');r('c','2026-12-03',['reply','interest']);r('c','2026-12-09',['booked']);
+ row('d','2026-12-01','call_missed');r('d','2026-12-02',['interest']);
+ row('e','2026-12-01','sent');r('e','2026-12-08',['reply','interest','booked']);
+ row('f','2026-12-01','sent');r('f','2026-12-02',['reply']);row('f','2026-12-03','optout');r('f','2026-12-04',['interest','booked']);
+ row('g','2026-12-01','sent');state.activities.push({id:'g',actor:'101',kind:'first_sent',version:1,at:'2026-11-30T09:00:00Z',actionKey:'old'});
+ const voided=row('h','2026-12-01','sent');state.interactionVoids[voided.id]={at:'2026-12-02T09:00:00Z'};r('h','2026-12-03',['reply']);
+ row('a','2026-12-02','sent',[],'202','campaign:3');r('a','2026-12-03',['reply','interest','booked'],'202','campaign:3');
+ row('a','2026-12-02','sent',[],'202');r('a','2026-12-03',['reply'],'202');
+ let q=get(),v=q.horizons[7].observed;
+ ck(v.entered===7,'first entry per client campaign incl corrected entry');ck(q.quality.priorLegacyExcluded===1,'ambiguous legacy excluded');
+ ck(v.replied===6&&v.interest===4&&v.booked===3,'ordered funnel and horizon');ck(v.allBookings===4&&v.withoutInterest===1&&v.withoutOrderedPath===1,'direct booking separate');
+ ck(v.excludedAfterEntry===1,'terminal stays denominator');ck(q.horizons[7].mature.entered===5&&q.horizons[7].stillObserving===2,'maturity MSK day');
+ ck(q.horizons[30].mature.entered===0&&q.horizons[30].observed.booked===4,'30 day horizon');
+ ck(q.horizons[7].campaigns.length===2,'stable distinct campaign IDs');ck(q.horizons[7].byDay.reduce((s,d)=>s+d.observed.entered,0)===v.entered,'cohort dates partition');
+ const mine=get({...window,actor:'202'}).horizons[7].observed;ck(mine.entered===2&&mine.booked===1,'personal actor isolation');
+ const h=()=>get({...window,actor:'101'}).horizons[7].observed;ck(h().entered===6&&h().booked===2,'personal counts');
+ ck(v.rates.booked===v.booked/v.entered&&v.transitions.replyToInterest===v.interest/v.replied,'denominator semantics');
+ const same=r('z','2026-12-09',['reply','interest','booked']);ck(get().horizons[7].observed.booked===4,'same explicit multi-action can reach stages');
+ state.interactionVoids[same.id]={at:'2026-12-09T11:00:00Z'};ck(get().horizons[7].observed.booked===3,'void excluded');ck(get(window,'2026-12-09T10:00:00Z').horizons[7].observed.booked===4,'as-of correction');
+ r('future','2026-12-09',['reply','interest','booked'],'101','legacy-epoch:1','13:00:00');ck(get().horizons[7].observed.entered===7,'future event excluded');
+ row('blocked','2026-12-01','invalid');r('blocked','2026-12-02',['reply']);ck(get().horizons[7].observed.entered===7,'prior exclusion ineligible');
+ ck(!JSON.stringify(get()).includes('clientId'),'no raw client IDs');
+ const settings={mode:'DEMO',storage:'event_log_v1',daily_goal:'2',follow_days:'3',campaign:'Test',goal:'Feedback'},contacts=Array.from({length:6},(_,i)=>['demo-'+String(i+1).padStart(2,'0'),'Демо '+(i+1),'','new','',0,'']),scripts=['first','reply','follow','referral','clarify'].map(k=>[k,1,k+' {name}']);
+ const s=api.init(settings,contacts,scripts),staff=['101','202'],admins=['101'];let seq=0;
+ const go=(a,action,fields={},at=asOf)=>api.web({state:s},a,api.parse(JSON.stringify({protocol:'crm-demo-v1',initData:'fixture',requestId:(++seq).toString(16).padStart(32,'0'),action,...fields})),at,staff,admins,'b'.repeat(64),true,true);
+ const c=go('101','next',{},'2026-12-03T08:00:00Z').snapshot.card;
+ ck(go('101','sent',{contactId:c.id,rev:c.rev,channel:'tg'},'2026-12-03T08:00:00Z').ok,'real journal send');
+ const before=JSON.stringify(s),p=go('101','report',{scope:'team',period:'week'});
+ ck(p.ok&&!p.row&&p.report.funnel.horizons[7].observed.entered===1,'aggregate included');ck(JSON.stringify(s)===before,'no mutations');
+ ck(go('202','report',{scope:'team',period:'week'}).code==='FORBIDDEN','team permission');ck(go('202','report',{scope:'mine',period:'week'}).report.funnel.horizons[7].observed.entered===0,'scope');
+ return n;
+}
+if(require.main===module)console.log(JSON.stringify({passed:run(src)}));module.exports=run;

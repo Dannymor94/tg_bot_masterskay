@@ -1,0 +1,83 @@
+// node gas/unified-core/pages/workspace.test.js
+const api=require('./workspace.js');
+async function run(api){
+ let n=0;const ck=(v,m)=>{if(!v)throw Error(m);n++};
+ let calls=[],id=0,mode='ok',nextCard={id:'demo-02',rev:2,name:'Демо Анна',canRecord:true};
+ const card={id:'demo-01',rev:1,name:'Демо Мария',canRecord:true};
+ const snap=(c,count)=>({mode:'DEMO',card:c,progress:{count,quota:10},undoKey:'101:demo-01:1'});
+ const send=async q=>{calls.push(JSON.parse(JSON.stringify(q)));if(mode==='lost')throw Error('offline');if(mode==='stale')return {ok:false,code:'STALE',requestId:q.requestId};return {ok:true,requestId:q.requestId,snapshot:q.action==='home'?snap(null,0):q.action==='next'?snap(card,0):snap(nextCard,1),receipt:{id:q.requestId}}};
+ const c=api.createController(send,()=>String(++id).padStart(32,'0'),()=>{});
+ await c.act('home');ck(c.read().view==='home'&&calls.length===1,'home');
+ await c.act('next');ck(c.read().view==='card'&&c.read().snapshot.card.id===card.id,'card');
+ c.navigate('outcomes');c.setChannel('wa');c.select('talked');c.select('interest');c.select('feedback');c.select('feedback');c.edit('note','Test');
+ ck(calls.length===2&&c.read().draft.selected.length===2,'zero requests for selection/note');
+ c.setChannel('call');c.select('call_missed');ck(c.read().draft.selected.join(',')==='call_missed','exclusive missed');c.setChannel('wa');c.select('booked');c.select('not_now');ck(c.read().draft.selected.join(',')==='not_now','exclusive booking');
+ c.select('talked');mode='lost';const p=c.act('outcome');await c.act('outcome');await p;
+ ck(calls.length===3&&!!c.read().pending,'single in-flight, retry retained');const frozen=JSON.stringify(calls.at(-1));c.edit('note','Changed');c.select('interest');c.navigate('report');ck(c.read().draft.note==='Test'&&c.read().view==='outcomes','freeze pending');
+ mode='ok';await c.retry();ck(JSON.stringify(calls.at(-1))===frozen,'same request on retry');ck(c.read().view==='card'&&c.read().snapshot.card.id===nextCard.id&&!c.read().draft.note,'automatic next');
+ const count=calls.length;c.navigate('report');c.navigate('home');ck(calls.length===count,'local navigation');
+ c.navigate('card');c.navigate('outcomes');c.setChannel('tg');c.select('talked');c.edit('note','Draft');c.navigate('report');c.navigate('outcomes');ck(c.read().draft.note==='Draft','draft survives local nav');
+ mode='stale';await c.act('outcome');ck(c.read().stale&&c.read().draft.note==='Draft'&&!c.read().pending,'stale retains draft');
+ const k=calls.length;await c.act('sent');ck(calls.length===k,'stale blocks writes');mode='ok';await c.act('home');ck(!c.read().stale&&!c.read().draft.note,'explicit refresh');
+ await c.act('next');c.navigate('card');c.navigate('outcomes');c.setChannel('tg');c.select('talked');c.edit('note','Keep draft');c.back();ck(c.read().dirty&&c.read().view==='card','back keeps draft');const prev=calls.length;await c.act('sent');await c.act('skip');await c.act('next');await c.act('undo');ck(calls.length===prev,'draft blocks competing writes');c.navigate('outcomes');ck(c.read().draft.note==='Keep draft','reopen draft');c.reset();ck(!c.read().dirty&&!c.read().draft.note,'explicit reset');
+ c.navigate('card');c.setChannel('');const prev2=calls.length;await c.act('sent');ck(calls.length===prev2,'channel required');c.setChannel('call');await c.act('sent');ck(calls.length===prev2,'phone cannot be message');c.setChannel('tg');await c.act('sent');ck(calls.at(-1).channel==='tg','actual channel sent');ck(api.nextFont('normal')==='large'&&api.nextFont('xlarge')==='compact','font cycle');ck(api.fontSize({getItem:()=> 'invalid'})==='normal','invalid font fallback');
+ c.navigate('clients');ck(c.read().view==='clients'&&api.tabFor('clients','home')==='clients','clients tab local');const beforeNav=calls.length;c.navigate('card');ck(api.tabFor('card',c.read().origin)==='clients','card remembers origin');c.backToList();ck(c.read().view==='clients'&&calls.length===beforeNav,'back to origin without request');
+ const rows=[{name:'Демо Анна',done:true},{name:'Демо Мария',done:false}];
+ ck(api.visibleClients(rows,'АННА','all').length===1,'case insensitive search');ck(api.visibleClients(rows,'демо','open')[0].name==='Демо Мария','open filter');ck(api.visibleClients(rows,'демо','done')[0].name==='Демо Анна','done filter');ck(api.visibleClients(rows,'нет','all').length===0,'empty search');
+ ck(api.themePref({getItem:()=> 'dark'})==='dark','theme restored');ck(api.themePref({getItem:()=> 'bad'})==='system','invalid theme');ck(api.themePref({getItem(){throw Error()}})==='system','blocked storage');
+ const ws={dayWorkspace:{schema:1,activeId:'demo-02',rows:[{id:'demo-02',rev:1,canOpen:true,group:'active'},{id:'demo-03',rev:1,canOpen:true,group:'overdue'}]},card:{id:'demo-03'}};
+ ck(api.continueTarget(ws).kind==='open'&&api.continueTarget(ws).row.id==='demo-02','resume active not viewed card');
+ ck(api.continueTarget({...ws,card:{id:'demo-02'}}).kind==='card','active already loaded');
+ ck(api.continueTarget({...ws,dayWorkspace:{...ws.dayWorkspace,activeId:null}}).kind==='next','no active next');
+ ck(api.daySections(ws).map(x=>x.key).join(',')==='active,overdue','group order');
+ ck(api.dayRows({plan:[{status:'waiting',done:false}]} )[0].group==='waiting','legacy safe fallback');
+ const log=[],fixture={...card,canSend:true,history:[{day:'2026-12-09',label:'First'}],historyPage:{schema:1,offset:0,pageSize:20,total:21,hasNext:true}};
+ let ids=0,lost=false;
+ const hc=api.createController(async q=>{log.push({...q});if(lost)throw Error('offline');return {ok:true,requestId:q.requestId,snapshot:snap(q.action==='history'?{...fixture,history:[{day:'2026-12-08',label:'Older'}],historyPage:{...fixture.historyPage,offset:20,hasNext:false}}:fixture,0)}},()=>String(++ids).padStart(32,'0'),()=>{});
+ await hc.act('home');hc.navigate('card');hc.setChannel('wa');
+ ck(log.length===1&&hc.read().channel==='wa','local channel no request');
+ lost=true;await hc.act('history');const frozenHistory=JSON.stringify(log.at(-1));ck(hc.read().pending&&hc.read().channel==='wa','history retry keeps channel');
+ lost=false;await hc.retry();ck(JSON.stringify(log.at(-1))===frozenHistory&&hc.read().snapshot.card.history.length===2,'history appended once');
+ ck(hc.read().channel==='wa'&&hc.read().view==='card'&&hc.read().snapshot.progress.count===0,'read preserves channel and progress');
+ const hCount=log.length;await hc.act('history');ck(log.length===hCount,'no extra history request after last page');
+
+ const flow=[],scard={...card,canRecord:true,canSend:false,status:'waiting'},scap={structuredOutcomes:1};
+ let seq=0,fail=false,enabled=true;
+ const structured=api.createController(async q=>{flow.push(JSON.parse(JSON.stringify(q)));if(fail)throw Error('offline');return {ok:true,requestId:q.requestId,snapshot:{...snap(scard,0),capabilities:{structuredOutcomes:enabled?1:0}}}},()=>String(++seq).padStart(32,'0'),()=>{});
+ await structured.act('home');structured.navigate('card');structured.setChannel('tg');
+ await structured.act('sent');await structured.act('skip');ck(flow.length===1,'waiting cannot send or skip');
+ structured.navigate('outcomes');structured.tag('reasons','price');ck(!structured.read().draft.reasons.length,'ineligible reasons blocked');
+ structured.select('reply');structured.select('objection');structured.tag('reasons','price');structured.tag('needs','schedule');
+ ck(structured.read().draft.reasons[0]==='price'&&structured.read().draft.needs[0]==='schedule'&&flow.length===1,'tags local');
+ structured.select('objection');ck(!structured.read().draft.reasons.length&&structured.read().draft.needs.length===1,'prune only incompatible');
+ structured.setChannel('call');structured.select('call_missed');ck(!structured.read().draft.needs.length&&structured.read().draft.selected.join(',')==='call_missed','missed clears tags');
+ structured.setChannel('tg');structured.select('reply');structured.select('objection');structured.tag('reasons','schedule');structured.tag('needs','online');structured.edit('note','Synthetic');
+ structured.navigate('report');structured.navigate('outcomes');ck(structured.read().draft.reasons[0]==='schedule'&&structured.read().draft.note==='Synthetic','draft across tabs');
+ fail=true;await structured.act('outcome');const payload=JSON.stringify(flow.at(-1));structured.tag('needs','group');ck(structured.read().draft.needs.join(',')==='online'&&structured.read().pending,'frozen tags');
+ fail=false;await structured.retry();ck(JSON.stringify(flow.at(-1))===payload&&flow.at(-1).reasons[0]==='schedule'&&flow.at(-1).needs[0]==='online','single command exact retry');
+ ck(!structured.read().dirty&&!structured.read().draft.reasons.length,'cleared after success');
+ enabled=false;await structured.act('home');structured.navigate('outcomes');structured.select('reply');structured.select('objection');structured.tag('reasons','price');
+ ck(!structured.read().draft.selected.includes('reply')&&!structured.read().draft.reasons.length,'legacy capability guard');
+
+
+ const scheduled=[],schedCard={...card,status:'waiting',canSchedule:true,nextDueDay:'2026-12-10',followup:{goal:'reply',originalDue:'2026-12-08T21:00:00Z'}};
+ let schedSeq=0,schedMode='ok';
+ const sched=api.createController(async q=>{scheduled.push(JSON.parse(JSON.stringify(q)));if(schedMode==='lost')throw Error('offline');return {ok:true,requestId:q.requestId,snapshot:{...snap(schedCard,0),day:'2026-12-09',capabilities:{scheduling:1}},receipt:q.action==='schedule'?{id:schedMode==='wrong'?'wrong':q.requestId,action:'schedule',before:0,after:0}:null}},()=>String(++schedSeq).padStart(32,'0'),()=>{});
+ await sched.act('home');sched.navigate('card');sched.beginSchedule();
+ ck(sched.read().view==='schedule'&&sched.read().schedule.dueDay==='2026-12-10'&&sched.read().schedule.goal==='reply','existing task prefilled');
+ await sched.act('schedule');ck(scheduled.length===1,'same date and goal no save');
+ sched.editSchedule('dueDay','2026-02-30');await sched.act('schedule');ck(scheduled.length===1,'invalid date blocked');
+ sched.editSchedule('dueDay','2027-03-10');await sched.act('schedule');ck(scheduled.length===1,'beyond ninety days blocked');
+ sched.editSchedule('dueDay','2026-12-09');sched.editSchedule('goal','feedback');sched.navigate('report');sched.navigate('outcomes');ck(sched.read().view==='report'&&sched.read().schedule.goal==='feedback','schedule not overwritten by outcome');
+ await sched.act('next');await sched.act('home');ck(scheduled.length===1,'draft blocks competing work');
+ sched.navigate('schedule');schedMode='lost';await sched.act('schedule');const frozenSchedule=JSON.stringify(scheduled.at(-1));sched.editSchedule('goal','other');ck(sched.read().pending&&sched.read().schedule.goal==='feedback','frozen schedule after lost response');
+ schedMode='wrong';await sched.retry();ck(sched.read().pending&&sched.read().schedule,'mismatched receipt not success');
+ schedMode='ok';const success=await sched.retry();ck(JSON.stringify(scheduled.at(-1))===frozenSchedule&&success.savedSchedule.goal==='feedback'&&sched.read().view==='home'&&!sched.read().dirty,'exact retry and home');
+ sched.navigate('card');sched.beginSchedule();sched.cancelSchedule();ck(!sched.read().dirty&&sched.read().view==='card','cancel local');
+ ck(api.addDay('2026-12-31',1)==='2027-01-01'&&api.addDay('2026-02-30',1)==='','calendar safe');
+
+ ck(api.toggle(['talked'],'talked').length===0,'deselect');
+ return n;
+}
+if(require.main===module)run(api).then(n=>console.log(JSON.stringify({passed:n}))).catch(e=>{console.error(e);process.exitCode=1;});
+module.exports=run;

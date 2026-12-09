@@ -1,0 +1,52 @@
+// node gas/unified-core/insights.test.js
+const fs=require('node:fs'),path=require('node:path');
+const src=fs.readFileSync(path.join(__dirname,'Code.gs'),'utf8');
+function run(src){
+ const api=new Function(src+'\nreturn {init:initial_,parse:webParse_,web:webPlan_,period:analyticsPeriod_,insights:reportInsights_,cohort:cohortReport_,facts:analyticsFacts_};')();
+ let n=0;const ck=(x,m)=>{if(!x)throw Error(m);n++;};
+ const s={interactions:{},interactionVoids:{},activities:[],plans:{},versions:{1:{campaign:'A'},2:{campaign:'A'}}};
+ let i=0;
+ const r=(client,actor,day,channel,action,flags=[],reasons=[],needs=[],version=1,phase='first')=>{
+  const id='i'+(++i);s.interactions[id]={id,actionKey:id,clientId:client,actor,day,at:day+'T09:00:00Z',channel,action,schema:2,facts:api.facts(action,flags),reasons,needs,configVersion:version,scriptPhase:phase,campaignKey:'legacy-epoch:1',campaignLabel:'A',note:'SECRET note'};return id;
+ };
+ r('a','101','2026-12-01','wa','sent');r('a','101','2026-12-02','tg','multi',['reply','interest','feedback'],[],['schedule']);
+ r('a','101','2026-12-03','tg','multi',['booked','referral'],[],[],2,'follow');
+ r('b','101','2026-12-01','call','call_missed');r('b','101','2026-12-02','call','multi',['talked','objection'],['price','time'],['group']);
+ r('b','101','2026-12-03','call','multi',['objection'],['price'],['group']);
+ r('c','101','2026-12-01','unknown','sent');r('c','101','2026-12-02','unknown','multi',['not_now']);
+ r('d','202','2026-12-01','tg','sent');r('d','202','2026-12-02','tg','multi',['reply','objection'],['schedule'],['online']);
+ const voided=r('a','101','2026-12-04','wa','multi',['feedback','objection'],['format']);s.interactionVoids[voided]={at:'2026-12-04T10:00:00Z'};
+ r('x','101','2026-11-30','wa','sent');
+ const filter={from:'2026-12-01',to:'2026-12-09',actor:'101'},asOf='2026-12-09T12:00:00Z',get=f=>api.insights(s,f,api.period(s,f)),v=get(filter);
+ const by=k=>v.channels.find(x=>x.channel===k);
+ ck(v.total.interactions===8&&v.total.confirmed===3,'period total distinct');ck(by('wa').confirmed===1&&by('tg').confirmed===1&&by('call').confirmed===1&&by('unknown').confirmed===1,'actual channel and repeat client');
+ ck(by('call').attempts===2&&by('call').missed===1&&by('call').dialogue===1,'missed separated');
+ ck(by('tg').bookings===1&&by('wa').bookings===0,'outcome channel');
+ ck(v.quality.unknownChannelInteractions===2,'unknown channel not reassigned');
+ ck(v.scripts.length===2&&v.scripts.find(x=>x.version===2).bookings===1,'version and phase group');
+ ck(v.quality.sentTextVerified===false&&!JSON.stringify(v).includes('SECRET'),'no proof of exact script or notes');
+ ck(v.feedback.feedbackClients===1&&v.feedback.referralClients===1&&v.feedback.notNowClients===1&&v.feedback.missedCallAttempts===1,'independent feedback facts');
+ ck(v.reasons.eligibleClients===2&&v.reasons.knownClients===1&&v.reasons.unknownClients===1&&v.reasons.coverage===0.5,'reason coverage');
+ ck(v.reasons.byCode.price.clients===1&&v.reasons.byCode.price.rate===1&&v.reasons.byCode.time.rate===1,'multi tags distinct and nonexclusive');
+ ck(v.reasons.byCode.format.clients===0,'void correction excludes tag');
+ ck(v.needs.knownClients===2&&v.needs.byCode.group.clients===1,'need dedup');
+ ck(get({...filter,actor:'202'}).reasons.byCode.schedule.clients===1,'personal scope');ck(get({from:filter.from,to:filter.to}).total.confirmed===4,'team dedup');
+ const empty=get({...filter,actor:'999'});ck(empty.reasons.coverage===null&&empty.reasons.byCode.price.rate===null,'empty denominator');
+ const h=api.cohort(s,filter,asOf).horizons[7],ch=k=>h.firstChannels.find(a=>a.channel===k).observed;
+ ck(ch('wa').entered===1&&ch('wa').allBookings===1&&ch('tg').entered===0,'first-contact channel not outcome channel');
+ ck(ch('unknown').entered===1&&ch('call').entered===1,'unknown and first successful call');
+ ck(h.firstChannels.reduce((n,a)=>n+a.observed.entered,0)===h.observed.entered,'channel attribution partitions cohort');
+ ck(h.firstScripts.length===1&&h.firstScripts[0].version===1&&h.firstScripts[0].observed.allBookings===1,'first config attribution not outcome version');
+ ck(h.firstChannels.find(a=>a.channel==='wa').mature.entered===1,'mature channel cohort');
+ const settings={mode:'DEMO',storage:'event_log_v1',daily_goal:'2',follow_days:'3',campaign:'Test',goal:'Feedback'},contacts=Array.from({length:6},(_,i)=>['demo-'+String(i+1).padStart(2,'0'),'Демо '+(i+1),'','new','',0,'']),scripts=['first','reply','follow','referral','clarify'].map(k=>[k,1,k+' {name}']);
+ const live=api.init(settings,contacts,scripts),staff=['101','202'],admins=['101'];let seq=0;
+ const go=(a,action,fields={})=>api.web({state:live},a,api.parse(JSON.stringify({protocol:'crm-demo-v1',initData:'fixture',requestId:(++seq).toString(16).padStart(32,'0'),action,...fields})),asOf,staff,admins,'b'.repeat(64),true,true);
+ const c=go('101','next').snapshot.card;ck(go('101','sent',{contactId:c.id,rev:c.rev,channel:'tg'}).ok,'journal send');
+ const before=JSON.stringify(live),p=go('101','report',{scope:'team',period:'week'});
+ ck(p.ok&&!p.row&&p.report.insights.total.sent===1&&p.report.funnel.horizons[7].firstChannels.find(a=>a.channel==='tg').observed.entered===1,'one report integration');
+ ck(JSON.stringify(live)===before,'no mutations');
+ ck(go('202','report',{scope:'team',period:'week'}).code==='FORBIDDEN','team denied');
+ ck(go('202','report',{scope:'mine',period:'week'}).report.insights.total.sent===0,'personal isolation');
+ return n;
+}
+if(require.main===module)console.log(JSON.stringify({passed:run(src)}));module.exports=run;
