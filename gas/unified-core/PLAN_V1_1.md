@@ -15,8 +15,8 @@ Approved by owner 2026-12-09. Synthetic only, no production deployment. Baseline
 | AN-04 | IN_REVIEW | Actual channel activity and first-contact channel/config phase cohort attribution; no causal claims; CI/browser/HIGH review pending |
 | AN-05 | IN_REVIEW | Feedback/referral and objection/not-now counts, reason/need coverage with explicit unknown and multi-label; CI/browser/HIGH review pending |
 | AN-06 | IN_REVIEW | Custom 90-day MSK periods, campaign/channel/employee filters, admin aggregate CSV; synthetic checks; CI/browser/HIGH review pending |
-| ADM-01 | Pending | Stable campaign IDs, settings |
-| TG-01 | Pending | Integrated chat hub and explicit notification policy |
+| ADM-01 | IN_REVIEW | Explicit campaign rename/start, existing versioned goals/scripts, staff role view and staged editor-only allowlist; CI/HIGH review pending |
+| TG-01 | IN_REVIEW | Compact chat shortcuts, journaled personal opt-in/out, default-off daily digest with reservation and quiet window; live trigger/CI/HIGH review pending |
 | QA-01 | Pending | Required CI, independent HIGH review, browser/device and rollback |
 
 Main Python PLAN is unrelated to these owner-approved GAS tasks; track here to avoid miscounting formal tasks. No merges/deployments performed.

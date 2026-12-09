@@ -259,6 +259,7 @@ const AN_CHANNELS_=['wa','tg','max','call','other','unknown'];
 function analyticsEnabled_(){return PropertiesService.getScriptProperties().getProperty('CRM_ANALYTICS_V1_ENABLED')==='yes';}
 function analyticsCheckRow_(s,ops,key,actor,receipt){
   followCheckRow_(s,ops,actor,receipt);
+  for(const op of ops.filter(o=>o.type==='reminder_pref'))require_(key.startsWith('u:')&&actor==='tg:'+op.actor,'Reminder preference provenance mismatch');
   const interactions=ops.filter(o=>['interaction_v1','interaction_v2'].includes(o.type)).map(o=>o.record);
   const tagged=ops.filter(o=>o.type==='activity'&&o.record.analyticsIntent);
   const corrections=ops.filter(o=>o.type==='interaction_void_v1');
@@ -586,7 +587,7 @@ function initial_(settings,contacts,scripts) {
   const cfg={version:1,campaign:str_(settings.campaign),goal:str_(settings.goal),quota,followDays,
     paused:false,templates};
   require_(cfg.campaign.length>0&&cfg.campaign.length<=80&&cfg.goal.length>0&&cfg.goal.length<=240,'Invalid goal');
-  const state={cfg,versions:{1:copy_(cfg)},contacts:Object.create(null),pending:Object.create(null),
+  const state={cfg,versions:{1:copy_(cfg)},contacts:Object.create(null),pending:Object.create(null),reminderPrefs:Object.create(null),
     activities:[],seen:new Set(),plans:Object.create(null),undo:Object.create(null),webReceipts:Object.create(null),interactions:Object.create(null),interactionVoids:Object.create(null),followups:Object.create(null),followupEvents:Object.create(null),followupVoids:Object.create(null),followupByAction:Object.create(null)};
   contacts.forEach(r=>{
     const id=str_(r[0]),name=str_(r[1]);
@@ -622,6 +623,9 @@ function apply_(s,op) {
     require_(op.config.version===s.cfg.version+1,'Config revision conflict');
     analyticsValidateConfig_(s,op.config);
     s.cfg=copy_(op.config);s.versions[s.cfg.version]=copy_(s.cfg);
+  }else if(op.type==='reminder_pref'){
+    require_(typeof op.actor==='string'&&/^[1-9]\d{0,15}$/.test(op.actor)&&typeof op.enabled==='boolean'&&Object.keys(op).length===3,'Invalid reminder preference');
+    s.reminderPrefs[op.actor]=op.enabled;
   }else if(op.type==='pending'){
     if(op.value===null)delete s.pending[op.actor];else s.pending[op.actor]=op.value;
   }else throw new Error('Unknown journal operation');
@@ -961,9 +965,45 @@ function settings_(s,scripts){
   return inline_(scripts?'📝 Скрипты · версия '+c.version:'Цели · '+c.campaign+'\n'+c.goal+
     '\nПлан: '+c.quota+' касаний на сотрудника',rows);
 }
-function adminMenu_(){
+
+// ADM-01: staff allowlist changes are editor/operator-only, never a bot privilege.
+function staffChange_(cfg,change){
+ const valid=x=>Array.isArray(x)&&x.length>0&&x.length<=100&&new Set(x).size===x.length&&x.every(v=>typeof v==='string'&&/^[1-9]\d{0,15}$/.test(v)&&Number.isSafeInteger(Number(v)));
+ require_(change&&Object.keys(change).sort().join(',')==='admins,expectedAdmins,expectedStaff,staff'&&valid(change.staff)&&valid(change.admins)&&change.admins.every(x=>change.staff.includes(x)),'Invalid staff change');
+ const same=(a,b)=>Array.isArray(a)&&JSON.stringify([...a].sort())===JSON.stringify([...b].sort());
+ require_(same(cfg.staff,change.expectedStaff)&&same(cfg.admins,change.expectedAdmins),'Staff configuration changed');
+ return {CRM_STAFF_IDS:change.staff.join(','),CRM_ADMIN_IDS:change.admins.join(',')};
+}
+// Run only from authorized GAS editor with explicitly staged CRM_STAFF_CHANGE_JSON.
+function applyCRMStaffChange(){
+ const p=PropertiesService.getScriptProperties(),lock=LockService.getScriptLock();
+ require_(lock.tryLock(5000),'CRM busy');
+ try{
+   const raw=p.getProperty('CRM_STAFF_CHANGE_JSON');require_(raw&&raw.length<=8000,'No staged staff change');
+   const cfg=config_(),change=JSON.parse(raw),values=staffChange_(cfg,change);
+   p.setProperties(values,false);
+   const next=config_();require_(next.staff.join(',')===values.CRM_STAFF_IDS&&next.admins.join(',')===values.CRM_ADMIN_IDS,'Staff readback mismatch');
+   p.deleteProperty('CRM_STAFF_CHANGE_JSON');return {staff:next.staff.length,admins:next.admins.length};
+ }finally{lock.releaseLock();}
+}
+function campaignSettings_(s){
+ const c=analyticsCampaign_(s,s.cfg.version),rows=[
+   [btn_('Переименовать текущую','admin:campaign:rename:'+s.cfg.version)],
+   [btn_('Начать новую кампанию','admin:campaign:start:'+s.cfg.version)],
+   [btn_('Цели и сроки','admin:goals'),btn_('Назад','admin')]];
+ return inline_('Кампания · '+c.label+'\nID: '+c.key+'\nВерсия настроек: '+s.cfg.version+'\nПереименование сохраняет ID. Новая кампания получает отдельный ID; уже назначенные контакты остаются в прежней версии.',rows);
+}
+function staffSettings_(s,staff,admins){
+ const ids=[...new Set(staff)],active=new Set(ids);
+ const orphaned=Object.values(s.contacts).filter(c=>c.owner&&!active.has(c.owner)&&!['closed','invalid','optout'].includes(c.status)).length;
+ const rows=ids.slice(0,60).map(id=>id+' · '+(admins.includes(id)?'Администратор':'Сотрудник'));
+ return inline_('Сотрудники: '+ids.length+' · Администраторы: '+new Set(admins).size+'\n'+rows.join('\n')+(ids.length>60?'\nПоказаны первые 60.':'')+'\nОткрытые контакты без действующего сотрудника: '+orphaned+'\nДоступ изменяет владелец через GAS; контакты не переназначаются автоматически.',[[btn_('Назад','admin')]]);
+}
+
+function adminMenu_(analytics=false){
   return inline_('⚙ Управление\nНастраиваем процесс, не вмешиваясь в каждый разговор.',[
     [btn_('🎯 Цели и сроки','admin:goals','primary'),btn_('📝 Скрипты','admin:scripts')],
+    ...(analytics?[[btn_('Кампании','admin:campaigns'),btn_('Напоминания','admin:reminders')]]:[]),
     [btn_('🧭 Воронка','admin:funnel'),btn_('👥 Сотрудники','admin:staff')],
     [btn_('📁 База клиентов','admin:base'),btn_('📊 Отчёты','admin:reports')],
     [btn_('🔧 Диагностика','admin:diag')],[btn_('↩ К общению','home')]
@@ -981,12 +1021,62 @@ function chatDueContacts_(s,a,now){
  return mine_(s,a).filter(c=>c.status==='ready'||c.status==='waiting'&&c.due&&c.due<=now)
   .sort((x,y)=>String(x.due||now).localeCompare(String(y.due||now))||x.id.localeCompare(y.id));
 }
-function chatHub_(s,a,now,reset){
+
+// TG-01: one personal digest per MSK day, explicitly opted in, no client sends.
+function reminderPolicy_(p){
+ const raw=p.getProperty('CRM_REMINDER_HOUR_MSK');
+ return {enabled:p.getProperty('CRM_REMINDERS_ENABLED')==='yes'&&p.getProperty('CRM_ANALYTICS_V1_ENABLED')==='yes'&&p.getProperty('CRM_WEB_DEMO_ENABLED')==='yes'&&p.getProperty('CRM_CHAT_HUB_ENABLED')==='yes'&&typeof raw==='string'&&/^(9|1[0-8])$/.test(raw),hour:Number(raw)};
+}
+function reminderSettings_(s,a,policy){
+ const on=s.reminderPrefs[a]===true;
+ return inline_('Личные напоминания · '+(on?'включены':'выключены')+'\nОбщие отправки: '+(policy?.enabled?'разрешены, '+policy.hour+':00 МСК':'выключены владельцем')+'\nНе более одной сводки в день при наличии задач. Имена и телефоны не отправляются.',[[btn_(on?'Отключить':'Включить',on?'chat:reminders:off':'chat:reminders:on')],[btn_('Назад','home')]]);
+}
+function reminderDue_(s,a,now){
+ const today=day_(now);let due=0,overdue=0;
+ for(const c of mine_(s,a)){
+   if(['closed','invalid','optout'].includes(c.status))continue;
+   const date=s.followups[c.id]?.due||c.due||'',day=date?day_(date):'';
+   if(day&&day<=today){if(day<today)overdue++;else due++;}
+   else if(!date&&c.status==='ready')due++;
+ }
+ return {due,overdue};
+}
+// Called under shared lock. Reservation is written before network I/O.
+// Unknown delivery is never retried the same day. One recipient per invocation.
+function reminderDispatch_(s,cfg,p,now,send){
+ const policy=reminderPolicy_(p),day=day_(now),hour=new Date(Date.parse(now)+10800000).getUTCHours();
+ if(!policy.enabled||hour!==policy.hour||s.cfg.paused)return {status:'skipped'};
+ for(const a of [...new Set(cfg.staff)]){
+   if(s.reminderPrefs[a]!==true)continue;
+   const counts=reminderDue_(s,a,now);if(!counts.due&&!counts.overdue)continue;
+   const key='CRM_REMINDER_DAY_'+a,prior=p.getProperty(key);
+   if(prior){let old;try{old=JSON.parse(prior);}catch(_){continue;}if(!old||typeof old.day!=='string'||!followDay_(old.day)||old.day>=day)continue;}
+   p.setProperty(key,JSON.stringify({day,status:'reserved'}));
+   let status='unknown';
+   try{send(cfg,'sendMessage',{chat_id:a,text:'Мастерская · напоминание\nПора связаться сегодня: '+counts.due+'\nПросрочено: '+counts.overdue,reply_markup:{inline_keyboard:[[chatOpen_()],[btn_('Отключить напоминания','chat:reminders:off')]]},protect_content:true});status='confirmed';}catch(_){}
+   try{p.setProperty(key,JSON.stringify({day,status}));}catch(_){}
+   return {status};
+ }
+ return {status:'no_due'};
+}
+// Manual editor/owner-installed time trigger only; never installs or enables itself.
+function runCRMReminderDigest(){
+ const p=PropertiesService.getScriptProperties();
+ if(!reminderPolicy_(p).enabled)return {status:'disabled'};
+ const lock=LockService.getScriptLock();if(!lock.tryLock(1000))return {status:'busy'};
+ try{
+   if(!reminderPolicy_(p).enabled)return {status:'disabled'};
+   const cfg=config_(),s=loadCRM_(cfg).state;
+   return reminderDispatch_(s,cfg,p,new Date().toISOString(),(c,m,args)=>{assertTestBot_(c);return telegram_(c,m,args);});
+ }finally{lock.releaseLock();}
+}
+
+function chatHub_(s,a,now,reset,analytics=false){
  const d=day_(now),q=chatDueContacts_(s,a,now).length,v=stats_(s,d,a);
  const text='Мастерская · Сегодня\n'+progress_(s,a,d)+'\n\nПора связаться: '+q+' · Ответы: '+v.answers+
   '\n'+(q?'Есть разговоры, к которым пора вернуться.':'Один разговор за раз.')+
   '\n\nВ приложении — карточки, заметки и быстрый выбор результатов.';
- const r=inline_(text,[[chatOpen_()],[btn_('Пора связаться · '+q,'chat:due'),btn_('Отчёт','report')],[btn_('Резервный режим','legacy')]]);
+ const r=inline_(text,[[chatOpen_()],[btn_('Пора связаться · '+q,'chat:due'),btn_('Отчёт','report')],...(analytics?[[btn_('Дневной список','startday'),btn_('Найти клиента','search')],[btn_('Напоминания','chat:reminders')]]:[]),[btn_('Резервный режим','legacy')]]);
  if(reset)r.resetKeyboard=true;
  return r;
 }
@@ -1018,7 +1108,7 @@ function plan_(s,event,now,staff,admins){
     if(event.kind==='web'&&event.web.channel&&kind!=='note')record.actualChannel=event.web.channel;
     if(note)record.note=note;emit({type:'activity',record});
   }
-  function change(values){emit({type:'config',config:event.analyticsEnabled===true||s.cfg.campaignIdentity?analyticsConfig_(s,values):Object.assign(copy_(s.cfg),values,{version:s.cfg.version+1})});}
+  function change(values,mode){emit({type:'config',config:event.analyticsEnabled===true||s.cfg.campaignIdentity?analyticsConfig_(s,values,mode):Object.assign(copy_(s.cfg),values,{version:s.cfg.version+1})});}
   function current(){return mine_(s,a).find(c=>c.status==='claimed');}
   function isPaused(c){return s.cfg.paused&&c.phase==='first';}
   function ensureDay(){
@@ -1260,7 +1350,7 @@ function plan_(s,event,now,staff,admins){
   }
   let r;
   const priorPending=s.pending[a];
-  const isMenu=!!alias||adminCommand||input==='home';
+  const isMenu=!!alias||adminCommand||input==='home'||input==='/reminders'||input.startsWith('chat:reminders');
   if(!admin&&(adminCommand||(s.pending[a]&&s.pending[a].kind==='edit'))){clear();return {ops,response:menu_('Настройки доступны администратору.')};}
   if(event.kind==='message'&&!isMenu&&!['/start','/menu','/ping','Отмена'].includes(input)&&s.pending[a]){
     const x=s.pending[a];
@@ -1280,7 +1370,7 @@ function plan_(s,event,now,staff,admins){
     }else if(x.kind==='edit'){
       const k=x.field,max=k==='campaign'?80:k==='goal'?240:256;
       const scriptField=SCRIPTS.includes(k)||Object.prototype.hasOwnProperty.call(FOLLOW_CONTEXT,k.slice(7))&&k.startsWith('follow_');
-      if(x.version!==s.cfg.version){clear();r=stale();}
+      if(x.version!==s.cfg.version||x.campaignMode&&event.analyticsEnabled!==true){clear();r=stale();}
       else if(!input||input.length>max||(['quota','followDays'].includes(k)&&(!/^[1-9][0-9]?$/.test(input)||Number(input)>(k==='quota'?50:30)))||
         (scriptField&&input.split('{name}').join('X'.repeat(80)).length>256)){
         r=prompt_(k==='quota'?'Введите число 1–50.':k==='followDays'?'Введите число 1–30.':'Введите короткую фразу: до 256 символов после подстановки имени.');
@@ -1288,17 +1378,25 @@ function plan_(s,event,now,staff,admins){
         const values={};
         if(scriptField)values.templates=Object.assign({},s.cfg.templates,{[k]:input});
         else values[k]=['quota','followDays'].includes(k)?Number(input):input;
-        change(values);clear();r=settings_(s,scriptField);
+        if(k==='campaign'&&x.campaignMode==='rename'&&input===s.cfg.campaign){clear();r=campaignSettings_(s);r.text='Название не изменилось.\n\n'+r.text;return {ops,response:r};}
+        change(values,x.campaignMode);clear();r=x.campaignMode?campaignSettings_(s):settings_(s,scriptField);
         r.text='Сохранено. Новые клиенты используют новую версию.\n\n'+r.text;
       }
     }else{clear();r=stale();}
   }else{
     clear();
     if(input==='/start'||input==='home'||input==='/menu'){
-      if(event.compact===true)r=chatHub_(s,a,now,input==='/start'||input==='/menu');
+      if(event.compact===true)r=chatHub_(s,a,now,input==='/start'||input==='/menu',event.analyticsEnabled===true);
       else{r=menu_('🌿 Мастерская\n'+progress_(s,a,d)+'\nСегодня — возможности для хорошего разговора.');r.resetKeyboard=input==='/start'||input==='/menu';}
     }else if(input==='/legacy'||input==='legacy'){r=menu_('Резервный режим CRM. Чтобы вернуться к главному экрану, отправьте /menu.');}
     else if(input==='chat:due'&&event.compact===true)r=chatDue_(s,a,now);
+    else if(input==='/reminders'||input==='chat:reminders')r=reminderSettings_(s,a,event.reminderPolicy);
+    else if(event.kind==='callback'&&['chat:reminders:on','chat:reminders:off'].includes(input)){
+      const enabled=input.endsWith(':on');
+      if(enabled&&event.analyticsEnabled!==true)r=inline_('Напоминания ещё недоступны.',[[btn_('Назад','home')]]);
+      else{if((s.reminderPrefs[a]===true)!==enabled)emit({type:'reminder_pref',actor:a,enabled});r=reminderSettings_(s,a,event.reminderPolicy);}
+    }
+    else if(input==='admin:reminders')r=inline_('Напоминания · '+(event.reminderPolicy?.enabled?'разрешены, '+event.reminderPolicy.hour+':00 МСК':'выключены владельцем')+'\nПодписано сотрудников: '+staff.filter(id=>s.reminderPrefs[id]===true).length+'\nТриггер устанавливается только владельцем GAS. Пауза кампании останавливает сводки.',[[btn_('Назад','admin')]]);
     else if(input==='/ping')r=menu_('CRM-LITE GAS · связь работает');
     else if(input==='startday'){ensureDay();r=dayList_(s,a,d);}
     else if(event.kind==='callback'&&p[0]==='dp'){const off=Number(p[1]);ensureDay();r=Number.isInteger(off)&&off>=0&&off<roster_(s,a,d).ids.length?dayList_(s,a,d,off):dayList_(s,a,d);}
@@ -1315,12 +1413,16 @@ function plan_(s,event,now,staff,admins){
         list_(s,a,'',false,now,offset,filter):stale();
     }else if(input==='search'){pending({kind:'search'});r=prompt_('Введите ФИО, имя, номер телефона (от 3 цифр) или ID.');}
     else if(input==='report'){r=report_(s,d,staff,event.analyticsEnabled===true&&!admin?a:null);if(event.compact===true)r.markup.inline_keyboard.push([chatOpen_()],[btn_('Назад','home')]);}
-    else if(input==='/admin'||input==='admin')r=adminMenu_();
+    else if(input==='/admin'||input==='admin')r=adminMenu_(event.analyticsEnabled===true);
     else if(input==='admin:scripts')r=settings_(s,true);
     else if(input==='admin:goals')r=settings_(s,false);
+    else if(input==='admin:campaigns'&&event.analyticsEnabled===true)r=campaignSettings_(s);
+    else if(event.kind==='callback'&&p[0]==='admin'&&p[1]==='campaign'&&event.analyticsEnabled===true){
+      if(p.length!==4||!['rename','start'].includes(p[2])||Number(p[3])!==s.cfg.version)r=stale();
+      else{pending({kind:'edit',field:'campaign',version:s.cfg.version,campaignMode:p[2]});r=prompt_(p[2]==='rename'?'Введите новое название текущей кампании. ID останется прежним.':'Введите название новой кампании. Будет создан отдельный ID.');}
+    }
     else if(input==='admin:funnel')r=inline_('🧭 Воронка\n⚪ Новый → 🔵 Нужно написать → 🟡 Ждём ответа → 🟢 Есть ответ → ✅ Результат\n\nФразы меняются в разделе «Скрипты». Переходы фиксированы.',[[btn_('↩ Управление','admin')]]);
-    else if(input==='admin:staff')r=inline_('👥 Доступ\nСотрудников: '+staff.length+'\nАдминистраторов: '+admins.length+
-      '\nСписки CRM_STAFF_IDS и CRM_ADMIN_IDS меняются в свойствах скрипта.',[[btn_('↩ Управление','admin')]]);
+    else if(input==='admin:staff')r=staffSettings_(s,staff,admins);
     else if(input==='admin:base'){
       const counts=Object.values(s.contacts).reduce((m,c)=>(m[c.status]=(m[c.status]||0)+1,m),{});
       r=inline_('📁 База · DEMO\n'+Object.keys(counts).map(k=>STATUS[k]+': '+counts[k]).join('\n')+'\n\nПроверка импорта: функция inspectClientImport в редакторе GAS. Реальная база не подключена.',[[btn_('↩ Управление','admin')]]);
@@ -1388,7 +1490,10 @@ function plan_(s,event,now,staff,admins){
       }
       else if(k==='channels')r=channels_(c);
       else if(k.startsWith('ch_')&&Object.prototype.hasOwnProperty.call(CHANNELS,k.slice(3))){patch(c,{channel:CHANNELS[k.slice(3)]});r=card_(s,c,a,d,false);}
-      else if(k==='refresh'){patch(c,{version:s.cfg.version});r=card_(s,c,a,d,false);}
+      else if(k==='refresh'){
+        if(event.analyticsEnabled===true&&analyticsCampaign_(s,c.version).key!==analyticsCampaign_(s,s.cfg.version).key){r=card_(s,c,a,d,false);r.text+='\nКонтакт относится к другой кампании; версия сохранена.';}
+        else{patch(c,{version:s.cfg.version});r=card_(s,c,a,d,false);}
+      }
       else if(k==='wa'){
         r=card_(s,c,a,d,false);r.text+='\nВ демо используйте кнопки копирования. Боевой переход будет включён только для проверенных контактов.';
       }else if(k==='more'||k==='less')r=card_(s,c,a,d,k==='more');
@@ -1401,6 +1506,7 @@ function plan_(s,event,now,staff,admins){
     }else if(event.kind==='callback'&&p[0]==='e'){
       const k=p[2]||'';
       if(Number(p[1])!==s.cfg.version||(!Object.prototype.hasOwnProperty.call(FIELDS,k)&&!(k.startsWith('follow_')&&Object.prototype.hasOwnProperty.call(FOLLOW_CONTEXT,k.slice(7)))))r=stale();
+      else if(k==='campaign'&&event.analyticsEnabled===true)r=campaignSettings_(s);
       else{
         const value=SCRIPTS.includes(k)?s.cfg.templates[k]:k.startsWith('follow_')?(s.cfg.templates[k]||FOLLOW_CONTEXT[k.slice(7)]):s.cfg[k];
         pending({kind:'edit',field:k,version:s.cfg.version});
@@ -1446,12 +1552,13 @@ function doPost(e){
     e.postData.contents.length>65536)return ack_();
   let u;try{u=JSON.parse(e.postData.contents);}catch(_){return ack_();}
   const event=parseCRM_(u,cfg.staff);if(!event)return ack_();
-  event.compact=chatCompactEnabled_();event.analyticsEnabled=analyticsEnabled_();event.creditEnabled=creditEnabled_();
+  event.compact=chatCompactEnabled_();event.analyticsEnabled=analyticsEnabled_();event.creditEnabled=creditEnabled_();event.reminderPolicy=reminderPolicy_(PropertiesService.getScriptProperties());
   if(event.kind==='message'&&event.input==='/mini')return miniIssue_(cfg,event);
   const lock=LockService.getScriptLock();
   if(!lock.tryLock(5000))throw new Error('CRM busy');
   let history,row,response;
   try{
+    cfg=config_();if(!authorizedRequest_(e,cfg.secret)||!cfg.staff.includes(event.actor))return ack_();
     const loaded=loadCRM_(cfg),s=loaded.state;history=loaded.history;
     const id='u:'+event.id;
     if(s.seen.has(id)||rows_(loaded.spike,4).some(r=>String(r[0])===String(event.id)))return ack_();
@@ -2176,6 +2283,7 @@ function webCRM_(e,cfg){
    if(!a)return reply({ok:false,code:'AUTH'});
    lock=LockService.getScriptLock();locked=lock.tryLock(1500);
    if(!locked)return reply({ok:false,code:'BUSY'});
+   cfg=config_();if(webActor_(req.initData,Math.floor(Date.now()/1000),cfg.staff,c=>miniSign_(c,cfg.token))!==a)return reply({ok:false,code:'AUTH'});
    const loaded=loadCRM_(cfg),result=webPlan_(loaded,a,req,new Date().toISOString(),cfg.staff,cfg.admins,webDigest_(req.command),analyticsEnabled_(),creditEnabled_());
    if(result.row){loaded.history.appendRow(result.row);SpreadsheetApp.flush();}
    delete result.row;
