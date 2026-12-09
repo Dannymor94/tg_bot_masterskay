@@ -1368,7 +1368,8 @@ function sendWidgetSpike(){
     }
     const msg=telegram_(cfg,'sendWidget',{chat_id:Number(actor),html:wsHtml_(nonce),allow_queries:true,
       chat_data:JSON.stringify({nonce,status:'open',mask:null}),
-      caption:'Тест скорости · без записи в CRM. Для обычного режима используйте меню внизу чата.'});
+      caption:'Тест скорости · без записи в CRM. Для обычного режима используйте меню внизу чата.',
+      reply_markup:{inline_keyboard:[[btn_('Обычный режим','next')]]}});
     if(!msg||!Number.isSafeInteger(msg.message_id))throw Error('Missing widget message ID');
     p.setProperty('WS8_'+actor,JSON.stringify({actor,nonce,messageId:msg.message_id,expires:Date.now()+3600000,mask:null}));
   }finally{lock.releaseLock();}
@@ -1378,7 +1379,7 @@ function inspectWidgetSpike(){
   const cfg=config_(),p=PropertiesService.getScriptProperties();
   if(cfg.admins.length!==1)throw Error('Require one admin');
   const s=JSON.parse(p.getProperty('WS8_'+cfg.admins[0])||'null');
-  const r={enabled:wsEnabled_(),session:!!s,confirmed:!!s&&s.mask!==null,selected:s&&s.mask!==null?WS_LABELS.filter((_,i)=>s.mask&(1<<i)).length:0,rollbackAvailable:!!p.getProperty('WS8_WEBHOOK_BACKUP')};
+  const r={enabled:wsEnabled_(),session:!!s,confirmed:!!s&&s.mask!==null,selected:s&&s.mask!==null?WS_LABELS.filter((_,i)=>s.mask&(1<<i)).length:0,rollbackAvailable:!!p.getProperty('WS8_WEBHOOK_BACKUP'),recoveryRetained:!wsEnabled_()&&!!s&&s.mask!==null};
   console.log(JSON.stringify(r));return r;
 }
 function disableWidgetSpike(){
@@ -1393,7 +1394,15 @@ function disableWidgetSpike(){
     p.deleteProperty('CRM_WIDGET_SPIKE');
     if(!wsMatches_(info,snap,cfg))wsSetWebhook_(cfg,snap);
     if(!wsMatches_(telegram_(cfg,'getWebhookInfo'),snap,cfg))throw Error('Rollback not verified; backup retained');
-    cfg.admins.forEach(a=>p.deleteProperty('WS8_'+a));
+    // Finalize visible state best-effort; retain any unsynchronized committed record.
+    cfg.admins.forEach(a=>{
+      const key='WS8_'+a,s=JSON.parse(p.getProperty(key)||'null');
+      if(s&&s.mask!==null){
+        try{telegram_(cfg,'editMessageWidgetData',{chat_id:Number(a),message_id:s.messageId,chat_data:JSON.stringify(wsState_(s,'saved'))});}
+        catch(_){console.log('Widget state sync pending; recovery record retained');return;}
+      }
+      p.deleteProperty(key);
+    });
     p.deleteProperty('WS8_WEBHOOK_BACKUP');
   }finally{lock.releaseLock();}
 }

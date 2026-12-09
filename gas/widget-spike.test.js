@@ -20,6 +20,31 @@ async function run(src){
  const wa=new Function('PropertiesService',src+'\nreturn {snapshot:wsSnapshot_,matches:wsMatches_,desired:wsExperimentConfig_};')({getScriptProperties:()=>({getProperty:()=> 'https://script.google.com/macros/s/test/exec'})});
  const snap=wa.snapshot(info,cfg),desired=wa.desired(snap);check(wa.matches(info,snap,cfg),'snapshot matches');check(desired.allowed_updates.includes('shared_widget_query'),'both updates');check(!wa.matches({...info,max_connections:2},snap,cfg),'drift rejected');
  let refused=false;try{wa.snapshot({...info,has_custom_certificate:true},cfg)}catch(e){refused=true}check(refused,'custom certificate rejected');
+ // Transport simulation: actual Apps Script entry points, no live calls.
+ const props={CRM_TEST_BOT_TOKEN:'test',CRM_TEST_BOT_USERNAME:'test_bot',CRM_DEMO_SHEET_ID:'demo',CRM_WEBHOOK_SECRET:cfg.secret,CRM_STAFF_IDS:'101',CRM_ADMIN_IDS:'101',CRM_WEBAPP_URL:'https://script.google.com/macros/s/test/exec'};
+ const p={getProperty:k=>props[k]??null,setProperty:(k,v)=>{props[k]=v},deleteProperty:k=>{delete props[k]}};
+ let current={...info},fail=new Set(),locked=false,events=[],nextId=51;
+ const book={getSheetByName:n=>({getRange:(r)=>({getValue:()=>r==='A2'?'mode':'DEMO',getValues:()=>[['Update ID','Время UTC','Тип','Результат']]})})};
+ const runner=new Function('PropertiesService','SpreadsheetApp','LockService','UrlFetchApp','Utilities','HtmlService','console',src+'\nreturn {enable:enableWidgetSpike,send:sendWidgetSpike,handle:wsHandle_,disable:disableWidgetSpike,config:config_,inspect:inspectWidgetSpike};')(
+  {getScriptProperties:()=>p},{openById:()=>book},{getScriptLock:()=>({tryLock:()=>{if(locked)return false;locked=true;return true},releaseLock:()=>{locked=false}})},
+  {fetch:(url,opt)=>{const method=url.split('/').pop(),body=JSON.parse(opt.payload);events.push({method,body});let result=true,ok=!fail.has(method);if(ok){
+    if(method==='getMe')result={is_bot:true,username:'test_bot'};
+    if(method==='getWebhookInfo')result=current;
+    if(method==='setWebhook')current={...current,url:body.url,allowed_updates:body.allowed_updates,max_connections:body.max_connections};
+    if(method==='sendWidget')result={message_id:nextId++};
+   }return{getResponseCode:()=>ok?200:500,getContentText:()=>JSON.stringify({ok,result})}}},
+   {getUuid:()=> 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'},{createHtmlOutput:s=>s},{log:()=>{}});
+ runner.enable();check(props.CRM_WIDGET_SPIKE==='yes'&&current.allowed_updates.includes('widget_query'),'enable verified');
+ check(!!props.WS8_WEBHOOK_BACKUP,'baseline durable');
+ runner.send();const ses=JSON.parse(props.WS8_101);check(ses.mask===null&&events.at(-1).body.reply_markup.inline_keyboard[0][0].callback_data==='next','synthetic widget and fallback');
+ const q={id:'q',from:{id:101},chat:{id:101,type:'private'},message_id:ses.messageId,type:{type:'data'},data:'w8:'+ses.nonce+':21'};
+ fail.add('editMessageWidgetData');runner.handle(runner.config(),q);check(JSON.parse(props.WS8_101).mask===21,'commit persists despite sync failure');
+ check(events.at(-2).method==='answerWidgetQuery'&&JSON.parse(events.at(-2).body.data).status==='saved','answer before sync');
+ fail.delete('editMessageWidgetData');runner.handle(runner.config(),{...q,id:'q2',data:'w8:'+ses.nonce+':5'});check(JSON.parse(props.WS8_101).mask===21&&JSON.parse(events.at(-1).body.chat_data).mask===21,'conflict returns authoritative saved state');
+ fail.add('setWebhook');let rollbackFailed=false;try{runner.disable()}catch(e){rollbackFailed=true}
+ check(rollbackFailed&&!props.CRM_WIDGET_SPIKE&&!!props.WS8_WEBHOOK_BACKUP,'rollback failure fails closed and retains baseline');
+ fail.delete('setWebhook');fail.add('editMessageWidgetData');runner.disable();check(current.allowed_updates.join(',')===info.allowed_updates.join(',')&&!props.WS8_WEBHOOK_BACKUP,'rollback verified');
+ check(!!props.WS8_101&&runner.inspect().recoveryRetained,'unsynchronized recovery retained');
  return {crm:api.crm.passed,webhook:api.webhook.passed,widget:api.widget.passed,ui:passed,html:api.html};
 }
 if(require.main===module)run(src).then(r=>console.log(JSON.stringify({...r,html:undefined}))).catch(e=>{console.error(e);process.exitCode=1});
