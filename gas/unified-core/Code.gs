@@ -419,23 +419,26 @@ function analyticsPeriod_(s,filter){
     const [actor,day]=key.split(':');return day>=filter.from&&day<=filter.to&&(!filter.actor||filter.actor===actor)&&
       (!filter.campaignKey||!p.analytics||p.analytics.campaignKey===filter.campaignKey);
   });
-  const known=plans.filter(([,p])=>p.analytics?.schema===1),unknown=plans.length-known.length;
+  const known=plans.filter(([,p])=>[1,2].includes(p.analytics?.schema)),unknown=plans.length-known.length;
+  const allCampaignPlan=Object.entries(s.plans).some(([k,p])=>{const [a,d]=k.split(':');return p.analytics?.schema===2&&d>=filter.from&&d<=filter.to&&(!filter.actor||a===filter.actor);});
+  const mixedBasis=known.some(([,p])=>p.analytics.schema===1)&&known.some(([,p])=>p.analytics.schema===2);
+  const noQuota=!!filter.channel||!!filter.campaignKey&&allCampaignPlan;
   const knownKeys=new Map(known);
   const unmatched=new Set(rows.filter(r=>r.facts.confirmedContact&&
-    knownKeys.get(r.actor+':'+r.day)?.analytics.campaignKey!==r.campaignKey)
+    (()=>{const p=knownKeys.get(r.actor+':'+r.day);return !p||p.analytics.schema===1&&p.analytics.campaignKey!==r.campaignKey;})())
     .map(r=>r.actor+':'+r.day+':'+r.clientId)).size;
   let quota=0,achieved=0;
-  if(!filter.channel)for(const [key,p] of known){
+  if(!noQuota)for(const [key,p] of known){
     const [actor,day]=key.split(':');quota+=p.quota;
-    const ids=new Set(rows.filter(r=>r.actor===actor&&r.day===day&&r.campaignKey===p.analytics.campaignKey&&r.facts.confirmedContact).map(r=>r.clientId));
+    const ids=new Set(rows.filter(r=>r.actor===actor&&r.day===day&&(p.analytics.schema===2||r.campaignKey===p.analytics.campaignKey)&&r.facts.confirmedContact).map(r=>r.clientId));
     achieved+=Math.min(p.quota,ids.size);
   }
   return {schema:1,period:{from:filter.from,to:filter.to,timezone:'Europe/Moscow'},interactions:rows.length,
     attempts:count(r=>r.facts.attempt),messagesSent:count(r=>r.facts.sent),confirmedClients:metric('confirmedContact'),
     attemptedClients:metric('attempt'),repliedClients:metric('reply'),interestClients:metric('interest'),
     feedbackClients:metric('feedback'),bookingReportedClients:metric('bookingReported'),missedCallAttempts:count(r=>r.facts.missedCall),
-    channels,taxonomy:analyticsTaxonomy_(rows),plan:filter.channel?null:{quota,achieved,knownPersonDays:known.length,unknownPersonDays:unknown,
-      unmatchedConfirmedPersonDays:unmatched,rate:quota&&unknown===0&&legacy.length===0&&unmatched===0?achieved/quota:null},
+    channels,taxonomy:analyticsTaxonomy_(rows),plan:noQuota?null:{quota,achieved,knownPersonDays:known.length,unknownPersonDays:unknown,
+      basis:mixedBasis?'mixed':allCampaignPlan?'person_day':'campaign_epoch',unmatchedConfirmedPersonDays:unmatched,rate:quota&&!mixedBasis&&unknown===0&&legacy.length===0&&unmatched===0?achieved/quota:null},
     quality:{legacyActivityRows:filter.campaignKey||filter.channel?null:legacy.length,
       legacyClients:filter.campaignKey||filter.channel?null:new Set(legacy.map(r=>r.id)).size,
       unknownChannelInteractions:count(r=>r.channel==='unknown'),manualInteractions:rows.length,
@@ -600,7 +603,8 @@ function apply_(s,op) {
     require_(op.patch.rev===s.contacts[op.id].rev+1,'Contact revision conflict');
     Object.assign(s.contacts[op.id],op.patch);
   }else if(op.type==='plan'){require_(Array.isArray(op.plan.ids)&&!s.plans[op.key],'Duplicate day plan');
-    if(op.plan.analytics){const a=op.plan.analytics;require_(a.schema===1&&a.configVersion===s.cfg.version&&a.campaignKey===analyticsCampaign_(s,a.configVersion).key&&op.plan.quota===s.cfg.quota,'Invalid analytics plan metadata');}
+    if(op.plan.analytics){const a=op.plan.analytics;require_([1,2].includes(a.schema)&&a.configVersion===s.cfg.version&&
+      (a.schema===1?a.campaignKey===analyticsCampaign_(s,a.configVersion).key:a.scope==='person_day'&&!Object.prototype.hasOwnProperty.call(a,'campaignKey'))&&op.plan.quota===s.cfg.quota,'Invalid analytics plan metadata');}
     s.plans[op.key]=copy_(op.plan);}
   else if(op.type==='plan_extend'){
     const p=s.plans[op.key];require_(p&&s.contacts[op.id]&&!p.ids.includes(op.id),'Invalid plan extension');
@@ -710,7 +714,28 @@ function matches_(c,q){
   return !!key&&key.split(' ').every(t=>combined.includes(t));
 }
 function contactScope_(s,a){return Object.values(s.contacts).filter(c=>c.owner===a||c.status==='new');}
+// AN-01 increment 4: operational plan credit uses explicit confirmed facts.
+// A person-day target is across campaigns; a campaign-filtered report has no quota rate.
+function creditEnabled_(){return PropertiesService.getScriptProperties().getProperty('CRM_PLAN_CREDIT_V2_ENABLED')==='yes';}
+function creditPlan_(s,a,d){return s.plans[a+':'+d]?.analytics?.schema===2;}
+function creditTeam_(s,d){return Object.entries(s.plans).some(([k,p])=>k.endsWith(':'+d)&&p.analytics?.schema===2);}
+function explicitRows_(s,d,a){return Object.values(s.interactions).filter(r=>r.day===d&&(!a||r.actor===a)&&!s.interactionVoids[r.id]);}
+function explicitTouched_(s,a,d){return new Set(explicitRows_(s,d,a).filter(r=>r.facts.confirmedContact).map(r=>r.clientId));}
+function creditQuality_(s,a,d){
+  const mapped=new Set(Object.values(s.interactions).map(r=>r.actionKey));
+  const legacy=s.activities.filter(r=>r.day===d&&(!a||r.actor===a)&&r.kind!=='note'&&!mapped.has(r.actionKey));
+  return {basis:a?(creditPlan_(s,a,d)?'confirmed':'legacy'):(creditTeam_(s,d)?'confirmed':'legacy'),
+    legacyActivityRows:legacy.length};
+}
+function explicitStats_(s,d,a){
+  const rows=explicitRows_(s,d,a),n=p=>new Set(rows.filter(p).map(r=>r.clientId)).size;
+  return {sent:n(r=>r.facts.confirmedContact&&r.scriptPhase==='first'),follow:n(r=>r.facts.confirmedContact&&r.scriptPhase!=='first'),
+    answers:n(r=>r.facts.reply),interest:n(r=>r.facts.interest),feedback:n(r=>r.facts.feedback),referral:n(r=>r.facts.referral),
+    closed:n(r=>r.facts.closed||r.facts.bookingReported),optout:n(r=>r.facts.optout),booked:n(r=>r.facts.bookingReported),missed:n(r=>r.facts.missedCall)};
+}
+
 function stats_(s,d,actor){
+  if(actor?creditPlan_(s,actor,d):creditTeam_(s,d))return explicitStats_(s,d,actor);
   const a=s.activities.filter(r=>r.day===d&&(!actor||r.actor===actor));
   const n=k=>new Set(a.filter(r=>k.includes(r.kind)).map(r=>r.id)).size;
   return {sent:n(['first_sent']),follow:n(['follow_sent']),answers:n(['reply','interest','feedback','referral','objection','talked','booked']),
@@ -719,6 +744,7 @@ function stats_(s,d,actor){
 function mine_(s,a){return Object.values(s.contacts).filter(c=>c.owner===a);}
 function roster_(s,a,d){return s.plans[a+':'+d]||null;}
 function touched_(s,a,d){
+  if(creditPlan_(s,a,d))return explicitTouched_(s,a,d);
   return new Set(s.activities.filter(x=>x.actor===a&&x.day===d&&['first_sent','follow_sent','talked'].includes(x.kind)).map(x=>x.id));
 }
 function progress_(s,a,d){
@@ -727,7 +753,8 @@ function progress_(s,a,d){
   const fill=Math.min(10,Math.floor(n*10/q));
   return '🌿 Сегодня · '+n+'/'+q+'\n'+'🟩'.repeat(fill)+'⬜'.repeat(10-fill)+
     (n>=q?'\nНа сегодня достаточно. Даже заботе нужен отдых.':'')+
-    (s.cfg.paused?'\nНовые клиенты на паузе':'');
+    (s.cfg.paused?'\nНовые клиенты на паузе':'')+
+    (creditPlan_(s,a,d)?(creditQuality_(s,a,d).legacyActivityRows?'\nЕсть старые отметки вне подтверждённого счёта.':''):'\nПрежняя методика учёта');
 }
 function mission_(s,a,d,detail){
   const v=stats_(s,d,a),p=roster_(s,a,d);
@@ -751,6 +778,10 @@ function dayList_(s,a,d,offset=0){
     '\n\nПо одному, без суеты.',rows);
 }
 function channelStats_(s,d,actor){
+ if(actor?creditPlan_(s,actor,d):creditTeam_(s,d)){
+   const rs=explicitRows_(s,d,actor);
+   return Object.fromEntries(AN_CHANNELS_.map(k=>[k,new Set(rs.filter(r=>r.channel===k&&(r.facts.attempt||r.facts.confirmedContact)).map(r=>r.clientId)).size]));
+ }
  const keys=Object.keys(CHANNELS).concat('unknown'),sets=Object.fromEntries(keys.map(k=>[k,new Set()]));
  const kinds=['first_sent','follow_sent','reply','talked','interest','feedback','objection','booked','referral','not_now','call_missed'];
  s.activities.filter(x=>x.day===d&&(!actor||x.actor===actor)&&kinds.includes(x.kind)).forEach(x=>{
@@ -761,10 +792,10 @@ function channelStats_(s,d,actor){
 function report_(s,d,staff){
   const v=stats_(s,d,null),lines=staff.map(id=>{
     const x=stats_(s,d,id);const p=roster_(s,id,d),n=touched_(s,id,d).size;
-    return id+': '+n+'/'+(p?p.quota:s.cfg.quota)+' · ответы '+x.answers+
+    return id+': '+(p?n+'/'+p.quota:'план не сформирован')+(creditPlan_(s,id,d)?'':' (прежний учёт)')+' · ответы '+x.answers+
       ' · интерес '+x.interest+' · отзывы '+x.feedback;
   });
-  return inline_('Отчёт · '+d+' (МСК)\n\nПервичные касания: '+v.sent+'\nПродолжения: '+v.follow+
+  return inline_('Отчёт · '+d+' (МСК)'+(creditTeam_(s,d)?'\nПодтверждённые взаимодействия; старые отметки не включены.':'\nПрежняя методика учёта')+'\n\nПервичные касания: '+v.sent+'\nПродолжения: '+v.follow+
     '\nОтветили: '+v.answers+'\nИнтерес: '+v.interest+'\nОтзывы: '+v.feedback+'\nРекомендации: '+v.referral+
     '\nЗаписались: '+v.booked+'\nНе дозвонились: '+v.missed+'\nЗавершено: '+v.closed+'\nНе беспокоить: '+v.optout+'\n\nПо сотрудникам:\n'+lines.join('\n')+
     '\n\nКаналы · уникальные клиенты, включая попытки:\n'+Object.entries(channelStats_(s,d,null)).map(([k,n])=>(CHANNELS[k]||'Не указан')+': '+n).join('\n')+'\nОдин клиент может быть в нескольких каналах.\n\nКасания отмечены вручную. План зафиксирован на день.',[[btn_('Обновить','report')]]);
@@ -964,6 +995,10 @@ function chatDue_(s,a,now){
 
 function plan_(s,event,now,staff,admins){
   const a=event.actor,d=day_(now),ops=[],raw=event.input,alias=event.kind==='message'?menuCommand_(raw):null,input=alias||raw,p=input.split(':');
+  // Once a v2 plan exists, explicit fact tracking remains mandatory for that person-day
+  // even when new-plan creation is disabled. Never silently switch its counting rule.
+  const credit=creditPlan_(s,a,d)||(!roster_(s,a,d)&&event.analyticsEnabled===true&&event.creditEnabled===true);
+  if(creditPlan_(s,a,d))event={...event,analyticsEnabled:true};
   const admin=(admins||[]).includes(a);
   const adminCommand=input==='/admin'||input==='admin'||p[0]==='admin'||
     ['e','v','pause'].includes(p[0])||input==='versions';
@@ -986,7 +1021,7 @@ function plan_(s,event,now,staff,admins){
   function ensureDay(){
     const key=a+':'+d;
     if(s.plans[key])return s.plans[key];
-    const q=s.cfg.quota,touched=touched_(s,a,d);
+    const q=s.cfg.quota,touched=credit?explicitTouched_(s,a,d):touched_(s,a,d);
     const mine=mine_(s,a).filter(c=>!['invalid','optout'].includes(c.status));
     const eligible=c=>c.status==='claimed'||c.status==='queued'||c.status==='ready'||
       (c.status==='waiting'&&c.due&&c.due<=now);
@@ -999,7 +1034,8 @@ function plan_(s,event,now,staff,admins){
     });
     const campaign=analyticsCampaign_(s,s.cfg.version);
     const plan={quota:q,ids:chosen.map(c=>c.id)};
-    if(event.analyticsEnabled===true)plan.analytics={schema:1,campaignKey:campaign.key,configVersion:s.cfg.version};
+    if(credit)plan.analytics={schema:2,scope:'person_day',configVersion:s.cfg.version};
+    else if(event.analyticsEnabled===true)plan.analytics={schema:1,campaignKey:campaign.key,configVersion:s.cfg.version};
     emit({type:'plan',key,plan});return s.plans[key];
   }
   function claim(c){
@@ -1010,14 +1046,15 @@ function plan_(s,event,now,staff,admins){
     const p=ensureDay();
     if(!p.ids.includes(c.id))emit({type:'plan_extend',key:a+':'+d,id:c.id});
   }
+  let advanceExclude=null;
   function next(){
     const plan=ensureDay(),t=touched_(s,a,d);
-    const active=current();if(active&&!isPaused(active))return card_(s,active,a,d,false);
+    const active=current();if(active&&!isPaused(active)&&active.id!==advanceExclude)return card_(s,active,a,d,false);
     if(active)patch(active,{status:'queued'});
     const skipped=new Set(s.activities.filter(x=>x.actor===a&&x.day===d&&x.kind==='skip').map(x=>x.id));
-    const candidates=plan.ids.map(id=>s.contacts[id]).filter(c=>c.owner===a&&!isPaused(c)&&!t.has(c.id)&&!skipped.has(c.id)&&
+    const candidates=plan.ids.map(id=>s.contacts[id]).filter(c=>c.owner===a&&c.id!==advanceExclude&&!isPaused(c)&&!t.has(c.id)&&!skipped.has(c.id)&&
       (['queued','ready'].includes(c.status)||(c.status==='waiting'&&c.due&&c.due<=now)));
-    const urgent=mine_(s,a).filter(c=>c.phase!=='first'&&!skipped.has(c.id)&&(event.kind!=='web'||!t.has(c.id))&&
+    const urgent=mine_(s,a).filter(c=>c.phase!=='first'&&c.id!==advanceExclude&&!skipped.has(c.id)&&(event.kind!=='web'||!t.has(c.id))&&
       (c.status==='ready'||(c.status==='waiting'&&c.due&&c.due<=now)));
     urgent.sort((x,y)=>STAGES[stage_(s,x)].rank-STAGES[stage_(s,y)].rank||x.due.localeCompare(y.due));
     if(urgent.length){extendPlan(urgent[0]);return claim(urgent[0]);}
@@ -1040,6 +1077,7 @@ function plan_(s,event,now,staff,admins){
   function own(id,rev){
     const c=s.contacts[id];return c&&c.owner===a&&c.rev===Number(rev)&&!['optout','invalid'].includes(c.status)?c:null;
   }
+  function afterActionView(kind,c){return credit?{deferredView:kind,text:''}:kind==='next'?next():card_(s,c,a,d,false);}
   function actionCore(c,k,draft){
     if(k==='multi'){
       const selected=draft.selected;
@@ -1063,7 +1101,7 @@ function plan_(s,event,now,staff,admins){
         else if(primary==='not_now')patch(c,{status:'waiting',phase:'follow',due:due_(now,30)});
         else patch(c,{status:'ready',phase:primary==='feedback'?'referral':primary==='objection'?'clarify':'reply',due:now});
       }
-      const result=c.status==='ready'&&(event.kind!=='web'||event.web.stay)?card_(s,c,a,d,false):next();
+      const result=c.status==='ready'&&(event.kind!=='web'||event.web.stay)?afterActionView('card',c):afterActionView('next',c);
       result.text='✅ '+c.firstName+' · результаты сохранены: '+selected.map(x=>OUTCOME_LABELS[x]).join(', ')+'.\n\n'+result.text;
       result.callbackNotice='Результаты сохранены';return result;
     }
@@ -1074,18 +1112,18 @@ function plan_(s,event,now,staff,admins){
         extendPlan(c);
         activity(c,'first_sent');patch(c,{status:'waiting',phase:'follow',due:due_(now,s.versions[c.version].followDays)});
       }else{activity(c,'follow_sent');patch(c,{status:'waiting',phase:'follow',due:due_(now,s.versions[c.version].followDays)});}
-      const result=next();
+      const result=afterActionView('next',c);
       result.text='✅ '+c.firstName+' · касание сохранено.\n\n'+result.text;
       result.callbackNotice='Касание сохранено';
       return result;
     }
     if(k==='skip'){
       if(!['claimed','ready','waiting','queued'].includes(c.status))return stale();
-      activity(c,k);patch(c,{status:'waiting',due:due_(now,1)});return next();
+      activity(c,k);patch(c,{status:'waiting',due:due_(now,1)});return afterActionView('next',c);
     }
     if(k==='call_missed'){
       if(!['claimed','ready','waiting'].includes(c.status))return stale();
-      activity(c,k);patch(c,{status:'waiting',due:due_(now,1)});return next();
+      activity(c,k);patch(c,{status:'waiting',due:due_(now,1)});return afterActionView('next',c);
     }
     if(['reply','interest','feedback','referral','objection','talked','booked','not_now'].includes(k)){
       if(!['claimed','ready','waiting','closed'].includes(c.status))return stale();
@@ -1098,14 +1136,14 @@ function plan_(s,event,now,staff,admins){
         extendPlan(c);activity(c,'follow_sent');
       }
       activity(c,k);
-      if(k==='booked'){patch(c,{status:'closed',phase:'reply',due:''});return next();}
-      if(k==='not_now'){patch(c,{status:'waiting',phase:'follow',due:due_(now,30)});return next();}
-      if(k==='referral'){patch(c,{status:'closed',phase:'reply',due:''});return next();}
+      if(k==='booked'){patch(c,{status:'closed',phase:'reply',due:''});return afterActionView('next',c);}
+      if(k==='not_now'){patch(c,{status:'waiting',phase:'follow',due:due_(now,30)});return afterActionView('next',c);}
+      if(k==='referral'){patch(c,{status:'closed',phase:'reply',due:''});return afterActionView('next',c);}
       patch(c,{status:'ready',phase:k==='feedback'?'referral':k==='objection'?'clarify':'reply',due:now});
-      return card_(s,c,a,d,false);
+      return afterActionView('card',c);
     }
     if(['closed','invalid','optout'].includes(k)){
-      activity(c,k);patch(c,{status:k,due:''});return next();
+      activity(c,k);patch(c,{status:k,due:''});return afterActionView('next',c);
     }
     return stale();
   }
@@ -1115,11 +1153,12 @@ function plan_(s,event,now,staff,admins){
     actionKey=a+':'+c.id+':'+c.rev;
     if(event.analyticsEnabled===true&&AN_ACTIONS_.includes(k))analyticsIntent={action:k,source:event.kind==='web'?'miniapp':'chat',phase:before.phase,selected:k==='multi'?AN_OUTCOMES_.filter(x=>draft.selected.includes(x)):[],taxonomyVersion:1,
       reasons:event.kind==='web'&&k==='multi'?(event.web.reasons||[]):[],needs:event.kind==='web'&&k==='multi'?(event.web.needs||[]):[]};
-    const result=actionCore(c,k,draft);
+    let result=actionCore(c,k,draft);
     const count=ops.slice(start).filter(op=>op.type==='activity'&&op.record.actionKey===actionKey).length;
     if(count&&analyticsIntent){
       const records=ops.slice(start).filter(op=>op.type==='activity'&&op.record.actionKey===actionKey).map(op=>op.record);
       emit({type:'interaction_v2',record:analyticsMake_(s,event,before,c,k,k==='multi'?draft.selected:[],records,now,actionKey)});
+      if(credit&&s.interactions['i:'+actionKey].facts.confirmedContact)extendPlan(c);
     }
     if(count){
       // Use the business transition, not a subsequent navigation patch which may clear contact.due.
@@ -1131,6 +1170,13 @@ function plan_(s,event,now,staff,admins){
           business.patch.due||'',outcome.phase==='reply'?'reply':outcome.phase==='referral'?'feedback':'follow',now,event.analyticsEnabled===true,actionKey);
         if(r){business.followupExpected=r.id;emit({type:'followup_v1',record:r});}
       }
+    }
+    if(result.deferredView){
+      const prefix=result.text,notice=result.callbackNotice,kind=result.deferredView;
+      advanceExclude=c.id;
+      result=kind==='next'?next():card_(s,c,a,d,false);
+      advanceExclude=null;
+      result.text=prefix+result.text;if(notice)result.callbackNotice=notice;
     }
     if(count&&reversible.includes(k)){
       emit({type:'undo_set',actor:a,value:{key:actionKey,id:c.id,before,rev:c.rev,count,at:now}});
@@ -1386,7 +1432,7 @@ function doPost(e){
     e.postData.contents.length>65536)return ack_();
   let u;try{u=JSON.parse(e.postData.contents);}catch(_){return ack_();}
   const event=parseCRM_(u,cfg.staff);if(!event)return ack_();
-  event.compact=chatCompactEnabled_();event.analyticsEnabled=analyticsEnabled_();
+  event.compact=chatCompactEnabled_();event.analyticsEnabled=analyticsEnabled_();event.creditEnabled=creditEnabled_();
   if(event.kind==='message'&&event.input==='/mini')return miniIssue_(cfg,event);
   const lock=LockService.getScriptLock();
   if(!lock.tryLock(5000))throw new Error('CRM busy');
@@ -1788,14 +1834,16 @@ function webSnapshot_(s,a,now,cardId){
  }
  const u=s.undo[a],uc=u&&s.contacts[u.id];
  return {mode:'DEMO',day:d,goal:s.cfg.goal,paused:s.cfg.paused,
-   progress:{count:touched_(s,a,d).size,quota:p?p.quota:s.cfg.quota},
+   progress:{count:touched_(s,a,d).size,quota:p?p.quota:s.cfg.quota,basis:creditQuality_(s,a,d).basis,legacyActivityRows:creditQuality_(s,a,d).legacyActivityRows,planCreated:!!p,
+     creditedSlots:p?Math.min(p.quota,touched_(s,a,d).size):null,
+     quotaRate:p&&creditPlan_(s,a,d)&&!creditQuality_(s,a,d).legacyActivityRows?Math.min(p.quota,touched_(s,a,d).size)/p.quota:null},
    planCreated:!!p,plan:(p?p.ids:[]).map(id=>s.contacts[id]).filter(c=>c&&c.owner===a).map(c=>({id:c.id,rev:c.rev,name:c.fullName,stage:STAGES[stage_(s,c)].label,status:c.status,due:c.due,done:touched_(s,a,d).has(c.id),canOpen:!['optout','invalid'].includes(c.status)})),
    followupSummary:followReport_(s,{from:d,to:d,actor:a},now).backlog,
    due:mine.filter(x=>x.status==='ready'||x.status==='waiting'&&x.due&&x.due<=now).length,
    report:{sent:v.sent,follow:v.follow,answers:v.answers,interest:v.interest,feedback:v.feedback,booked:v.booked,missed:v.missed,channels:channelStats_(s,d,a)},
    card,undoKey:u&&uc&&uc.owner===a&&uc.rev===u.rev&&Date.parse(now)-Date.parse(u.at)>=0&&Date.parse(now)-Date.parse(u.at)<=600000&&!['optout','invalid'].includes(uc.status)?u.key:null};
 }
-function webPlan_(loaded,a,request,now,staff,admins,digest,analyticsEnabled=false){
+function webPlan_(loaded,a,request,now,staff,admins,digest,analyticsEnabled=false,creditEnabled=false){
  const s=loaded.state,w=request.command,key='m:'+a+':'+request.requestId;
  if(s.seen.has(key)){
    const r=s.webReceipts[key];
@@ -1810,8 +1858,9 @@ function webPlan_(loaded,a,request,now,staff,admins,digest,analyticsEnabled=fals
    const c=s.contacts[w.contactId];if(!c||c.owner!==a||c.rev!==w.rev||['optout','invalid'].includes(c.status))return {ok:false,code:'STALE'};
    return {ok:true,snapshot:webSnapshot_(s,a,now,c.id)};
  }
- const before=touched_(s,a,day_(now)).size;
- const plan=plan_(s,{actor:a,kind:'web',input:'',web:w,analyticsEnabled},now,staff,admins);
+ const day=day_(now),newCredit=creditPlan_(s,a,day)||(!roster_(s,a,day)&&analyticsEnabled&&creditEnabled);
+ const before=(newCredit?explicitTouched_(s,a,day):touched_(s,a,day)).size;
+ const plan=plan_(s,{actor:a,kind:'web',input:'',web:w,analyticsEnabled,creditEnabled},now,staff,admins);
  if(plan.code)return {ok:false,code:plan.code,snapshot:webSnapshot_(s,a,now,null)};
  const after=touched_(s,a,day_(now)).size,p=roster_(s,a,day_(now));
  const receipt={actor:a,id:request.requestId,digest,action:w.action,before,after,quota:p?p.quota:s.cfg.quota,
@@ -1837,7 +1886,7 @@ function webCRM_(e,cfg){
    if(!a)return reply({ok:false,code:'AUTH'});
    lock=LockService.getScriptLock();locked=lock.tryLock(1500);
    if(!locked)return reply({ok:false,code:'BUSY'});
-   const loaded=loadCRM_(cfg),result=webPlan_(loaded,a,req,new Date().toISOString(),cfg.staff,cfg.admins,webDigest_(req.command),analyticsEnabled_());
+   const loaded=loadCRM_(cfg),result=webPlan_(loaded,a,req,new Date().toISOString(),cfg.staff,cfg.admins,webDigest_(req.command),analyticsEnabled_(),creditEnabled_());
    if(result.row){loaded.history.appendRow(result.row);SpreadsheetApp.flush();}
    delete result.row;
    if(result.receipt){const r=result.receipt;result.receipt={id:r.id,action:r.action,before:r.before,after:r.after,quota:r.quota,outcomes:r.outcomes,channel:r.channel||null};}
