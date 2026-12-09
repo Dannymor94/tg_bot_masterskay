@@ -1995,7 +1995,7 @@ function cohortReport_(s,filter,asOf){
  function result(v){return {...v,rates:Object.fromEntries(['replied','interest','booked','allBookings'].map(k=>[k,v.entered?v[k]/v.entered:null])),
    transitions:{replyToInterest:v.replied?v.interest/v.replied:null,interestToBooking:v.interest?v.booked/v.interest:null}};}
  function horizon(n){
-   const observed=blank(),mature=blank(),days=new Map(),campaigns=new Map();
+   const observed=blank(),mature=blank(),days=new Map(),campaigns=new Map(),channels=new Map(),scripts=new Map();
    for(const e of entries){
      // N MSK calendar days including entry; mature after the last day ends.
      const end=day_(due_(e.first.at,n-1)),isMature=end<today,f=blank();f.entered=1;
@@ -2012,16 +2012,53 @@ function cohortReport_(s,filter,asOf){
      f.withoutInterest=Number(withoutInterest);f.withoutOrderedPath=Number(withoutPath);
      add(observed,f);if(isMature)add(mature,f);
      const d=e.first.day;if(!days.has(d))days.set(d,{observed:blank(),mature:blank()});const day=days.get(d);add(day.observed,f);if(isMature)add(day.mature,f);
+     // Attribution is to the first recorded contact, not causal credit or outcome channel.
+     const channel=AN_CHANNELS_.includes(e.first.channel)?e.first.channel:'unknown';
+     if(!channels.has(channel))channels.set(channel,{observed:blank(),mature:blank()});const ch=channels.get(channel);add(ch.observed,f);if(isMature)add(ch.mature,f);
+     const version=Number.isSafeInteger(e.first.configVersion)?e.first.configVersion:null,phase=SCRIPTS.includes(e.first.scriptPhase)?e.first.scriptPhase:'unknown',sk=JSON.stringify([version,phase]);
+     if(!scripts.has(sk))scripts.set(sk,{version,phase,observed:blank(),mature:blank()});const sg=scripts.get(sk);add(sg.observed,f);if(isMature)add(sg.mature,f);
      const c=e.first.campaignKey;if(!campaigns.has(c))campaigns.set(c,{key:c,label:e.first.campaignLabel,at:e.first.at,observed:blank(),mature:blank()});
      const campaign=campaigns.get(c);if(e.first.at>campaign.at){campaign.at=e.first.at;campaign.label=e.first.campaignLabel;}add(campaign.observed,f);if(isMature)add(campaign.mature,f);
    }
    const sorted=[...campaigns.values()].sort((a,b)=>b.observed.entered-a.observed.entered||a.key.localeCompare(b.key));
+   const scriptRows=[...scripts.values()].sort((a,b)=>(b.version??0)-(a.version??0)||a.phase.localeCompare(b.phase));
    return {days:n,observed:result(observed),mature:result(mature),stillObserving:observed.entered-mature.entered,
+     firstChannels:AN_CHANNELS_.map(channel=>({channel,observed:result(channels.get(channel)?.observed||blank()),mature:result(channels.get(channel)?.mature||blank())})),
+     firstScripts:scriptRows.slice(0,20).map(g=>({version:g.version,phase:g.phase,observed:result(g.observed),mature:result(g.mature)})),omittedFirstScripts:Math.max(0,scriptRows.length-20),
      byDay:[...days.entries()].sort((a,b)=>a[0].localeCompare(b[0])).map(([day,v])=>({day,observed:result(v.observed),mature:result(v.mature)})),
      campaigns:sorted.slice(0,10).map(c=>({key:c.key,label:c.label,observed:result(c.observed),mature:result(c.mature)})),omittedCampaigns:Math.max(0,sorted.length-10)};
  }
  return {schema:1,unit:'client_campaign',basis:'first_observed_confirmed',scope:filter.actor?'mine':'team',
    entryPeriod:{from:filter.from,to:filter.to},quality:{priorLegacyExcluded,legacyNotReconstructed:true,manualOnly:true},horizons:{7:horizon(7),30:horizon(30)}};
+}
+
+
+// AN-04/05: period activity is not a conversion denominator. No note/text inference.
+function reportInsights_(s,filter,period){
+ const rows=Object.values(s.interactions).filter(r=>!s.interactionVoids[r.id]&&r.day>=filter.from&&r.day<=filter.to&&(!filter.actor||r.actor===filter.actor));
+ const unique=(rs,k)=>new Set(rs.filter(r=>r.facts[k]).map(r=>r.clientId)).size;
+ function activity(rs){
+   return {interactions:rs.length,attempts:rs.filter(r=>r.facts.attempt).length,sent:rs.filter(r=>r.facts.sent).length,
+     missed:rs.filter(r=>r.facts.missedCall).length,dialogue:unique(rs,'dialogue'),confirmed:unique(rs,'confirmedContact'),
+     replies:unique(rs,'reply'),interest:unique(rs,'interest'),bookings:unique(rs,'bookingReported')};
+ }
+ const scripts=new Map();
+ for(const r of rows){
+   const key=JSON.stringify([r.configVersion,r.scriptPhase]);
+   if(!scripts.has(key))scripts.set(key,{version:r.configVersion,phase:r.scriptPhase,rows:[]});
+   scripts.get(key).rows.push(r);
+ }
+ const groups=[...scripts.values()].sort((a,b)=>b.version-a.version||a.phase.localeCompare(b.phase));
+ const taxonomy=period.taxonomy,withLabels=(t,labels)=>({...t,byCode:Object.fromEntries(Object.entries(t.byCode).map(([k,v])=>[k,{label:labels[k],...v}]))});
+ const feedback={feedbackClients:unique(rows,'feedback'),referralClients:unique(rows,'referral'),
+   objectionClients:unique(rows,'objection'),notNowClients:unique(rows,'notNow'),
+   optoutClients:unique(rows,'optout'),invalidClients:unique(rows,'invalid'),missedCallAttempts:rows.filter(r=>r.facts.missedCall).length};
+ return {schema:1,channels:AN_CHANNELS_.map(channel=>({channel,...activity(rows.filter(r=>r.channel===channel))})),
+   total:activity(rows),scripts:groups.slice(0,20).map(g=>({version:g.version,phase:g.phase,...activity(g.rows)})),
+   omittedScriptGroups:Math.max(0,groups.length-20),feedback,
+   reasons:withLabels(taxonomy.reasons,AN_REASONS_),needs:withLabels(taxonomy.needs,AN_NEEDS_),
+   quality:{unknownChannelInteractions:period.quality.unknownChannelInteractions,legacyActivityRows:period.quality.legacyActivityRows,
+     scriptExposureVerified:false,sentTextVerified:false,feedbackSentimentMeasured:false}};
 }
 
 function reportRead_(s,a,w,now,staff,admins,enabled){
@@ -2031,7 +2068,7 @@ function reportRead_(s,a,w,now,staff,admins,enabled){
  if(enabled!==true)return {ok:false,code:'DISABLED'};
  const to=day_(now),days=REPORT_DAYS_[w.period],from=day_(due_(now,1-days));
  const filter={from,to,...(w.scope==='mine'?{actor:a}:{})};
- const summary=reportSummary_(analyticsPeriod_(s,filter)),follow=followReport_(s,filter,now);
+ const period=analyticsPeriod_(s,filter),summary=reportSummary_(period),follow=followReport_(s,filter,now);
  // Partition once for daily projections. Full journal mapping is preserved for legacy detection.
  const daily=Object.create(null),mapped=new Set(Object.values(s.interactions).map(r=>r.actionKey));
  for(let i=days-1;i>=0;i--){const d=day_(due_(now,-i));daily[d]={interactions:Object.create(null),interactionVoids:s.interactionVoids,activities:[],plans:Object.create(null)};}
@@ -2042,7 +2079,7 @@ function reportRead_(s,a,w,now,staff,admins,enabled){
  // Team total includes historical actors; breakdown is explicitly current authorized staff.
  const members=w.scope==='team'?[...new Set(staff)].map(actor=>({actor,summary:reportSummary_(analyticsPeriod_(s,{from,to,actor}))})): [];
  return {ok:true,report:{schema:1,scope:w.scope,periodKey:w.period,period:{from,to,timezone:'Europe/Moscow'},asOf:now,
-   summary,trend,funnel:cohortReport_(s,filter,now),followup:{backlog:follow.backlog,cohort:follow.cohort,reschedules:follow.reschedules,quality:follow.quality},members}};
+   summary,trend,funnel:cohortReport_(s,filter,now),insights:reportInsights_(s,filter,period),followup:{backlog:follow.backlog,cohort:follow.cohort,reschedules:follow.reschedules,quality:follow.quality},members}};
 }
 
 function webPlan_(loaded,a,request,now,staff,admins,digest,analyticsEnabled=false,creditEnabled=false){

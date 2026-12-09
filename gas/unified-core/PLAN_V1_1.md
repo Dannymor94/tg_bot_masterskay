@@ -12,8 +12,8 @@ Approved by owner 2026-12-09. Synthetic only, no production deployment. Baseline
 | UX-06 | IN_REVIEW | Local schedule and reschedule draft, task timeline and no implicit allocation; CI/browser pending |
 | AN-02 | IN_REVIEW | Personal and administrator team reports; rolling MSK periods, canonical metrics and current staff breakdown, synthetic tests; required CI/browser/HIGH review pending |
 | AN-03 | IN_REVIEW | First observed confirmed contact per client/campaign; ordered funnel, 7/30 MSK day horizons, maturity and direct booking; synthetic tests; CI/browser/HIGH review pending |
-| AN-04 | Pending | Actual channels and script version |
-| AN-05 | Pending | Structured reasons and feedback |
+| AN-04 | IN_REVIEW | Actual channel activity and first-contact channel/config phase cohort attribution; no causal claims; CI/browser/HIGH review pending |
+| AN-05 | IN_REVIEW | Feedback/referral and objection/not-now counts, reason/need coverage with explicit unknown and multi-label; CI/browser/HIGH review pending |
 | AN-06 | Pending | Role-safe export |
 | ADM-01 | Pending | Stable campaign IDs, settings |
 | TG-01 | Pending | Integrated chat hub and explicit notification policy |
