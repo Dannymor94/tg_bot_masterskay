@@ -256,7 +256,7 @@ function mount(win){
   const p=s.periodReport,match=!!(p&&p.scope===get('report-scope').value&&p.periodKey===get('report-period').value);
   get('period-result').hidden=!enabled||!match;
   get('period-hint').textContent=s.dirty?'Сначала завершите или отмените черновик.':s.busy?'Загрузка отчёта…':match?'':'Выберите период и нажмите «Показать».';
-  if(!match){for(const k of ['period-metrics','period-trend','period-members','period-follow'])get(k).replaceChildren();get('period-meta').textContent='';get('period-quality').textContent='';return;}
+  if(!match){for(const k of ['period-metrics','period-trend','period-members','period-follow','funnel-stages','funnel-cohorts','funnel-campaigns'])get(k).replaceChildren();get('period-meta').textContent='';get('period-quality').textContent='';return;}
   const pct=v=>typeof v==='number'?Math.round(v*100)+'%':'—';
   const plan=v=>v?.knownPersonDays?String(v.achieved)+' / '+v.quota+' · '+pct(v.rate):'План не сформирован / нет данных';
   const add=(parent,label,value)=>{const r=doc.createElement('div'),l=doc.createElement('span'),v=doc.createElement('strong');r.className='metric';l.textContent=label;v.textContent=String(value);r.append(l,v);parent.append(r);};
@@ -266,6 +266,7 @@ function mount(win){
   const metrics=get('period-metrics');metrics.replaceChildren();add(metrics,'Зачтено по известным планам',plan(v.plan));
   for(const [k,label] of [['interactions','Взаимодействия'],['attempts','Попытки'],['messagesSent','Отмеченные отправки'],['confirmedClients','Клиенты с касанием'],['repliedClients','Клиенты с ответом'],['interestClients','Есть интерес'],['feedbackClients','Получен отзыв'],['bookingReportedClients','Запись отмечена'],['missedCallAttempts','Не дозвонились']])add(metrics,label,v[k]);
   const trend=get('period-trend');trend.replaceChildren();for(const d of p.trend)add(trend,d.day+' · клиентов '+d.confirmedClients,plan(d.plan));
+  renderFunnel(p);
   const f=p.followup,follow=get('period-follow');follow.replaceChildren();
   add(follow,'Открытые задачи сейчас',f.backlog.open);add(follow,'Просрочено сейчас',f.backlog.overdue);add(follow,'Первоначальный срок просрочен',f.backlog.originalPromiseOverdue);add(follow,'В срок / завершено',f.cohort.onTime+' / '+f.cohort.completed);add(follow,'Своевременность',pct(f.cohort.rate));add(follow,'Переносы / ревизии за период',f.reschedules);
   const members=get('period-members');members.replaceChildren();get('period-members-wrap').hidden=p.scope!=='team';
@@ -276,6 +277,29 @@ function mount(win){
    add(details,'Старых строк вне подтверждённого учёта',v.quality.legacyActivityRows);members.append(details);
   }
  }
+
+ function renderFunnel(p){
+  const f=p?.funnel,h=f?.schema===1?f.horizons?.[get('funnel-horizon').value]:null;
+  get('funnel-section').hidden=!h;if(!h)return;
+  const basis=get('funnel-mature').checked===true?'mature':'observed',v=h[basis];
+  const pct=n=>typeof n==='number'?Math.round(n*100)+'%':'—';
+  const add=(parent,label,value)=>{const r=doc.createElement('div'),l=doc.createElement('span'),x=doc.createElement('strong');r.className='metric';l.textContent=label;x.textContent=String(value);r.append(l,x);parent.append(r);};
+  get('funnel-coverage').textContent='Первое зафиксированное подтверждённое касание · '+(p.scope==='mine'?'личная история':'история команды')+'. Единица: клиент × кампания. Завершили окно: '+h.mature.entered+'; ещё наблюдаем: '+h.stillObserving+'. Исключено из-за прежних неоднозначных отметок: '+f.quality.priorLegacyExcluded+'.';
+  const stages=get('funnel-stages');stages.replaceChildren();add(stages,'Вошли в когорту',v.entered);
+  for(const [k,label] of [['replied','Получен ответ'],['interest','После ответа — интерес'],['booked','После интереса — запись']]){
+   const r=doc.createElement('div'),bar=doc.createElement('progress'),l=doc.createElement('span');r.className='metric';l.textContent=label+' · '+v[k]+' / '+v.entered+' · '+pct(v.rates[k]);
+   bar.max=Math.max(1,v.entered);bar.value=v[k];bar.setAttribute('aria-label',label);r.append(l,bar);stages.append(r);
+  }
+  add(stages,'Ответ → интерес',v.interest+' / '+v.replied+' · '+pct(v.transitions.replyToInterest));
+  add(stages,'Интерес → запись',v.booked+' / '+v.interest+' · '+pct(v.transitions.interestToBooking));
+  add(stages,'Все отмеченные записи',v.allBookings+' / '+v.entered+' · '+pct(v.rates.allBookings));
+  add(stages,'Запись без ранее отмеченного интереса',v.withoutInterest);add(stages,'Запись без полной последовательности',v.withoutOrderedPath);
+  add(stages,'Исключены после входа (остаются в знаменателе)',v.excludedAfterEntry);
+  const cohorts=get('funnel-cohorts');cohorts.replaceChildren();for(const d of h.byDay){const a=d[basis];if(!a.entered)continue;add(cohorts,d.day+' · N='+a.entered,'Ответы '+a.replied+' · записи '+a.allBookings+' ('+pct(a.rates.allBookings)+')');}
+  const campaigns=get('funnel-campaigns');campaigns.replaceChildren();for(const c of h.campaigns){const a=c[basis];if(!a.entered)continue;const detail=doc.createElement('details'),head=doc.createElement('summary');head.textContent=c.label+' · '+c.key+' · N='+a.entered;detail.append(head);for(const [k,label] of [['replied','Ответы'],['interest','Интерес после ответа'],['booked','Записи после интереса'],['allBookings','Все записи']])add(detail,label,a[k]+' / '+a.entered+' · '+pct(a.rates[k]));campaigns.append(detail);}
+  get('funnel-campaign-note').textContent=h.omittedCampaigns?'Показано до 10 кампаний по числу входов; не показано: '+h.omittedCampaigns+'. Общий итог включает все.':'';
+ }
+
  function loadReport(){return handle(c.act('report',{scope:get('report-scope').value,period:get('report-period').value}));}
 
  async function handle(p){
@@ -306,6 +330,7 @@ function mount(win){
  get('note').addEventListener('input',()=>c.edit('note',get('note').value));get('stay').addEventListener('change',()=>c.edit('stay',get('stay').checked));get('save').addEventListener('click',()=>handle(c.act('outcome')));get('cancel').addEventListener('click',()=>c.back());get('reset').addEventListener('click',()=>c.reset());
  get('retry').addEventListener('click',()=>handle(c.retry()));get('refresh').addEventListener('click',()=>handle(c.act('home')));get('undo').addEventListener('click',()=>handle(c.act('undo')));
  get('nav-home').addEventListener('click',()=>c.navigate('home'));get('nav-clients').addEventListener('click',()=>enterClients());get('nav-report').addEventListener('click',()=>{c.navigate('report');const s=c.read();if(s.view==='report'&&!s.dirty&&!s.pending&&!s.busy&&!s.stale&&!s.periodReport&&s.snapshot?.capabilities?.reports===1)loadReport();});
+ get('funnel-horizon').value='7';get('funnel-mature').checked=false;for(const k of ['funnel-horizon','funnel-mature'])get(k).addEventListener('change',()=>renderPeriodReport(c.read()));
  get('report-load').addEventListener('click',loadReport);for(const k of ['report-scope','report-period'])get(k).addEventListener('change',()=>renderPeriodReport(c.read()));
  get('quick-search').addEventListener('click',()=>enterClients(true));
  get('client-search').addEventListener('input',()=>{query=get('client-search').value;renderClients(c.read());});
