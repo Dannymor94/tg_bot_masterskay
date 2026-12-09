@@ -40,3 +40,6 @@ button.primary,button.on{background:var(--accent);color:var(--accent-text)}:focu
 
 /* UX-04 */
 .channel-quick{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px}.channel-quick button{margin:0;min-height:44px;overflow-wrap:anywhere}#card-context p:empty{display:none}#card-context p{margin:5px 0;white-space:pre-wrap;overflow-wrap:anywhere}.history-entry{border-left:3px solid var(--line);padding:8px 10px;margin:6px 0;overflow-wrap:anywhere}.history-entry strong,.history-entry small{display:block}.history-entry p{margin:5px 0;white-space:pre-wrap}.history-entry.corrected{border-left-style:dashed}.history-entry.corrected strong{text-decoration:line-through}#history-more[hidden],#card-context[hidden]{display:none}
+
+/* UX-05 */
+.tag-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px}.tag-grid button{margin:0;min-height:44px;white-space:normal;overflow-wrap:anywhere;font-size:.875rem}#tags-reasons[hidden],#tags-needs[hidden],#choices button[hidden]{display:none}#outcome-summary{margin:8px 0}

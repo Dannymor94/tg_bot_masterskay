@@ -281,7 +281,7 @@ function analyticsTags_(selected,reasons,needs){
   const valid=(xs,v)=>Array.isArray(xs)&&xs.length<=Object.keys(v).length&&new Set(xs).size===xs.length&&xs.every(x=>typeof x==='string'&&Object.prototype.hasOwnProperty.call(v,x));
   return valid(reasons,AN_REASONS_)&&valid(needs,AN_NEEDS_)&&
     (!reasons.length||selected.some(x=>x==='objection'||x==='not_now'))&&
-    (!needs.length||selected.some(x=>['talked','interest','feedback','objection','not_now'].includes(x)))&&
+    (!needs.length||selected.some(x=>['talked','reply','interest','feedback','objection','not_now'].includes(x)))&&
     (!selected.includes('call_missed')||!reasons.length&&!needs.length);
 }
 function analyticsOrderedTags_(xs,v){return Object.keys(v).filter(k=>xs.includes(k));}
@@ -368,7 +368,7 @@ function analyticsApply_(s,op){
     require_(analyticsTime_(r.at)&&r.day===day_(r.at)&&['miniapp','chat'].includes(r.source)&&
       r.verification==='manual'&&AN_CHANNELS_.includes(r.channel)&&AN_ACTIONS_.includes(r.action)&&
       Array.isArray(r.selected)&&new Set(r.selected).size===r.selected.length&&
-      (r.action==='multi'?r.selected.length>0&&r.selected.every(k=>AN_OUTCOMES_.includes(k)&&k!=='reply')&&
+      (r.action==='multi'?r.selected.length>0&&r.selected.every(k=>AN_OUTCOMES_.includes(k)&&(k!=='reply'||r.schema===2&&r.source==='miniapp'))&&
         (!r.selected.includes('call_missed')||r.selected.length===1)&&!(r.selected.includes('booked')&&r.selected.includes('not_now')):r.selected.length===0),
       'Invalid interaction facts');
     const campaign=analyticsCampaign_(s,r.configVersion),f=analyticsFacts_(r.action,r.selected);
@@ -696,7 +696,7 @@ function stage_(s,c,index){
   const recent=index?index.get(c.id):s.activities.slice().reverse().find(x=>x.id===c.id&&
     ['reply','interest','feedback','objection','referral','talked','booked','not_now'].includes(x.kind));
   if(recent)return {reply:'replied',interest:'interest',feedback:'feedback',
-    objection:'objection',referral:'result',talked:'replied',booked:'result',not_now:'deferred'}[recent.kind];
+    objection:'objection',referral:'replied',talked:'replied',booked:'result',not_now:'deferred'}[recent.kind];
   return c.status==='ready'?'replied':'waiting';
 }
 function displayStage_(s,c){
@@ -918,6 +918,8 @@ const OUTCOME_LABELS={talked:'Разговор состоялся',call_missed:'
   interest:'Есть интерес',booked:'Запись оформлена',feedback:'Получен отзыв',
   objection:'Сомнения',not_now:'Не сейчас',referral:'Рекомендация'};
 const OUTCOME_KEYS=Object.keys(OUTCOME_LABELS);
+const WEB_OUTCOME_KEYS_=OUTCOME_KEYS.concat('reply');
+function outcomeLabel_(k){return k==='reply'?'Получен ответ':OUTCOME_LABELS[k];}
 function outcomeSelection_(selected,k){
   if(!OUTCOME_KEYS.includes(k))return selected.slice();
   if(selected.includes(k))return selected.filter(x=>x!==k);
@@ -1082,7 +1084,7 @@ function plan_(s,event,now,staff,admins){
     if(k==='multi'){
       const selected=draft.selected;
       if(!['claimed','ready','waiting','closed'].includes(c.status)||!selected.length||
-        selected.some(x=>!OUTCOME_KEYS.includes(x))||new Set(selected).size!==selected.length||
+        selected.some(x=>!(event.kind==='web'&&event.analyticsEnabled===true?WEB_OUTCOME_KEYS_:OUTCOME_KEYS).includes(x))||new Set(selected).size!==selected.length||
         (selected.includes('call_missed')&&selected.length!==1)||(selected.includes('booked')&&selected.includes('not_now')))return stale();
       if(selected.includes('call_missed')){
         if(c.status==='closed')return stale();
@@ -1091,18 +1093,18 @@ function plan_(s,event,now,staff,admins){
       }else{
         if(c.phase==='first'){
           if(!['claimed','ready'].includes(c.status))return stale();
-          extendPlan(c);activity(c,'first_sent');
-        }else if(c.status==='claimed'||selected.includes('talked')){extendPlan(c);activity(c,'follow_sent');}
+          extendPlan(c);if(!selected.includes('reply'))activity(c,'first_sent');
+        }else if(!selected.includes('reply')&&(c.status==='claimed'||selected.includes('talked'))){extendPlan(c);activity(c,'follow_sent');}
         // Record all facts once, with the primary stage last for existing stage derivation.
-        const primary=['booked','not_now','objection','interest','feedback','referral','talked'].find(x=>selected.includes(x));
+        const primary=['booked','not_now','objection','interest','feedback','referral','talked','reply'].find(x=>selected.includes(x));
         selected.filter(x=>x!==primary).forEach(x=>activity(c,x));activity(c,primary);
         if(draft.note)activity(c,'note',draft.note);
-        if(primary==='booked'||primary==='referral')patch(c,{status:'closed',phase:'reply',due:''});
+        if(primary==='booked')patch(c,{status:'closed',phase:'reply',due:''});
         else if(primary==='not_now')patch(c,{status:'waiting',phase:'follow',due:due_(now,30)});
         else patch(c,{status:'ready',phase:primary==='feedback'?'referral':primary==='objection'?'clarify':'reply',due:now});
       }
       const result=c.status==='ready'&&(event.kind!=='web'||event.web.stay)?afterActionView('card',c):afterActionView('next',c);
-      result.text='✅ '+c.firstName+' · результаты сохранены: '+selected.map(x=>OUTCOME_LABELS[x]).join(', ')+'.\n\n'+result.text;
+      result.text='✅ '+c.firstName+' · результаты сохранены: '+selected.map(outcomeLabel_).join(', ')+'.\n\n'+result.text;
       result.callbackNotice='Результаты сохранены';return result;
     }
     if(k==='sent'){
@@ -1138,7 +1140,7 @@ function plan_(s,event,now,staff,admins){
       activity(c,k);
       if(k==='booked'){patch(c,{status:'closed',phase:'reply',due:''});return afterActionView('next',c);}
       if(k==='not_now'){patch(c,{status:'waiting',phase:'follow',due:due_(now,30)});return afterActionView('next',c);}
-      if(k==='referral'){patch(c,{status:'closed',phase:'reply',due:''});return afterActionView('next',c);}
+      if(k==='referral'){patch(c,{status:'ready',phase:'reply',due:now});return afterActionView('card',c);}
       patch(c,{status:'ready',phase:k==='feedback'?'referral':k==='objection'?'clarify':'reply',due:now});
       return afterActionView('card',c);
     }
@@ -1244,7 +1246,7 @@ function plan_(s,event,now,staff,admins){
       else{clear();r=undo(w.undoKey);}
     }else{
       const c=own(w.contactId,w.rev);
-      if(!c||!['claimed','ready'].includes(c.status))code='STALE';
+      if(!c||!(['claimed','ready'].includes(c.status)||w.action==='outcome'&&c.status==='waiting'&&c.phase!=='first'&&event.analyticsEnabled===true))code='STALE';
       else{
         const start=ops.length;
         // A staff member can record an already completed action even during an outreach pause.
@@ -1819,13 +1821,13 @@ function webParse_(raw){
  if(v.action==='history'&&(!Number.isSafeInteger(v.offset)||v.offset<0||v.offset>200000||v.offset%20!==0))return null;
  if(v.action==='schedule'&&(!followDay_(v.dueDay)||!followGoal_(v.goal)))return null;
  if(v.action==='outcome'){
-   if(!Array.isArray(v.selected)||!v.selected.length||v.selected.length>8||new Set(v.selected).size!==v.selected.length||
-     v.selected.some(x=>!OUTCOME_KEYS.includes(x))||(v.selected.includes('call_missed')&&(v.selected.length!==1||v.channel!=='call'))||
+   if(!Array.isArray(v.selected)||!v.selected.length||v.selected.length>WEB_OUTCOME_KEYS_.length||new Set(v.selected).size!==v.selected.length||
+     v.selected.some(x=>!WEB_OUTCOME_KEYS_.includes(x))||(v.selected.includes('call_missed')&&(v.selected.length!==1||v.channel!=='call'))||
      (v.selected.includes('booked')&&v.selected.includes('not_now'))||typeof v.note!=='string'||v.note.length>240||typeof v.stay!=='boolean'||
      !analyticsTags_(v.selected,extras.includes('reasons')?v.reasons:[],extras.includes('needs')?v.needs:[]))return null;
  }
  // Canonical operation identity excludes short-lived authentication; selected order is semantically irrelevant.
- const command={action:v.action};fields[v.action].forEach(k=>command[k]=k==='selected'?OUTCOME_KEYS.filter(x=>v.selected.includes(x)):v[k]);
+ const command={action:v.action};fields[v.action].forEach(k=>command[k]=k==='selected'?WEB_OUTCOME_KEYS_.filter(x=>v.selected.includes(x)):v[k]);
  if(v.action==='outcome'){if(v.reasons?.length)command.reasons=analyticsOrderedTags_(v.reasons,AN_REASONS_);if(v.needs?.length)command.needs=analyticsOrderedTags_(v.needs,AN_NEEDS_);}
  return {requestId:v.requestId,initData:v.initData,command};
 }
@@ -1902,7 +1904,7 @@ function cardHistory_(s,c,a,offset=0){
  const rows=[],mapped=new Set(Object.values(s.interactions).map(r=>r.actionKey));
  for(const r of Object.values(s.interactions)){
    if(r.clientId!==c.id||r.actor!==a)continue;
-   rows.push({day:r.day,at:r.at,label:r.action==='sent'?'Отправка отмечена':r.action==='multi'?r.selected.map(k=>OUTCOME_LABELS[k]).join(' · '):ACTION[r.action]||r.action,
+   rows.push({day:r.day,at:r.at,label:r.action==='sent'?'Отправка отмечена':r.action==='multi'?r.selected.map(outcomeLabel_).join(' · '):ACTION[r.action]||r.action,
      note:r.note||'',channel:CHANNELS[r.channel]||'Не указан',basis:'explicit',corrected:!!s.interactionVoids[r.id],confirmedContact:r.facts.confirmedContact,version:r.configVersion,
      reasons:(r.reasons||[]).map(k=>AN_REASONS_[k]),needs:(r.needs||[]).map(k=>AN_NEEDS_[k]),key:r.id});
  }
@@ -1944,24 +1946,25 @@ function webSnapshot_(s,a,now,cardId,historyOffset=0){
 }
 function webPlan_(loaded,a,request,now,staff,admins,digest,analyticsEnabled=false,creditEnabled=false){
  const s=loaded.state,w=request.command,key='m:'+a+':'+request.requestId;
+ const snap=(id,offset=0)=>{const x=webSnapshot_(s,a,now,id,offset);x.capabilities.structuredOutcomes=analyticsEnabled===true?1:0;if(analyticsEnabled===true&&x.card?.status==='waiting'&&x.card.phase!=='first')x.card.canRecord=true;return x;};
  if(s.seen.has(key)){
    const r=s.webReceipts[key];
    if(!r||r.digest!==digest)return {ok:false,code:'CONFLICT'};
    const c=r.cardId&&s.contacts[r.cardId],active=mine_(s,a).find(x=>x.status==='claimed');
    const retained=c&&c.owner===a&&c.rev===r.cardRev&&(!active||active.id===c.id)?c.id:null;
-   return {ok:true,replayed:true,receipt:r,snapshot:webSnapshot_(s,a,now,retained)};
+   return {ok:true,replayed:true,receipt:r,snapshot:snap(retained)};
  }
- if((w.reasons?.length||w.needs?.length||w.action==='schedule')&&analyticsEnabled!==true)return {ok:false,code:'DISABLED'};
- if(w.action==='home')return {ok:true,snapshot:webSnapshot_(s,a,now,null)};
- if(w.action==='catalog')return {ok:true,snapshot:webSnapshot_(s,a,now,null),catalog:clientCatalog_(s,a,now,w)};
+ if((w.reasons?.length||w.needs?.length||w.selected?.includes('reply')||w.action==='schedule')&&analyticsEnabled!==true)return {ok:false,code:'DISABLED'};
+ if(w.action==='home')return {ok:true,snapshot:snap(null)};
+ if(w.action==='catalog')return {ok:true,snapshot:snap(null),catalog:clientCatalog_(s,a,now,w)};
  if(w.action==='open'||w.action==='history'){
    const c=s.contacts[w.contactId];if(!c||c.owner!==a||c.rev!==w.rev||['optout','invalid'].includes(c.status))return {ok:false,code:'STALE'};
-   return {ok:true,snapshot:webSnapshot_(s,a,now,c.id,w.action==='history'?w.offset:0)};
+   return {ok:true,snapshot:snap(c.id,w.action==='history'?w.offset:0)};
  }
  const day=day_(now),newCredit=creditPlan_(s,a,day)||(!roster_(s,a,day)&&analyticsEnabled&&creditEnabled);
  const before=(newCredit?explicitTouched_(s,a,day):touched_(s,a,day)).size;
  const plan=plan_(s,{actor:a,kind:'web',input:'',web:w,analyticsEnabled,creditEnabled},now,staff,admins);
- if(plan.code)return {ok:false,code:plan.code,snapshot:webSnapshot_(s,a,now,null)};
+ if(plan.code)return {ok:false,code:plan.code,snapshot:snap(null)};
  const after=touched_(s,a,day_(now)).size,p=roster_(s,a,day_(now));
  const receipt={actor:a,id:request.requestId,digest,action:w.action,before,after,quota:p?p.quota:s.cfg.quota,
    outcomes:w.action==='outcome'?w.selected:[],channel:w.channel||null,cardId:plan.response?.cardId||null,
@@ -1972,7 +1975,7 @@ function webPlan_(loaded,a,request,now,staff,admins,digest,analyticsEnabled=fals
  require_(payload.length<45000,'Event too large');
  // Single authoritative append under the same script lock as Telegram callbacks.
  const row=[key,now,'tg:'+a,activity?activity.record.id:change?change.id:'',w.action,s.cfg.version,payload,'OK'];
- return {ok:true,receipt,snapshot:webSnapshot_(s,a,now,plan.response&&plan.response.cardId),row};
+ return {ok:true,receipt,snapshot:snap(plan.response&&plan.response.cardId),row};
 }
 function webCRM_(e,cfg){
  const respond=x=>ContentService.createTextOutput(JSON.stringify(x)).setMimeType(ContentService.MimeType.JSON);
