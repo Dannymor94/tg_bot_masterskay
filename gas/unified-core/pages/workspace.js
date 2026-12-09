@@ -28,9 +28,9 @@ function nextFont(size){return sizes[(sizes.indexOf(size)+1)%sizes.length];}
 const items=[['talked','Разговор состоялся'],['call_missed','Нет ответа'],['interest','Есть интерес'],['booked','Запись оформлена'],['feedback','Получен отзыв'],['objection','Сомнения'],['not_now','Не сейчас'],['referral','Рекомендация']];
 function toggle(a,k){if(a.includes(k))return a.filter(x=>x!==k);if(k==='call_missed')return [k];return a.filter(x=>x!=='call_missed'&&!(k==='booked'&&x==='not_now')&&!(k==='not_now'&&x==='booked')).concat(k);}
 function createController(send,id,notify){
- let snapshot=null,pending=null,busy=false,view='home',draft={selected:[],note:'',stay:false},stale=false,channel='',origin='home';
+ let snapshot=null,catalog=null,pending=null,busy=false,view='home',draft={selected:[],note:'',stay:false},stale=false,channel='',origin='home';
  const dirty=()=>!!(draft.selected.length||draft.note||draft.stay);
- const read=()=>({snapshot,pending,busy,view,draft,stale,channel,origin,dirty:dirty()});
+ const read=()=>({snapshot,catalog,pending,busy,view,draft,stale,channel,origin,dirty:dirty()});
  const changed=()=>notify(read());
  const clear=()=>{draft={selected:[],note:'',stay:false};};
  function navigate(v){if(busy||pending||!['home','clients','card','outcomes','report'].includes(v))return;if((v==='card'||v==='outcomes')&&!snapshot?.card)return;if(v==='card'&&['home','clients'].includes(view))origin=view;view=v;changed();}
@@ -49,13 +49,16 @@ function createController(send,id,notify){
    const r=await send(operation);
    if(!r||r.requestId!==operation.requestId||typeof r.ok!=='boolean')throw Error('response');
    if(!r.ok){
-    if(['STALE','CONFLICT','REQUEST','DISABLED'].includes(r.code)){pending=null;stale=['STALE','CONFLICT'].includes(r.code);}
+    if(['STALE','CONFLICT','REQUEST','DISABLED'].includes(r.code)){pending=null;stale=['STALE','CONFLICT'].includes(r.code);if(stale)catalog=null;}
     return r;
    }
    if(!r.snapshot||r.snapshot.mode!=='DEMO'||!r.snapshot.progress)throw Error('snapshot');
+   if(operation.action==='catalog'&&(!r.catalog||r.catalog.schema!==1||!Array.isArray(r.catalog.rows)||r.catalog.rows.length>20||r.catalog.query!==operation.query||r.catalog.scope!==operation.scope||r.catalog.stage!==operation.stage))throw Error('catalog');
    snapshot=r.snapshot;pending=null;stale=false;channel='';
+   if(operation.action==='catalog'){catalog=r.catalog;view='clients';origin='clients';clear();return r;}
+   if(operation.action!=='open')catalog=null;
    if(['home','plan'].includes(operation.action)){origin='home';view='home';clear();}
-   else if(operation.action==='open'){if(['home','clients'].includes(view))origin=view;view=snapshot.card?'card':origin;clear();}
+   else if(['open','take'].includes(operation.action)){if(['home','clients'].includes(view))origin=view;view=snapshot.card?'card':origin;clear();}
    else {view=snapshot.card?'card':'home';clear();}
    return r;
   }catch(_){return {ok:false,code:'UNKNOWN'};}
@@ -66,7 +69,9 @@ function createController(send,id,notify){
   if(action==='home')return !dirty()||stale?execute({action}):null;
   if(dirty()&&action!=='outcome')return null;
   if(['next','plan'].includes(action))return execute({action});
-  if(action==='open'&&entry&&dayRows(snapshot).some(x=>x.id===entry.id&&x.rev===entry.rev&&x.canOpen))return execute({action,contactId:entry.id,rev:entry.rev});
+  if(action==='catalog'&&entry&&snapshot?.capabilities?.catalog===1)return execute({action,query:entry.query,scope:entry.scope,stage:entry.stage,offset:entry.offset});
+  if(action==='open'&&entry&&[...dayRows(snapshot),...(catalog?.rows||[])].some(x=>x.id===entry.id&&x.rev===entry.rev&&x.canOpen))return execute({action,contactId:entry.id,rev:entry.rev});
+  if(action==='take'&&view==='clients'&&entry&&catalog?.rows.some(x=>x.id===entry.id&&x.rev===entry.rev&&x.canTake))return execute({action,contactId:entry.id,rev:entry.rev});
   if(action==='resume'&&c?.canResume)return execute({action,contactId:c.id,rev:c.rev});
   if(action==='undo'&&snapshot?.undoKey)return execute({action,undoKey:snapshot.undoKey});
   if(!c||!c.canRecord)return null;
@@ -160,8 +165,41 @@ function mount(win){
     list.append(section);
   }
  }
+ const catalogStages=[["all","Все этапы"],["due","Пора связаться"],["write","Нужно написать"],["waiting","Ждём ответа"],["replied","Есть ответ"],["interest","Есть интерес"],["feedback","Отзыв"],["objection","Сомнения"],["deferred","Не сейчас"],["result","Результат"],["blocked","Исключён"]];
+ function catalogParams(offset=0){return {query:get('client-search').value.trim(),scope:get('catalog-scope').value||'all',stage:get('catalog-stage').value||'all',offset};}
+ function loadCatalog(offset=0){return handle(c.act('catalog',catalogParams(offset)));}
+ function enterClients(focus=false){
+  c.navigate('clients');const s=c.read();if(s.view!=='clients')return;
+  if(focus)get('client-search').focus();
+  if(s.snapshot?.capabilities?.catalog===1&&!s.catalog&&!s.dirty&&!s.stale)loadCatalog();
+ }
  function renderClients(s){
   const list=get('client-list');list.replaceChildren();
+  const full=s.snapshot?.capabilities?.catalog===1,disabled=s.busy||!!s.pending||s.stale||s.dirty;
+  get('catalog-controls').hidden=!full;get('legacy-filters').hidden=full;get('catalog-hint').textContent=full?'Мои и свободные клиенты. Чужие закреплённые контакты недоступны.':'Пока доступен Ваш дневной список.';
+  get('catalog-load').disabled=disabled;get('catalog-scope').disabled=get('catalog-stage').disabled=get('client-search').disabled=s.busy||!!s.pending;
+  get('catalog-pages').hidden=!full||!s.catalog;get('catalog-counts').replaceChildren();
+  if(full){
+    const p=s.catalog,params=catalogParams(),changed=!!p&&(params.query!==p.query||params.scope!==p.scope||params.stage!==p.stage);
+    get('catalog-prev').disabled=disabled||changed||!p?.hasPrevious;get('catalog-next').disabled=disabled||changed||!p?.hasNext;
+    get('catalog-range').textContent=p&&p.total?(p.offset+1)+'–'+(p.offset+p.rows.length)+' из '+p.total:'0';
+    if(p){
+      for(const [k,label] of catalogStages.filter(([k])=>k!=='all'&&k!=='due')){
+        const b=doc.createElement('button');b.className='small stage-chip stage-'+k;b.textContent=label+' · '+p.counts[k];b.disabled=disabled||changed;b.setAttribute('aria-pressed',String(p.stage===k));b.addEventListener('click',()=>{get('catalog-stage').value=k;loadCatalog();});get('catalog-counts').append(b);
+      }
+      for(const x of p.rows){
+        const b=doc.createElement('button'),name=doc.createElement('span'),stage=doc.createElement('small');
+        b.className='plan-row catalog-row stage-'+x.stageKey;name.textContent=x.name;
+        stage.textContent=[x.stage,x.scope==='available'?'Свободный контакт': 'Мой контакт',x.dueDay?'Срок: '+x.dueDay:'',x.paused?'На паузе':'',x.canTake?'Взять в работу':''].filter(Boolean).join(' · ');
+        b.append(name,stage);b.disabled=disabled||changed||(!x.canOpen&&!x.canTake);
+        if(x.canOpen)b.addEventListener('click',()=>handle(c.act('open',x)));
+        else if(x.canTake)b.addEventListener('click',()=>{const take=()=>{const current=c.read(),q=catalogParams();if(current.view==='clients'&&current.catalog===p&&q.query===p.query&&q.scope===p.scope&&q.stage===p.stage)handle(c.act('take',x));};if(typeof tg?.showConfirm==='function'){try{tg.showConfirm('Взять в работу: '+x.name+'?',ok=>{if(ok&&!b.disabled)take();});return;}catch(_){}}if(typeof win.confirm==='function'&&win.confirm('Взять в работу: '+x.name+'?')&&!b.disabled)take();});
+        list.append(b);
+      }
+    }
+    get('client-empty').textContent=changed?'Параметры изменены. Нажмите «Показать».':!p?'Нажмите «Показать», чтобы обновить список.':p.total?'':'Нет подходящих клиентов.';
+    return;
+  }
   const matches=visibleClients(s.snapshot?.plan,query,filter);
   for(const x of matches){
     const b=doc.createElement('button'),name=doc.createElement('span'),stage=doc.createElement('small');
@@ -176,7 +214,7 @@ function mount(win){
   if(!p)return;notice('Выполняем…');const r=await p;if(!r)return;
   if(r.ok){
    const receipt=r.receipt;
-   if(receipt&& !['next','plan','resume','schedule'].includes(receipt.action)){
+   if(receipt&& !['next','plan','resume','schedule','take'].includes(receipt.action)){
     if(!r.replayed&&receipt.action!=='skip'&&r.snapshot.progress.basis==='confirmed')effect(d=>d.confirmed({confirmed:true,eventId:receipt.id,before:receipt.before,after:receipt.after,quota:receipt.quota,outcomes:receipt.outcomes,undo:receipt.action==='undo'}));
     notice(receipt.action==='undo'?'Отметка отменена':receipt.action==='skip'?'Отложено до завтра':'Результат сохранён'+(receipt.channel?' · '+channels[receipt.channel]:''),'good');
    }else notice(r.snapshot.card?'Готово':'Можно начать общение','good');
@@ -193,9 +231,14 @@ function mount(win){
  get('next').addEventListener('click',()=>handle(c.act('next')));get('sent').addEventListener('click',()=>handle(c.act('sent')));get('skip').addEventListener('click',()=>handle(c.act('skip')));get('outcome').addEventListener('click',()=>c.navigate('outcomes'));
  get('note').addEventListener('input',()=>c.edit('note',get('note').value));get('stay').addEventListener('change',()=>c.edit('stay',get('stay').checked));get('save').addEventListener('click',()=>handle(c.act('outcome')));get('cancel').addEventListener('click',()=>c.back());get('reset').addEventListener('click',()=>c.reset());
  get('retry').addEventListener('click',()=>handle(c.retry()));get('refresh').addEventListener('click',()=>handle(c.act('home')));get('undo').addEventListener('click',()=>handle(c.act('undo')));
- get('nav-home').addEventListener('click',()=>c.navigate('home'));get('nav-clients').addEventListener('click',()=>c.navigate('clients'));get('nav-report').addEventListener('click',()=>c.navigate('report'));
- get('quick-search').addEventListener('click',()=>{c.navigate('clients');if(c.read().view==='clients')get('client-search').focus();});
+ get('nav-home').addEventListener('click',()=>c.navigate('home'));get('nav-clients').addEventListener('click',()=>enterClients());get('nav-report').addEventListener('click',()=>c.navigate('report'));
+ get('quick-search').addEventListener('click',()=>enterClients(true));
  get('client-search').addEventListener('input',()=>{query=get('client-search').value;renderClients(c.read());});
+ get('client-search').addEventListener('keydown',e=>{if(e.key==='Enter'&&c.read().snapshot?.capabilities?.catalog===1){e.preventDefault();loadCatalog();}});
+ for(const k of ['catalog-scope','catalog-stage'])get(k).addEventListener('change',()=>renderClients(c.read()));
+ get('catalog-load').addEventListener('click',()=>loadCatalog());
+ get('catalog-prev').addEventListener('click',()=>{const p=c.read().catalog;if(p?.hasPrevious)loadCatalog(p.offset-p.pageSize);});
+ get('catalog-next').addEventListener('click',()=>{const p=c.read().catalog;if(p?.hasNext)loadCatalog(p.offset+p.pageSize);});
  for(const k of ['all','open','done'])get('filter-'+k).addEventListener('click',()=>{filter=k;renderClients(c.read());});
  get('return-draft').addEventListener('click',()=>c.navigate('outcomes'));get('card-back').addEventListener('click',()=>c.backToList());
  for(const [button,key] of [['copy-name','name'],['copy-phone','phone'],['copy-script','script']])get(button).addEventListener('click',async()=>{const value=c.read().snapshot?.card?.[key];if(!value)return;try{await win.navigator.clipboard.writeText(value);notice('Скопировано','good');}catch(_){notice('Копирование недоступно. Выделите текст вручную.');}});
