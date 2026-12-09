@@ -258,6 +258,7 @@ const AN_ACTIONS_=['sent','multi','skip','closed','invalid','optout',...AN_OUTCO
 const AN_CHANNELS_=['wa','tg','max','call','other','unknown'];
 function analyticsEnabled_(){return PropertiesService.getScriptProperties().getProperty('CRM_ANALYTICS_V1_ENABLED')==='yes';}
 function analyticsCheckRow_(s,ops,key,actor,receipt){
+  followCheckRow_(s,ops,actor,receipt);
   const interactions=ops.filter(o=>['interaction_v1','interaction_v2'].includes(o.type)).map(o=>o.record);
   const tagged=ops.filter(o=>o.type==='activity'&&o.record.analyticsIntent);
   const corrections=ops.filter(o=>o.type==='interaction_void_v1');
@@ -441,6 +442,132 @@ function analyticsPeriod_(s,filter){
       verifiedBookings:null,verifiedAttendance:null,structuredReasons:rows.some(r=>r.schema===2)?1:null}};
 }
 
+
+// AN-01 increment 3: follow-up commitments are independent of the contact queue.
+// Claiming or viewing a card does not finish a task or erase its promised date.
+const FU_GOALS_=Object.freeze({follow:'Вернуться к разговору',reply:'Уточнить ответ',schedule:'Подобрать занятие',feedback:'Получить обратную связь',other:'Другое'});
+function followDay_(v){return typeof v==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(v)&&Number.isFinite(Date.parse(v))&&new Date(v).toISOString().slice(0,10)===v;}
+function followDate_(day,now){
+  if(!followDay_(day)||day<day_(now)||day>day_(due_(now,90)))return null;
+  return new Date(Date.parse(day+'T00:00:00Z')-10800000).toISOString();
+}
+function followGoal_(k){return typeof k==='string'&&Object.prototype.hasOwnProperty.call(FU_GOALS_,k);}
+function followEq_(a,b){return JSON.stringify(a||null)===JSON.stringify(b||null);}
+function followMake_(s,c,action,selected,due,goal,now,enabled,actionKey){
+  const before=s.followups[c.id]||null;
+  if(!before&&!enabled)return null;
+  const facts=analyticsFacts_(action,selected);
+  const completed=!!before&&facts.confirmedContact;
+  const terminal=['closed','invalid','optout'].includes(c.status);
+  const disposition=before?(completed?'complete':terminal?'cancel':due?'reschedule':null):due&&!terminal?'schedule':null;
+  if(!disposition)return null;
+  const id='f:'+c.owner+':'+c.id+':'+c.rev;
+  let after=null;
+  if(due&&!terminal&&(enabled||disposition==='reschedule')){
+    const next={id,clientId:c.id,actor:c.owner,createdAt:now,originalDue:due,due,goal,
+      campaignKey:analyticsCampaign_(s,c.version).key,configVersion:c.version,revision:1};
+    after=disposition==='reschedule'?{...before,due,goal,revision:before.revision+1}:next;
+  }
+  return {schema:1,id,actor:c.owner,clientId:c.id,at:now,action,selected:action==='multi'?selected:[],
+    actionKey:actionKey||null,contactRev:c.rev,disposition,before:before?copy_(before):null,after};
+}
+function followTaskValid_(s,t,r){
+  return t&&typeof t.id==='string'&&t.id.startsWith('f:'+r.actor+':'+r.clientId+':')&&t.actor===r.actor&&t.clientId===r.clientId&&
+    analyticsTime_(t.createdAt)&&analyticsTime_(t.originalDue)&&analyticsTime_(t.due)&&followGoal_(t.goal)&&
+    Number.isSafeInteger(t.revision)&&t.revision>=1&&analyticsCampaign_(s,t.configVersion).key===t.campaignKey;
+}
+function followApply_(s,op){
+  if(op.type==='followup_v1'){
+    const r=op.record,c=r&&s.contacts[r.clientId];
+    require_(r&&r.schema===1&&c&&c.owner===r.actor&&r.contactRev===c.rev&&r.id==='f:'+r.actor+':'+r.clientId+':'+r.contactRev&&
+      !s.followupEvents[r.id]&&analyticsTime_(r.at)&&followEq_(r.before,s.followups[r.clientId]),'Invalid follow-up identity');
+    require_(['schedule','reschedule','complete','cancel'].includes(r.disposition)&&
+      ['schedule',...AN_ACTIONS_].includes(r.action)&&Array.isArray(r.selected)&&
+      (r.action==='multi'?r.selected.length>0&&r.selected.every(k=>AN_OUTCOMES_.includes(k))&&new Set(r.selected).size===r.selected.length:r.selected.length===0)&&
+      (r.action==='schedule'?r.actionKey===null:typeof r.actionKey==='string'&&r.actionKey.startsWith(r.actor+':'+r.clientId+':')&&!s.followupByAction[r.actionKey]),
+      'Invalid follow-up action');
+    const f=analyticsFacts_(r.action,r.selected);
+    require_(r.disposition==='schedule'?!r.before&&!!r.after:
+      r.disposition==='reschedule'?!!r.before&&!!r.after&&!f.confirmedContact:
+      r.disposition==='complete'?!!r.before&&f.confirmedContact:
+      !!r.before&&!r.after&&!f.confirmedContact&&['closed','invalid','optout'].includes(c.status),'Invalid follow-up transition');
+    if(r.before)require_(Date.parse(r.at)>=Date.parse(r.before.createdAt),'Follow-up before creation');
+    if(r.after){
+      const t=r.after;
+      require_(followTaskValid_(s,t,r)&&day_(t.due)>=day_(r.at)&&day_(t.due)<=day_(due_(r.at,90)),'Invalid follow-up date');
+      if(r.disposition==='reschedule'){
+        const expected={...r.before,due:t.due,goal:t.goal,revision:r.before.revision+1};
+        require_(followEq_(expected,t),'Invalid reschedule metadata');
+      }else require_(t.id===r.id&&t.revision===1&&t.createdAt===r.at&&t.originalDue===t.due&&t.configVersion===c.version,'Invalid new follow-up');
+      require_(!['closed','invalid','optout'].includes(c.status),'Excluded client cannot have a task');
+    }
+    s.followupEvents[r.id]=copy_(r);if(r.actionKey)s.followupByAction[r.actionKey]=r.id;
+    if(r.after)s.followups[r.clientId]=copy_(r.after);else delete s.followups[r.clientId];
+  }else if(op.type==='followup_void_v1'){
+    const r=s.followupEvents[op.id],c=r&&s.contacts[r.clientId];
+    require_(r&&c&&c.owner===op.actor&&r.actor===op.actor&&r.actionKey===op.key&&!s.followupVoids[r.id]&&
+      analyticsTime_(op.at)&&Date.parse(op.at)>=Date.parse(r.at)&&followEq_(r.after,s.followups[r.clientId])&&
+      !s.activities.some(x=>x.actionKey===op.key&&x.actor===op.actor),'Invalid follow-up correction');
+    s.followupVoids[r.id]={actor:op.actor,at:op.at};
+    if(r.before)s.followups[r.clientId]=copy_(r.before);else delete s.followups[r.clientId];
+  }else throw Error('Unknown follow-up operation');
+}
+function followCheckRow_(s,ops,actor,receipt){
+  const records=ops.filter(o=>o.type==='followup_v1');
+  for(const p of ops.filter(o=>o.type==='contact'&&o.followupExpected))
+    require_(records.filter(o=>o.record.id===p.followupExpected&&o.record.clientId===p.id).length===1,'Missing follow-up transition');
+  for(const op of records){
+    const r=op.record;
+    require_(actor==='tg:'+r.actor&&ops.some(o=>o.type==='contact'&&o.id===r.clientId&&o.patch.rev===r.contactRev)&&
+      ops.some(o=>o.type==='contact'&&o.id===r.clientId&&o.followupExpected===r.id),'Follow-up contact evidence missing');
+    if(r.action==='schedule'){
+      require_((!receipt||receipt.action==='schedule')&&r.after&&ops.some(o=>o.type==='contact'&&o.id===r.clientId&&o.patch.status==='waiting'&&o.patch.due===r.after.due),'Schedule evidence missing');
+    }else{
+      const a=ops.filter(o=>o.type==='activity'&&o.record.actionKey===r.actionKey&&o.record.actor===r.actor&&o.record.id===r.clientId);
+      const kinds=r.action==='sent'?['first_sent','follow_sent']:r.action==='multi'?r.selected:[r.action];
+      require_(a.length>0&&(r.action==='sent'?a.some(o=>kinds.includes(o.record.kind)):kinds.every(k=>a.some(o=>o.record.kind===k)))&&
+        (!receipt||receipt.action===(r.action==='multi'?'outcome':r.action)),'Follow-up action evidence missing');
+      if(r.after)require_(ops.some(o=>o.type==='contact'&&o.id===r.clientId&&o.patch.due===r.after.due),'Follow-up due evidence missing');
+      const i=ops.find(o=>['interaction_v1','interaction_v2'].includes(o.type)&&o.record.actionKey===r.actionKey);
+      if(i)require_(i.record.action===r.action&&JSON.stringify(i.record.selected)===JSON.stringify(r.selected),'Follow-up intent mismatch');
+    }
+  }
+  for(const o of ops.filter(o=>o.type==='undo_activity'&&s.followupByAction[o.key])){
+    require_(ops.filter(v=>v.type==='followup_void_v1'&&v.key===o.key&&v.id===s.followupByAction[o.key]&&v.actor===o.actor).length===1,'Missing follow-up correction');
+  }
+  for(const v of ops.filter(o=>o.type==='followup_void_v1'))require_(actor==='tg:'+v.actor&&ops.some(o=>o.type==='undo_activity'&&o.key===v.key&&o.actor===v.actor),'Unpaired follow-up correction');
+}
+function followReport_(s,filter,asOf){
+  require_(filter&&followDay_(filter.from)&&followDay_(filter.to)&&filter.from<=filter.to&&analyticsTime_(asOf),'Invalid follow-up report period');
+  const today=day_(asOf),scope=t=>(!filter.actor||t.actor===filter.actor)&&(!filter.campaignKey||t.campaignKey===filter.campaignKey);
+  const inPeriod=day=>day>=filter.from&&day<=filter.to;
+  // Replay only facts and corrections known at the requested instant. Keep journal insertion order.
+  // Reports use original promise date; moving a deadline never erases a late completion.
+  const cutoff=Date.parse(asOf),projected=Object.create(null);
+  const transitions=Object.values(s.followupEvents).filter(r=>Date.parse(r.at)<=cutoff&&
+    (!s.followupVoids[r.id]||Date.parse(s.followupVoids[r.id].at)>cutoff));
+  for(const r of transitions){
+    require_(followEq_(r.before,projected[r.clientId]),'Inconsistent historical follow-up projection');
+    if(r.after)projected[r.clientId]=r.after;else delete projected[r.clientId];
+  }
+  const active=Object.values(projected).filter(scope);
+  const closed=transitions.filter(r=>r.before&&['complete','cancel'].includes(r.disposition)&&scope(r.before));
+  const matured=t=>inPeriod(day_(t.originalDue))&&day_(t.originalDue)<=today;
+  const pendingDue=active.filter(matured),closedDue=closed.filter(r=>matured(r.before));
+  const completed=closedDue.filter(r=>r.disposition==='complete'),cancelled=closedDue.filter(r=>r.disposition==='cancel');
+  const onTime=completed.filter(r=>day_(r.at)<=day_(r.before.originalDue)).length;
+  // Today is not fully elapsed. Unfinished tasks due today are shown but excluded from finalized rate.
+  const overdueOriginal=pendingDue.filter(t=>day_(t.originalDue)<today).length;
+  const denominator=completed.length+overdueOriginal;
+  return {schema:1,timezone:'Europe/Moscow',asOf,period:{from:filter.from,to:filter.to},
+    backlog:{open:active.length,dueToday:active.filter(t=>day_(t.due)===today).length,overdue:active.filter(t=>day_(t.due)<today).length,
+      future:active.filter(t=>day_(t.due)>today).length,originalPromiseOverdue:active.filter(t=>day_(t.originalDue)<today).length},
+    cohort:{originalDueTasks:pendingDue.length+closedDue.length,completed:completed.length,onTime,late:completed.length-onTime,
+      pending:pendingDue.length,cancelled:cancelled.length,finalizedDenominator:denominator,rate:denominator?onTime/denominator:null},
+    reschedules:transitions.filter(r=>r.disposition==='reschedule'&&scope(r.before)&&inPeriod(day_(r.at))).length,
+    quality:{legacyTasksNotReconstructed:true,coverage:'tracked_only'}};
+}
+
 function initial_(settings,contacts,scripts) {
   require_(settings.mode==='DEMO'&&settings.storage==='event_log_v1','Demo schema required');
   const quota=Number(settings.daily_goal), followDays=Number(settings.follow_days||3);
@@ -457,7 +584,7 @@ function initial_(settings,contacts,scripts) {
     paused:false,templates};
   require_(cfg.campaign.length>0&&cfg.campaign.length<=80&&cfg.goal.length>0&&cfg.goal.length<=240,'Invalid goal');
   const state={cfg,versions:{1:copy_(cfg)},contacts:Object.create(null),pending:Object.create(null),
-    activities:[],seen:new Set(),plans:Object.create(null),undo:Object.create(null),webReceipts:Object.create(null),interactions:Object.create(null),interactionVoids:Object.create(null)};
+    activities:[],seen:new Set(),plans:Object.create(null),undo:Object.create(null),webReceipts:Object.create(null),interactions:Object.create(null),interactionVoids:Object.create(null),followups:Object.create(null),followupEvents:Object.create(null),followupVoids:Object.create(null),followupByAction:Object.create(null)};
   contacts.forEach(r=>{
     const id=str_(r[0]),name=str_(r[1]);
     require_(/^demo-[0-9]{2,6}$/.test(id)&&name.startsWith('Демо ')&&name.length<=80&&
@@ -484,7 +611,8 @@ function apply_(s,op) {
     const matches=s.activities.filter(r=>r.actionKey===op.key&&r.actor===op.actor);
     require_(matches.length===op.count&&matches.length>0,'Undo event mismatch');
     s.activities=s.activities.filter(r=>!(r.actionKey===op.key&&r.actor===op.actor));
-  }else if(['interaction_v1','interaction_v2','interaction_void_v1'].includes(op.type))analyticsApply_(s,op);
+  }else if(['followup_v1','followup_void_v1'].includes(op.type))followApply_(s,op);
+  else if(['interaction_v1','interaction_v2','interaction_void_v1'].includes(op.type))analyticsApply_(s,op);
   else if(op.type==='activity') s.activities.push(op.record);
   else if(op.type==='config'){
     require_(op.config.version===s.cfg.version+1,'Config revision conflict');
@@ -902,6 +1030,13 @@ function plan_(s,event,now,staff,admins){
       'Список на сегодня пройден. У каждого свой ритм.');
   }
   function stale(){return menu_('Карточка устарела. Откройте раздел снова.');}
+  function scheduleFollow(c,due,goal){
+    patch(c,{status:'waiting',due});
+    const transition=ops[ops.length-1];
+    const r=followMake_(s,c,'schedule',[],due,goal,now,event.analyticsEnabled===true,null);
+    if(r){transition.followupExpected=r.id;emit({type:'followup_v1',record:r});}
+    const result=next();result.text='Следующее касание назначено: '+day_(due)+'\n\n'+result.text;return result;
+  }
   function own(id,rev){
     const c=s.contacts[id];return c&&c.owner===a&&c.rev===Number(rev)&&!['optout','invalid'].includes(c.status)?c:null;
   }
@@ -986,6 +1121,17 @@ function plan_(s,event,now,staff,admins){
       const records=ops.slice(start).filter(op=>op.type==='activity'&&op.record.actionKey===actionKey).map(op=>op.record);
       emit({type:'interaction_v2',record:analyticsMake_(s,event,before,c,k,k==='multi'?draft.selected:[],records,now,actionKey)});
     }
+    if(count){
+      // Use the business transition, not a subsequent navigation patch which may clear contact.due.
+      const lastActivity=ops.map((o,i)=>o.type==='activity'&&o.record.actionKey===actionKey?i:-1).reduce((a,b)=>Math.max(a,b),-1);
+      const business=ops.slice(lastActivity+1).find(o=>o.type==='contact'&&o.id===c.id);
+      if(business){
+        const outcome=Object.assign({},c,business.patch,{rev:c.rev});
+        const r=followMake_(s,outcome,k,k==='multi'?AN_OUTCOMES_.filter(x=>draft.selected.includes(x)):[],
+          business.patch.due||'',outcome.phase==='reply'?'reply':outcome.phase==='referral'?'feedback':'follow',now,event.analyticsEnabled===true,actionKey);
+        if(r){business.followupExpected=r.id;emit({type:'followup_v1',record:r});}
+      }
+    }
     if(count&&reversible.includes(k)){
       emit({type:'undo_set',actor:a,value:{key:actionKey,id:c.id,before,rev:c.rev,count,at:now}});
       if(result.markup&&result.markup.inline_keyboard)
@@ -1011,6 +1157,7 @@ function plan_(s,event,now,staff,admins){
     patch(c,restored);
     emit({type:'undo_activity',actor:a,key:u.key,count:u.count});
     if(s.interactions['i:'+u.key])emit({type:'interaction_void_v1',id:'i:'+u.key,actor:a,key:u.key,at:now});
+    if(s.followupByAction[u.key])emit({type:'followup_void_v1',id:s.followupByAction[u.key],actor:a,key:u.key,at:now});
     emit({type:'undo_set',actor:a,value:null});
     const result=card_(s,c,a,d,false);
     result.text='Отметка отменена. Реальное сообщение или звонок не отменяется.\n\n'+result.text;
@@ -1023,6 +1170,12 @@ function plan_(s,event,now,staff,admins){
     let r=null,code=null;
     if(w.action==='next'){clear();r=next();}
     else if(w.action==='plan'){clear();ensureDay();r=dayList_(s,a,d);}
+    else if(w.action==='schedule'){
+      const c=own(w.contactId,w.rev),due=followDate_(w.dueDay,now);
+      if(!c||!['claimed','ready','waiting','queued'].includes(c.status))code='STALE';
+      else if(!due||!followGoal_(w.goal))code='REQUEST';
+      else{clear();r=scheduleFollow(c,due,w.goal);}
+    }
     else if(w.action==='resume'){
       const c=own(w.contactId,w.rev);
       if(!c||!['queued','waiting','ready'].includes(c.status)||isPaused(c))code='STALE';
@@ -1147,7 +1300,7 @@ function plan_(s,event,now,staff,admins){
         ]);
       }else if(['due1','due3','due7'].includes(k)){
         if(!['claimed','ready','waiting','queued'].includes(c.status))r=stale();
-        else{patch(c,{status:'waiting',due:due_(now,Number(k.slice(3)))});r=next();r.text='Следующее касание назначено: '+day_(c.due)+'\n\n'+r.text;}
+        else r=scheduleFollow(c,due_(now,Number(k.slice(3))),'follow');
        }else if(['optout','invalid'].includes(k)){
         r=inline_(c.fullName+'\n'+(k==='optout'?'Исключить из общения?':'Отметить номер как неверный?'),
           [[btn_('Подтвердить','a:'+c.id+':'+c.rev+':confirm_'+k,'danger')],[btn_('Назад','a:'+c.id+':'+c.rev+':less')]]);
@@ -1595,7 +1748,7 @@ function webParse_(raw){
  if(!v||typeof v!=='object'||Array.isArray(v)||v.protocol!==WEB_PROTOCOL_||
    typeof v.initData!=='string'||!v.initData||v.initData.length>8192||
    typeof v.requestId!=='string'||!/^[a-f0-9]{32}$/.test(v.requestId))return null;
- const fields={home:[],next:[],plan:[],open:['contactId','rev'],resume:['contactId','rev'],sent:['contactId','rev','channel'],skip:['contactId','rev'],
+ const fields={home:[],next:[],plan:[],open:['contactId','rev'],resume:['contactId','rev'],schedule:['contactId','rev','dueDay','goal'],sent:['contactId','rev','channel'],skip:['contactId','rev'],
    outcome:['contactId','rev','selected','note','stay','channel'],undo:['undoKey']};
  if(typeof v.action!=='string'||!Object.prototype.hasOwnProperty.call(fields,v.action))return null;
  const extras=v.action==='outcome'?['reasons','needs'].filter(k=>Object.prototype.hasOwnProperty.call(v,k)):[];
@@ -1605,6 +1758,7 @@ function webParse_(raw){
  if(v.action==='undo'&&(typeof v.undoKey!=='string'||!/^[1-9]\d{0,15}:demo-\d{2,6}:\d+$/.test(v.undoKey)))return null;
  if(['sent','outcome'].includes(v.action)&&(typeof v.channel!=='string'||!Object.prototype.hasOwnProperty.call(CHANNELS,v.channel)))return null;
  if(v.action==='sent'&&v.channel==='call')return null;
+ if(v.action==='schedule'&&(!followDay_(v.dueDay)||!followGoal_(v.goal)))return null;
  if(v.action==='outcome'){
    if(!Array.isArray(v.selected)||!v.selected.length||v.selected.length>8||new Set(v.selected).size!==v.selected.length||
      v.selected.some(x=>!OUTCOME_KEYS.includes(x))||(v.selected.includes('call_missed')&&(v.selected.length!==1||v.channel!=='call'))||
@@ -1628,7 +1782,7 @@ function webSnapshot_(s,a,now,cardId){
  if(own){
    const canRecord=['claimed','ready'].includes(own.status),canSend=canRecord&&!(s.cfg.paused&&own.phase==='first');
    card={id:own.id,rev:own.rev,name:own.fullName,phone:own.phone,stage:STAGES[stage_(s,own)].label,
-     status:own.status,phase:own.phase,due:own.due,canRecord,canSend,canResume:['queued','waiting','ready'].includes(own.status)&&!(s.cfg.paused&&own.phase==='first'),
+     status:own.status,phase:own.phase,due:own.due,followup:s.followups[own.id]?copy_(s.followups[own.id]):null,canRecord,canSend,canResume:['queued','waiting','ready'].includes(own.status)&&!(s.cfg.paused&&own.phase==='first'),
      script:canSend?templateFor_(s,own).text:'',history:s.activities.filter(x=>x.id===own.id).slice(-10).reverse()
        .map(x=>({day:x.day,label:ACTION[x.kind]||x.kind,note:x.note||'',channel:x.actualChannel?CHANNELS[x.actualChannel]||'Не указан':''}))};
  }
@@ -1636,6 +1790,7 @@ function webSnapshot_(s,a,now,cardId){
  return {mode:'DEMO',day:d,goal:s.cfg.goal,paused:s.cfg.paused,
    progress:{count:touched_(s,a,d).size,quota:p?p.quota:s.cfg.quota},
    planCreated:!!p,plan:(p?p.ids:[]).map(id=>s.contacts[id]).filter(c=>c&&c.owner===a).map(c=>({id:c.id,rev:c.rev,name:c.fullName,stage:STAGES[stage_(s,c)].label,status:c.status,due:c.due,done:touched_(s,a,d).has(c.id),canOpen:!['optout','invalid'].includes(c.status)})),
+   followupSummary:followReport_(s,{from:d,to:d,actor:a},now).backlog,
    due:mine.filter(x=>x.status==='ready'||x.status==='waiting'&&x.due&&x.due<=now).length,
    report:{sent:v.sent,follow:v.follow,answers:v.answers,interest:v.interest,feedback:v.feedback,booked:v.booked,missed:v.missed,channels:channelStats_(s,d,a)},
    card,undoKey:u&&uc&&uc.owner===a&&uc.rev===u.rev&&Date.parse(now)-Date.parse(u.at)>=0&&Date.parse(now)-Date.parse(u.at)<=600000&&!['optout','invalid'].includes(uc.status)?u.key:null};
@@ -1649,7 +1804,7 @@ function webPlan_(loaded,a,request,now,staff,admins,digest,analyticsEnabled=fals
    const retained=c&&c.owner===a&&c.rev===r.cardRev&&(!active||active.id===c.id)?c.id:null;
    return {ok:true,replayed:true,receipt:r,snapshot:webSnapshot_(s,a,now,retained)};
  }
- if((w.reasons?.length||w.needs?.length)&&analyticsEnabled!==true)return {ok:false,code:'DISABLED'};
+ if((w.reasons?.length||w.needs?.length||w.action==='schedule')&&analyticsEnabled!==true)return {ok:false,code:'DISABLED'};
  if(w.action==='home')return {ok:true,snapshot:webSnapshot_(s,a,now,null)};
  if(w.action==='open'){
    const c=s.contacts[w.contactId];if(!c||c.owner!==a||c.rev!==w.rev||['optout','invalid'].includes(c.status))return {ok:false,code:'STALE'};
