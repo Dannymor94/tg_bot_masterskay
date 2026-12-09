@@ -69,3 +69,26 @@ function miniConsume_(p,t,now,mask,noteLength){
  recent.push({nonce:t.nonce,exp:t.exp,mask,noteLength});
  p.setProperty(key,JSON.stringify(recent));return 'NEW';
 }
+
+
+// Public Pages transport: synthetic probe only. No CRM data or arbitrary RPC dispatch.
+const PERF_PROTOCOL_='miniapp-perf-v1';
+function perfRequest_(e,confirm){
+ const reject=(requestId,code)=>({protocol:PERF_PROTOCOL_,requestId,ok:false,code});
+ const p=e&&e.postData;
+ if(!p||typeof p.contents!=='string'||p.contents.length>12000||
+   !/^text\/plain(?:\s*;|$)/i.test(String(p.type||'')))return reject(null,'REQUEST');
+ let v;try{v=JSON.parse(p.contents);}catch(_){return reject(null,'REQUEST');}
+ if(!v||typeof v!=='object'||Array.isArray(v))return reject(null,'REQUEST');
+ const id=typeof v.requestId==='string'&&/^[a-f0-9]{32}$/.test(v.requestId)?v.requestId:null;
+ const keys=['protocol','requestId','initData','mask','noteLength','ticket'];
+ if(!id||v.protocol!==PERF_PROTOCOL_||Object.keys(v).length!==keys.length||!keys.every(k=>Object.prototype.hasOwnProperty.call(v,k))||
+   typeof v.initData!=='string'||v.initData.length>8192||typeof v.ticket!=='string'||v.ticket.length>160||
+   !miniMask_(v.mask)||!Number.isInteger(v.noteLength)||v.noteLength<0||v.noteLength>240)return reject(id,'REQUEST');
+ const result=confirm(v.initData,v.mask,v.noteLength,v.ticket);
+ return {protocol:PERF_PROTOCOL_,requestId:id,ok:result.ok===true,code:result.ok===true?undefined:result.code,serverMs:result.serverMs};
+}
+function doPost(e){
+ const result=perfRequest_(e,probeConfirm);
+ return ContentService.createTextOutput(JSON.stringify(result)).setMimeType(ContentService.MimeType.JSON);
+}
