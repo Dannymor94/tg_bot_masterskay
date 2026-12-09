@@ -491,6 +491,7 @@ function followApply_(s,op){
       r.disposition==='reschedule'?!!r.before&&!!r.after&&!f.confirmedContact:
       r.disposition==='complete'?!!r.before&&f.confirmedContact:
       !!r.before&&!r.after&&!f.confirmedContact&&['closed','invalid','optout'].includes(c.status),'Invalid follow-up transition');
+    if(r.before)require_(Date.parse(r.at)>=Date.parse(r.before.createdAt),'Follow-up before creation');
     if(r.after){
       const t=r.after;
       require_(followTaskValid_(s,t,r)&&day_(t.due)>=day_(r.at)&&day_(t.due)<=day_(due_(r.at,90)),'Invalid follow-up date');
@@ -512,9 +513,13 @@ function followApply_(s,op){
   }else throw Error('Unknown follow-up operation');
 }
 function followCheckRow_(s,ops,actor,receipt){
-  for(const op of ops.filter(o=>o.type==='followup_v1')){
+  const records=ops.filter(o=>o.type==='followup_v1');
+  for(const p of ops.filter(o=>o.type==='contact'&&o.followupExpected))
+    require_(records.filter(o=>o.record.id===p.followupExpected&&o.record.clientId===p.id).length===1,'Missing follow-up transition');
+  for(const op of records){
     const r=op.record;
-    require_(actor==='tg:'+r.actor&&ops.some(o=>o.type==='contact'&&o.id===r.clientId&&o.patch.rev===r.contactRev),'Follow-up contact evidence missing');
+    require_(actor==='tg:'+r.actor&&ops.some(o=>o.type==='contact'&&o.id===r.clientId&&o.patch.rev===r.contactRev)&&
+      ops.some(o=>o.type==='contact'&&o.id===r.clientId&&o.followupExpected===r.id),'Follow-up contact evidence missing');
     if(r.action==='schedule'){
       require_((!receipt||receipt.action==='schedule')&&r.after&&ops.some(o=>o.type==='contact'&&o.id===r.clientId&&o.patch.status==='waiting'&&o.patch.due===r.after.due),'Schedule evidence missing');
     }else{
@@ -536,10 +541,16 @@ function followReport_(s,filter,asOf){
   require_(filter&&followDay_(filter.from)&&followDay_(filter.to)&&filter.from<=filter.to&&analyticsTime_(asOf),'Invalid follow-up report period');
   const today=day_(asOf),scope=t=>(!filter.actor||t.actor===filter.actor)&&(!filter.campaignKey||t.campaignKey===filter.campaignKey);
   const inPeriod=day=>day>=filter.from&&day<=filter.to;
-  // As-of projection is intentionally current corrected state, not historical reconstruction.
-  // Reports use original promise date for the denominator; moving a deadline never erases a late completion.
-  const active=Object.values(s.followups).filter(scope);
-  const transitions=Object.values(s.followupEvents).filter(r=>!s.followupVoids[r.id]);
+  // Replay only facts and corrections known at the requested instant. Keep journal insertion order.
+  // Reports use original promise date; moving a deadline never erases a late completion.
+  const cutoff=Date.parse(asOf),projected=Object.create(null);
+  const transitions=Object.values(s.followupEvents).filter(r=>Date.parse(r.at)<=cutoff&&
+    (!s.followupVoids[r.id]||Date.parse(s.followupVoids[r.id].at)>cutoff));
+  for(const r of transitions){
+    require_(followEq_(r.before,projected[r.clientId]),'Inconsistent historical follow-up projection');
+    if(r.after)projected[r.clientId]=r.after;else delete projected[r.clientId];
+  }
+  const active=Object.values(projected).filter(scope);
   const closed=transitions.filter(r=>r.before&&['complete','cancel'].includes(r.disposition)&&scope(r.before));
   const matured=t=>inPeriod(day_(t.originalDue))&&day_(t.originalDue)<=today;
   const pendingDue=active.filter(matured),closedDue=closed.filter(r=>matured(r.before));
@@ -1021,8 +1032,9 @@ function plan_(s,event,now,staff,admins){
   function stale(){return menu_('Карточка устарела. Откройте раздел снова.');}
   function scheduleFollow(c,due,goal){
     patch(c,{status:'waiting',due});
+    const transition=ops[ops.length-1];
     const r=followMake_(s,c,'schedule',[],due,goal,now,event.analyticsEnabled===true,null);
-    if(r)emit({type:'followup_v1',record:r});
+    if(r){transition.followupExpected=r.id;emit({type:'followup_v1',record:r});}
     const result=next();result.text='Следующее касание назначено: '+day_(due)+'\n\n'+result.text;return result;
   }
   function own(id,rev){
@@ -1117,7 +1129,7 @@ function plan_(s,event,now,staff,admins){
         const outcome=Object.assign({},c,business.patch,{rev:c.rev});
         const r=followMake_(s,outcome,k,k==='multi'?AN_OUTCOMES_.filter(x=>draft.selected.includes(x)):[],
           business.patch.due||'',outcome.phase==='reply'?'reply':outcome.phase==='referral'?'feedback':'follow',now,event.analyticsEnabled===true,actionKey);
-        if(r)emit({type:'followup_v1',record:r});
+        if(r){business.followupExpected=r.id;emit({type:'followup_v1',record:r});}
       }
     }
     if(count&&reversible.includes(k)){

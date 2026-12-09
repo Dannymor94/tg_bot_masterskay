@@ -52,6 +52,25 @@ function run(src){
  throws(()=>api.row(s,correction.ops.filter(o=>o.type!=='followup_void_v1'),'m:101:test','tg:101',correction.receipt),'missing correction');
  const first=journal.map(row=>JSON.parse(row[6])).find(p=>p.ops.some(o=>o.type==='followup_v1'));
  throws(()=>api.row(s,first.ops,'m:101:test','tg:202',first.receipt),'actor mismatch');
+ const beforeReschedule=api.report(s,range,'2026-12-10T08:00:00.000Z');
+ ck(beforeReschedule.backlog.open===1&&beforeReschedule.backlog.dueToday===1&&beforeReschedule.reschedules===0&&beforeReschedule.cohort.completed===0,'historical state excludes future schedule changes');
+ const beforeCreation=api.report(s,range,'2026-12-09T07:59:59.000Z');
+ ck(beforeCreation.backlog.open===0&&beforeCreation.cohort.originalDueTasks===0,'no future-created task');
+ throws(()=>api.row(s,first.ops.filter(o=>o.type!=='followup_v1'),'m:101:test','tg:101',first.receipt),'missing followup transition');
+ const hist=init(),journal2=[];
+ const chat=(actor,input,at)=>{const p=api.plan(hist,{actor,kind:'callback',input,analyticsEnabled:true},at,staff,admins);journal2.push(p.ops);return p;};
+ chat('101','next',now);const hc=hist.contacts['demo-01'];
+ chat('101','a:'+hc.id+':'+hc.rev+':due1',now);
+ ck(hist.followups[hc.id].goal==='follow','chat date buttons tracked');
+ chat('101','o:'+hc.id+':'+hc.rev,'2026-12-10T08:00:00.000Z');
+ ck(hist.followups[hc.id]&&api.report(hist,range,'2026-12-10T08:00:00.000Z').cohort.completed===0,'chat open no completion');
+ chat('101','a:'+hc.id+':'+hc.rev+':resume','2026-12-10T08:01:00.000Z');
+ chat('101','a:'+hc.id+':'+hc.rev+':talked','2026-12-10T09:00:00.000Z');
+ ck(api.report(hist,range,'2026-12-10T09:00:00.000Z').cohort.onTime===1,'on time by MSK calendar day');
+ const beforeUndo=api.report(hist,range,'2026-12-10T09:00:30.000Z');
+ chat('101','undo:'+hist.undo['101'].key,'2026-12-10T09:01:00.000Z');
+ ck(api.report(hist,range,'2026-12-10T09:00:30.000Z').cohort.completed===beforeUndo.cohort.completed,'historical state before correction');
+ ck(api.report(hist,range,'2026-12-10T09:01:00.000Z').cohort.completed===0,'correction visible after timestamp');
  const empty=api.report(init(),range,later);ck(empty.cohort.rate===null&&empty.backlog.open===0,'empty denominator');
  return n;
 }
