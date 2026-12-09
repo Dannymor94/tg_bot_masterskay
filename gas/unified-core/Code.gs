@@ -1820,6 +1820,34 @@ function webDigest_(command){
  return Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256,JSON.stringify(command),Utilities.Charset.UTF_8)
    .map(b=>('0'+(b&255).toString(16)).slice(-2)).join('');
 }
+// UX-02: authorized read-only day workspace. No task mutation or implicit allocation.
+function dayWorkspace_(s,a,now){
+ const d=day_(now),p=roster_(s,a,d),ids=new Set(p?p.ids:[]),touched=touched_(s,a,d);
+ const rows=[],summary={active:0,overdue:0,today:0,remaining:0,done:0,deferred:0,excluded:0};
+ for(const c of mine_(s,a)){
+  const inPlan=ids.has(c.id),done=touched.has(c.id),excluded=['invalid','optout'].includes(c.status),closed=c.status==='closed';
+  const task=s.followups[c.id],due=task?.due||c.due||'',dueDay=due?day_(due):'';
+  const actionable=!excluded&&!closed,paused=s.cfg.paused&&c.phase==='first';
+  const dueNow=actionable&&(c.status==='ready'||!!dueDay&&dueDay<=d);
+  if(!inPlan&&!done&&!(actionable&&(c.status==='claimed'||dueNow)))continue;
+  // A contacted person can still have an open task today. Completion and workload are separate.
+  const group=excluded?'excluded':c.status==='claimed'?'active':dueNow&&dueDay&&dueDay<d?'overdue':
+    dueNow?'today':done?'done':closed?'excluded':paused||dueDay>d?'deferred':'remaining';
+  rows.push({id:c.id,rev:c.rev,name:c.fullName,stage:STAGES[stage_(s,c)].label,status:c.status,
+    group,inPlan,done,canOpen:!excluded,dueDay,goal:task?FU_GOALS_[task.goal]:'',tracked:!!task,paused});
+  summary[group]++;
+ }
+ const order=['active','overdue','today','remaining','done','deferred','excluded'];
+ rows.sort((x,y)=>order.indexOf(x.group)-order.indexOf(y.group)||
+   (x.dueDay||'9999').localeCompare(y.dueDay||'9999')||x.id.localeCompare(y.id));
+ // Fixed upper bound for off-plan display; never truncate the assigned plan or contacted rows.
+ const priority=rows.filter(r=>r.inPlan||r.done),extra=rows.filter(r=>!r.inPlan&&!r.done);
+ const shown=new Set([...priority,...extra.slice(0,100)].map(r=>r.id));
+ return {schema:1,day:d,planCreated:!!p,planSize:priority.filter(r=>r.inPlan).length,
+  planDone:priority.filter(r=>r.inPlan&&r.done).length,contacted:touched.size,
+  groups:summary,rows:rows.filter(r=>shown.has(r.id)),hiddenOffPlan:Math.max(0,extra.length-100)};
+}
+
 function webSnapshot_(s,a,now,cardId){
  const d=day_(now),p=roster_(s,a,d),mine=mine_(s,a),active=mine.find(c=>c.status==='claimed'),v=stats_(s,d,a);
  const c=cardId?s.contacts[cardId]:active;
@@ -1838,6 +1866,7 @@ function webSnapshot_(s,a,now,cardId){
      creditedSlots:p?Math.min(p.quota,touched_(s,a,d).size):null,
      quotaRate:p&&creditPlan_(s,a,d)&&!creditQuality_(s,a,d).legacyActivityRows?Math.min(p.quota,touched_(s,a,d).size)/p.quota:null},
    planCreated:!!p,plan:(p?p.ids:[]).map(id=>s.contacts[id]).filter(c=>c&&c.owner===a).map(c=>({id:c.id,rev:c.rev,name:c.fullName,stage:STAGES[stage_(s,c)].label,status:c.status,due:c.due,done:touched_(s,a,d).has(c.id),canOpen:!['optout','invalid'].includes(c.status)})),
+   dayWorkspace:dayWorkspace_(s,a,now),
    followupSummary:followReport_(s,{from:d,to:d,actor:a},now).backlog,
    due:mine.filter(x=>x.status==='ready'||x.status==='waiting'&&x.due&&x.due<=now).length,
    report:{sent:v.sent,follow:v.follow,answers:v.answers,interest:v.interest,feedback:v.feedback,booked:v.booked,missed:v.missed,channels:channelStats_(s,d,a)},

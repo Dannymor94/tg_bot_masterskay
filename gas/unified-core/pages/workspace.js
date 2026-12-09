@@ -11,6 +11,9 @@ function visibleClients(plan,query,filter){
  const words=String(query||'').trim().toLocaleLowerCase('ru').split(/\s+/).filter(Boolean);
  return (plan||[]).filter(x=>(filter==='all'||filter==='done'&&x.done||filter==='open'&&!x.done)&&words.every(w=>String(x.name).toLocaleLowerCase('ru').includes(w)));
 }
+const dayGroups=[['active','В работе'],['overdue','Просрочено'],['today','Вернуться сегодня'],['remaining','Предстоит связаться'],['done','Касание отмечено'],['deferred','Отложено / на паузе'],['excluded','Закрыто / исключено']];
+function dayRows(snap){return snap?.dayWorkspace?.schema===1?snap.dayWorkspace.rows:(snap?.plan||[]).map(r=>({...r,inPlan:true,group:r.status==='claimed'?'active':r.done?'done':['invalid','optout','closed'].includes(r.status)?'excluded':r.status==='waiting'?'deferred':'remaining'}));}
+function daySections(snap){const rows=dayRows(snap);return dayGroups.map(([key,label])=>({key,label,rows:rows.filter(r=>r.group===key)})).filter(g=>g.rows.length);}
 function tabFor(view,origin){return ['card','outcomes'].includes(view)?origin:view;}
 function fontSize(storage){try{const x=storage.getItem('masterskaya-font-v1');return sizes.includes(x)?x:'normal';}catch(_){return 'normal';}}
 function nextFont(size){return sizes[(sizes.indexOf(size)+1)%sizes.length];}
@@ -55,7 +58,7 @@ function createController(send,id,notify){
   if(action==='home')return !dirty()||stale?execute({action}):null;
   if(dirty()&&action!=='outcome')return null;
   if(['next','plan'].includes(action))return execute({action});
-  if(action==='open'&&entry&&snapshot?.plan?.some(x=>x.id===entry.id&&x.rev===entry.rev&&x.canOpen))return execute({action,contactId:entry.id,rev:entry.rev});
+  if(action==='open'&&entry&&dayRows(snapshot).some(x=>x.id===entry.id&&x.rev===entry.rev&&x.canOpen))return execute({action,contactId:entry.id,rev:entry.rev});
   if(action==='resume'&&c?.canResume)return execute({action,contactId:c.id,rev:c.rev});
   if(action==='undo'&&snapshot?.undoKey)return execute({action,undoKey:snapshot.undoKey});
   if(!c||!c.canRecord)return null;
@@ -106,10 +109,9 @@ function mount(win){
    get('compact-count').textContent=snap.progress.count+' / '+snap.progress.quota;get('compact-bar').max=snap.progress.quota;get('compact-bar').value=Math.min(snap.progress.count,snap.progress.quota);
    get('report-basis').textContent=snap.progress.basis==='confirmed'?'Подтверждённые касания. '+(snap.progress.legacyActivityRows?'Часть старых отметок не входит в подтверждённый счёт.':''):'Прежняя методика учёта. Не сравнивайте напрямую с новой аналитикой.';get('goal').textContent=snap.goal;get('due').textContent='Пора связаться: '+snap.due+(snap.paused?' · Новые клиенты на паузе':'');
    get('prepare').hidden=!!snap.planCreated;get('prepare').disabled=disabled||s.dirty;
-   const plan=snap.plan||[];get('plan-count').textContent=plan.length?plan.filter(x=>x.done).length+' из '+plan.length:'';
-   get('day-plan').replaceChildren();for(const x of plan){const b=doc.createElement('button'),a=doc.createElement('span'),z=doc.createElement('small');b.className='plan-row'+(x.done?' done':'')+(x.status==='claimed'?' current':'');a.textContent=(x.done?'✓ ':x.status==='claimed'?'• ':'')+x.name;z.textContent=(x.done?'Касание отмечено · ':x.status==='claimed'?'В работе · ':'')+x.stage+(x.due?' · '+String(x.due).slice(0,10):'');b.append(a,z);b.disabled=disabled||s.dirty||!x.canOpen;b.addEventListener('click',()=>handle(c.act('open',x)));get('day-plan').append(b);}
+   renderDay(s);
    renderClients(s);
-   get('plan-empty').textContent=plan.length?'':snap.planCreated?'Нет доступных клиентов.':'Сформируйте список, чтобы увидеть всех клиентов на сегодня.';
+   get('plan-empty').textContent=dayRows(snap).length?'':snap.planCreated?'Нет доступных клиентов.':'Сформируйте список, чтобы увидеть всех клиентов на сегодня.';
    get('channel-metrics').replaceChildren();for(const [k,label] of [...Object.entries(channels),['unknown','Не указан']]){const r=doc.createElement('div'),l=doc.createElement('span'),v=doc.createElement('strong');r.className='metric';l.textContent=label;v.textContent=String(snap.report.channels?.[k]??0);r.append(l,v);get('channel-metrics').append(r);}
    get('metrics').replaceChildren();for(const [k,label] of [['sent','Первичные касания'],['follow','Продолжения'],['answers','Ответы'],['interest','Есть интерес'],['feedback','Отзывы'],['booked','Записи'],['missed','Нет ответа на звонок']]){const r=doc.createElement('div'),l=doc.createElement('span'),v=doc.createElement('strong');r.className='metric';l.textContent=label;v.textContent=String(snap.report[k]);r.append(l,v);get('metrics').append(r);}
   }
@@ -125,6 +127,30 @@ function mount(win){
   get('note').readOnly=disabled;get('stay').disabled=get('reset').disabled=disabled;get('cancel').disabled=s.busy||!!s.pending;get('reset').hidden=!s.dirty;get('save').disabled=disabled||!s.channel||!s.draft.selected.length;
   get('save').textContent=s.busy?'Сохраняем…':'Подтвердить';
   try{if(s.pending||s.dirty)tg?.enableClosingConfirmation?.();else tg?.disableClosingConfirmation?.();}catch(_){}
+ }
+ function renderDay(s){
+  const snap=s.snapshot,w=snap.dayWorkspace,plan=snap.plan||[],list=get('day-plan');
+  get('day-date').textContent=snap.day?snap.day.split('-').reverse().join('.')+' · МСК':'';
+  get('plan-count').textContent=snap.planCreated?(w?.planDone??plan.filter(r=>r.done).length)+' из '+(w?.planSize??plan.length)+' в списке':'План не сформирован';
+  get('day-basis').textContent=snap.progress.basis==='confirmed'?'Подтверждённые касания'+(snap.progress.legacyActivityRows?' · часть старых отметок не учтена':''):'Прежняя методика учёта';
+  get('day-summary').replaceChildren();
+  if(w?.schema===1)for(const [k,label] of [['overdue','Просрочено'],['today','Вернуться сегодня'],['remaining','Предстоит']]){
+    const cell=doc.createElement('div'),num=doc.createElement('strong'),caption=doc.createElement('small');num.textContent=String(w.groups[k]);caption.textContent=label;cell.append(num,caption);get('day-summary').append(cell);
+  }
+  get('day-overflow').textContent=w?.hiddenOffPlan?'Ещё '+w.hiddenOffPlan+' задач вне плана. Показаны первые 100.':'';
+  list.replaceChildren();
+  for(const g of daySections(snap)){
+    const section=doc.createElement('div'),heading=doc.createElement('h3');
+    section.className='day-group';heading.textContent=g.label+' · '+g.rows.length;section.append(heading);
+    for(const x of g.rows){
+      const b=doc.createElement('button'),a=doc.createElement('span'),z=doc.createElement('small');
+      b.className='plan-row group-'+g.key+(x.done?' done':'')+(g.key==='active'?' current':'');
+      a.textContent=(x.done?'✓ ':'')+x.name;
+      z.textContent=[x.stage,x.goal,x.dueDay?'Срок: '+x.dueDay.split('-').reverse().join('.'):x.due?'Срок указан в карточке':'',!x.inPlan?'Вне плана':'',x.done&&['active','today','overdue'].includes(g.key)?'Касание уже учтено':'',x.paused?'На паузе':''].filter(Boolean).join(' · ');
+      b.append(a,z);b.disabled=s.busy||!!s.pending||s.stale||s.dirty||!x.canOpen;b.addEventListener('click',()=>handle(c.act('open',x)));section.append(b);
+    }
+    list.append(section);
+  }
  }
  function renderClients(s){
   const list=get('client-list');list.replaceChildren();
@@ -170,5 +196,5 @@ function mount(win){
  if(initData)handle(c.act('home'));else notice('Откройте CRM через кнопку Telegram.','bad');
  return c;
 }
-return {toggle,createController,mount,fontSize,nextFont,themePref,visibleClients,tabFor};
+return {toggle,createController,mount,fontSize,nextFont,themePref,visibleClients,tabFor,dayRows,daySections};
 });
