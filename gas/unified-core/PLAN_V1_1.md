@@ -1,10 +1,10 @@
 # CRM V1.1 — approved delivery tracker
-Approved by owner 2026-12-09. Synthetic only, no production deployment. Baseline design d8c1d5e. Status: AN-01 first increment candidate; not complete. All downstream tasks pending until relevant contract is tested and reviewed.
+Approved by owner 2026-12-09. Synthetic only, no production deployment. Baseline design d8c1d5e. Status: AN-01 four increments awaiting cumulative HIGH review; UX-01 shell candidate in parallel without backend changes.
 
 | Task | Status | Dependency / next step |
 |---|---|---|
 | AN-01 | IN_REVIEW (increments 1–4) | Versioned manual interaction facts, default-off switch, correction, period projection; stable campaign transition and structured reason/need facts; follow-up lifecycle candidate; explicit person-day credit candidate; next cumulative independent review, required CI, task coverage and UI parity |
-| UX-01 | Pending | Shared shell, accessibility |
+| UX-01 | IN_REVIEW | Shared shell, local settings, day-list search and navigation; real browser QA pending |
 | UX-02 | Pending | Accurate plan and next actions |
 | UX-03 | Pending | Role-safe list/search |
 | UX-04 | Pending | Card/history parity |

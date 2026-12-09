@@ -4,3 +4,27 @@
 :root{font-size:16px;--hint:color-mix(in srgb,var(--text) 73%,var(--bg));}
 :root[data-font="compact"]{font-size:14px}:root[data-font="large"]{font-size:18px}:root[data-font="xlarge"]{font-size:20px}
 body{font-size:1rem}header strong{font-size:1.25rem}h1{font-size:1.44rem}h2{font-size:1.08rem;margin:10px 0}small,.muted,footer{font-size:.875rem}label,#status{font-size:.875rem}button.small,.delight details,.delight-body p{font-size:.875rem}.delight-body strong{font-size:1.56rem}.header-right{display:flex;align-items:center;gap:6px;flex-wrap:wrap}.font-control{margin:0}.channel-picker{margin:12px 0}.channel-picker label{font-weight:600;display:block;margin-bottom:4px}.channel-picker select{font:inherit;width:100%;min-height:48px;color:var(--text);background:var(--secondary);border:1px solid var(--line);border-radius:11px;padding:8px}.plan-row{text-align:left;display:flex;flex-direction:column;gap:3px;min-height:54px}.plan-row small{font-weight:400}.plan-row.done{border-left:4px solid #559879}.plan-row.current{border-color:#559879}.delight details label{font-size:.875rem}.panel{margin:8px 0}.delight{padding:10px}.header-right small{max-width:100%;overflow-wrap:anywhere}#status.good{color:color-mix(in srgb,#559879 70%,var(--text))}@media(max-width:340px){button{font-size:1rem}}
+
+/* UX-01 shell — theme tokens, 3 persistent tabs, safe-area padding. */
+:root{--accent:#34774e;--accent-text:#fff;--focus:#34774e;--panel:#f2f5ef;--nav-bg:var(--bg)}
+:root[data-theme="light"]{color-scheme:light;--bg:#fcfdf9;--text:#202b24;--secondary:#edf2eb;--accent:#34774e;--focus:#34774e}
+:root[data-theme="dark"]{color-scheme:dark;--bg:#1b231f;--text:#edf5ee;--secondary:#2a352e;--accent:#34774e;--focus:#9bd3aa}
+:root[data-theme="system"]{color-scheme:light dark}
+body{min-height:100vh;min-height:100dvh}
+main{width:100%;max-width:620px;padding:12px 14px calc(7rem + env(safe-area-inset-bottom,0px))}
+header{gap:6px;flex-wrap:wrap}.brand{min-width:0;display:flex;flex-direction:column}.brand small{font-size:.75rem}
+.header-right{margin-left:auto;max-width:100%;justify-content:flex-end}.font-control{max-width:100%}.icon-button{width:44px!important;display:grid;place-items:center}
+.ui-icon{width:22px;height:22px;flex:none}
+.settings{border-bottom:1px solid var(--line);margin:0;padding:4px 0}.settings summary{display:flex;align-items:center;min-height:44px;font-size:.875rem;cursor:pointer}.settings summary:after{content:'＋';margin-left:auto}.settings[open] summary:after{content:'−'}
+.settings label{display:flex;align-items:center;gap:8px;min-height:44px}.settings input[type=checkbox]{width:20px;height:20px;accent-color:var(--accent)}
+.settings select,#client-search{font:inherit;width:100%;min-height:48px;padding:10px;border:1px solid var(--line);border-radius:11px;background:var(--secondary);color:var(--text)}
+nav{position:fixed;z-index:10;bottom:0;left:50%;transform:translateX(-50%);width:100%;max-width:620px;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px;background:var(--nav-bg);border-top:1px solid var(--line);padding:4px 8px calc(6px + env(safe-area-inset-bottom,0px));margin:0}
+nav button{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;min-height:56px;font-size:.8rem;margin:0;padding:5px 2px;background:transparent;border:1px solid transparent;line-height:1.2}
+nav button.active{border-color:var(--line);background:var(--secondary);font-weight:750}nav button.active .ui-icon{stroke-width:2.6}
+.compact-progress{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:.875rem;border:1px solid var(--line);padding:8px 10px;border-radius:10px;margin-bottom:8px}
+.compact-progress progress{flex:1;min-width:60px;height:7px;accent-color:var(--accent)}.compact-progress strong{white-space:nowrap}
+.draft-banner{border:1px solid var(--line);border-radius:10px;padding:8px;font-size:.875rem}.draft-banner button{margin:0}
+.filter-row{display:flex;flex-wrap:wrap;gap:5px;margin:6px 0}.filter-row button{flex:1;min-width:max-content}
+button.primary,button.on{background:var(--accent);color:var(--accent-text)}:focus-visible{outline:2px solid var(--focus);outline-offset:3px}
+#status{margin:6px 0}#card-back{margin:0;text-align:left}section{min-width:0}footer{margin-top:16px}
+@media(max-width:340px){main{padding:10px 10px calc(7rem + env(safe-area-inset-bottom,0px))}.header-right{gap:4px}.font-control{font-size:.8rem}nav button{font-size:.75rem}}
