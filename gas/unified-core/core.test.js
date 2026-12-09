@@ -6,7 +6,8 @@ function run(src){
  let passed=0;const ck=(x,m)=>{if(!x)throw Error(m);passed++};
  const settings={mode:'DEMO',storage:'event_log_v1',daily_goal:'3',follow_days:'3',campaign:'Test',goal:'Feedback'},contacts=Array.from({length:8},(_,i)=>['demo-'+String(i+1).padStart(2,'0'),'Демо '+(i+1),'','new','',0,'']),scripts=['first','reply','follow','referral','clarify'].map(k=>[k,1,k+' {name}']);
  const init=()=>api.init(settings,contacts,scripts),s=init(),staff=['101','202'],admins=['101'],now='2026-12-09T08:00:00.000Z',rows=[];
- const req=(action,fields={},id='a'.repeat(32))=>api.parse(JSON.stringify({protocol:'crm-demo-v1',initData:'fixture',requestId:id,action,...fields}));
+ const fixture=(action,fields)=>['sent','outcome'].includes(action)?{channel:fields.selected?.includes('call_missed')?'call':'wa',...fields}:fields;
+ const req=(action,fields={},id='a'.repeat(32))=>api.parse(JSON.stringify({protocol:'crm-demo-v1',initData:'fixture',requestId:id,action,...fixture(action,fields)}));
  const digest='b'.repeat(64),execute=(actor,r,d=digest)=>{const x=api.web({state:s},actor,r,now,staff,admins,d);if(x.row){rows.push(x.row);const p=JSON.parse(x.row[6]);s.seen.add(x.row[0]);s.webReceipts[x.row[0]]=p.receipt;}return x};
  ck(!api.parse('{}'),'malformed');ck(!req('admin'),'no arbitrary admin');ck(!req('outcome',{contactId:'demo-01',rev:0,selected:['call_missed','booked'],note:'',stay:false}),'exclusive');ck(!req('outcome',{contactId:'demo-01',rev:0,selected:['booked','not_now'],note:'',stay:false}),'exclusive booking');ck(!req('sent',{contactId:'demo-01',rev:0,owner:'202'}),'no owner injection');
  const raw='auth_date=1000&user='+encodeURIComponent(JSON.stringify({id:101}))+'&hash='+'a'.repeat(64);
@@ -49,7 +50,7 @@ function run(src){
   {createTextOutput:s=>({setMimeType:()=>s}),MimeType:{JSON:'json'}},{createHtmlOutput:s=>s},
   {fetch:()=>{network++;return {getResponseCode:()=>200,getContentText:()=>JSON.stringify({ok:true,result:{message_id:500}})}}},{log:()=>{}});
  const signed=actor=>'auth_date='+Math.floor(Date.now()/1000)+'&user='+encodeURIComponent(JSON.stringify({id:Number(actor)}))+'&hash='+'a'.repeat(64);
- const call=(action,fields={},id='a'.repeat(32),actor='101')=>JSON.parse(transport.post({postData:{type:'text/plain',contents:JSON.stringify({protocol:'crm-demo-v1',initData:signed(actor),requestId:id,action,...fields})}}));
+ const call=(action,fields={},id='a'.repeat(32),actor='101')=>JSON.parse(transport.post({postData:{type:'text/plain',contents:JSON.stringify({protocol:'crm-demo-v1',initData:signed(actor),requestId:id,action,...fixture(action,fields)})}}));
  ck(call('home').code==='DISABLED'&&appends===0,'default off');
  props.CRM_WEB_DEMO_ENABLED='yes';ck(call('home',{},'a'.repeat(32),'999').code==='AUTH','auth before data');
  ck(call('home').ok&&appends===0,'read only transport');hold=true;ck(call('next').code==='BUSY'&&appends===0,'lock busy');hold=false;
@@ -68,6 +69,21 @@ function run(src){
  ck(transport.post({parameters:{key:[props.CRM_WEBHOOK_SECRET]},postData:{type:'application/json',contents:JSON.stringify(update)}})==='OK','legacy webhook');
  ck(transport.load(transport.cfg()).state.seen.has('u:77')&&network>0,'mixed replay via actual loader');
  ck(transport.post({postData:{type:'application/json',contents:JSON.stringify(update)}})==='OK'&&appends===4,'unauthenticated webhook no write');
+ const s2=init(),x=(actor,r)=>api.web({state:s2},actor,r,now,staff,admins,digest);
+ const p2=x('101',req('plan',{},'b'.repeat(32)));ck(p2.snapshot.planCreated&&p2.snapshot.plan.length===3&&p2.snapshot.progress.count===0,'plan without contact');
+ const c2=p2.snapshot.plan[1],opened=x('101',req('open',{contactId:c2.id,rev:c2.rev}));ck(opened.snapshot.card.id===c2.id&&!opened.row&&opened.snapshot.card.canResume,'open planned card read only');
+ ck(!x('202',req('open',{contactId:c2.id,rev:c2.rev})).ok,'foreign plan card denied');
+ const resumed=x('101',req('resume',{contactId:c2.id,rev:c2.rev}));ck(resumed.snapshot.card.id===c2.id&&resumed.snapshot.card.canRecord,'resume planned card');
+ const active2=resumed.snapshot.card;
+ ck(!req('sent',{contactId:active2.id,rev:active2.rev,channel:'call'}),'call not a message');
+ ck(!req('sent',{contactId:active2.id,rev:active2.rev,channel:'bogus'}),'invalid channel');
+ ck(!req('outcome',{contactId:active2.id,rev:active2.rev,channel:'wa',selected:['call_missed'],note:'',stay:false}),'missed call requires phone');
+ ck(!api.parse(JSON.stringify({protocol:'crm-demo-v1',initData:'fixture',requestId:'a'.repeat(32),action:'sent',contactId:active2.id,rev:active2.rev})),'actual channel required');
+ const rec=x('101',req('outcome',{contactId:active2.id,rev:active2.rev,channel:'tg',selected:['talked','feedback'],note:'test',stay:false}));
+ ck(rec.snapshot.report.channels.tg===1&&rec.snapshot.report.channels.wa===0,'unique actual channel');
+ ck(rec.snapshot.plan.find(c=>c.id===active2.id).done,'done in plan');
+ ck(s2.activities.filter(r=>r.id===active2.id&&r.kind!=='note').every(r=>r.actualChannel==='tg'),'persist channel per activity');
+ const undone=x('101',req('undo',{undoKey:rec.snapshot.undoKey}));ck(undone.snapshot.report.channels.tg===0,'undo channel count');
  return {core:passed,crm:api.crm().passed,webhook:api.spike().passed};
 }
 if(require.main===module)console.log(JSON.stringify(run(src)));

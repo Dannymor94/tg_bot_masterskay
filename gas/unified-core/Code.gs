@@ -428,6 +428,14 @@ function dayList_(s,a,d,offset=0){
     '\n'+(lines.join('\n')||'Пока нет доступных клиентов.')+
     '\n\nПо одному, без суеты.',rows);
 }
+function channelStats_(s,d,actor){
+ const keys=Object.keys(CHANNELS).concat('unknown'),sets=Object.fromEntries(keys.map(k=>[k,new Set()]));
+ const kinds=['first_sent','follow_sent','reply','talked','interest','feedback','objection','booked','referral','not_now','call_missed'];
+ s.activities.filter(x=>x.day===d&&(!actor||x.actor===actor)&&kinds.includes(x.kind)).forEach(x=>{
+   const k=Object.prototype.hasOwnProperty.call(CHANNELS,x.actualChannel)?x.actualChannel:'unknown';sets[k].add(x.id);
+ });
+ return Object.fromEntries(keys.map(k=>[k,sets[k].size]));
+}
 function report_(s,d,staff){
   const v=stats_(s,d,null),lines=staff.map(id=>{
     const x=stats_(s,d,id);const p=roster_(s,id,d),n=touched_(s,id,d).size;
@@ -437,7 +445,7 @@ function report_(s,d,staff){
   return inline_('Отчёт · '+d+' (МСК)\n\nПервичные касания: '+v.sent+'\nПродолжения: '+v.follow+
     '\nОтветили: '+v.answers+'\nИнтерес: '+v.interest+'\nОтзывы: '+v.feedback+'\nРекомендации: '+v.referral+
     '\nЗаписались: '+v.booked+'\nНе дозвонились: '+v.missed+'\nЗавершено: '+v.closed+'\nНе беспокоить: '+v.optout+'\n\nПо сотрудникам:\n'+lines.join('\n')+
-    '\n\nКасания отмечены вручную. План зафиксирован на день.',[[btn_('Обновить','report')]]);
+    '\n\nКаналы · уникальные клиенты, включая попытки:\n'+Object.entries(channelStats_(s,d,null)).map(([k,n])=>(CHANNELS[k]||'Не указан')+': '+n).join('\n')+'\nОдин клиент может быть в нескольких каналах.\n\nКасания отмечены вручную. План зафиксирован на день.',[[btn_('Обновить','report')]]);
 }
 function html_(v){return String(v).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');}
 function cardFormat_(text,name){
@@ -646,6 +654,7 @@ function plan_(s,event,now,staff,admins){
     const record={id:c.id,actor:a,kind,day:d,at:now,version:c.version};
     if(actionKey)record.actionKey=actionKey;
     if(c.channel)record.preferredChannel=c.channel;
+    if(event.kind==='web'&&event.web.channel&&kind!=='note')record.actualChannel=event.web.channel;
     if(note)record.note=note;emit({type:'activity',record});
   }
   function change(values){emit({type:'config',config:Object.assign(copy_(s.cfg),values,{version:s.cfg.version+1})});}
@@ -809,6 +818,12 @@ function plan_(s,event,now,staff,admins){
     const w=event.web;
     let r=null,code=null;
     if(w.action==='next'){clear();r=next();}
+    else if(w.action==='plan'){clear();ensureDay();r=dayList_(s,a,d);}
+    else if(w.action==='resume'){
+      const c=own(w.contactId,w.rev);
+      if(!c||!['queued','waiting','ready'].includes(c.status)||isPaused(c))code='STALE';
+      else{clear();const active=current();if(active&&active.id!==c.id)patch(active,{status:active.phase==='first'?'queued':'ready',due:active.phase==='first'?'':now});extendPlan(c);r=claim(c);}
+    }
     else if(w.action==='undo'){
       const u=s.undo[a],c=u&&s.contacts[u.id];
       if(!u||u.key!==w.undoKey||!c||c.owner!==a||c.rev!==u.rev||
@@ -1375,16 +1390,18 @@ function webParse_(raw){
  if(!v||typeof v!=='object'||Array.isArray(v)||v.protocol!==WEB_PROTOCOL_||
    typeof v.initData!=='string'||!v.initData||v.initData.length>8192||
    typeof v.requestId!=='string'||!/^[a-f0-9]{32}$/.test(v.requestId))return null;
- const fields={home:[],next:[],sent:['contactId','rev'],skip:['contactId','rev'],
-   outcome:['contactId','rev','selected','note','stay'],undo:['undoKey']};
+ const fields={home:[],next:[],plan:[],open:['contactId','rev'],resume:['contactId','rev'],sent:['contactId','rev','channel'],skip:['contactId','rev'],
+   outcome:['contactId','rev','selected','note','stay','channel'],undo:['undoKey']};
  if(typeof v.action!=='string'||!Object.prototype.hasOwnProperty.call(fields,v.action))return null;
  const keys=['protocol','initData','requestId','action'].concat(fields[v.action]);
  if(Object.keys(v).length!==keys.length||!keys.every(k=>Object.prototype.hasOwnProperty.call(v,k)))return null;
  if(fields[v.action].includes('contactId')&&(typeof v.contactId!=='string'||!/^demo-\d{2,6}$/.test(v.contactId)||!Number.isSafeInteger(v.rev)||v.rev<0))return null;
  if(v.action==='undo'&&(typeof v.undoKey!=='string'||!/^[1-9]\d{0,15}:demo-\d{2,6}:\d+$/.test(v.undoKey)))return null;
+ if(['sent','outcome'].includes(v.action)&&(typeof v.channel!=='string'||!Object.prototype.hasOwnProperty.call(CHANNELS,v.channel)))return null;
+ if(v.action==='sent'&&v.channel==='call')return null;
  if(v.action==='outcome'){
    if(!Array.isArray(v.selected)||!v.selected.length||v.selected.length>8||new Set(v.selected).size!==v.selected.length||
-     v.selected.some(x=>!OUTCOME_KEYS.includes(x))||(v.selected.includes('call_missed')&&v.selected.length!==1)||
+     v.selected.some(x=>!OUTCOME_KEYS.includes(x))||(v.selected.includes('call_missed')&&(v.selected.length!==1||v.channel!=='call'))||
      (v.selected.includes('booked')&&v.selected.includes('not_now'))||typeof v.note!=='string'||v.note.length>240||typeof v.stay!=='boolean')return null;
  }
  // Canonical operation identity excludes short-lived authentication; selected order is semantically irrelevant.
@@ -1403,15 +1420,16 @@ function webSnapshot_(s,a,now,cardId){
  if(own){
    const canRecord=['claimed','ready'].includes(own.status),canSend=canRecord&&!(s.cfg.paused&&own.phase==='first');
    card={id:own.id,rev:own.rev,name:own.fullName,phone:own.phone,stage:STAGES[stage_(s,own)].label,
-     status:own.status,phase:own.phase,due:own.due,canRecord,canSend,
+     status:own.status,phase:own.phase,due:own.due,canRecord,canSend,canResume:['queued','waiting','ready'].includes(own.status)&&!(s.cfg.paused&&own.phase==='first'),
      script:canSend?templateFor_(s,own).text:'',history:s.activities.filter(x=>x.id===own.id).slice(-10).reverse()
-       .map(x=>({day:x.day,label:ACTION[x.kind]||x.kind,note:x.note||''}))};
+       .map(x=>({day:x.day,label:ACTION[x.kind]||x.kind,note:x.note||'',channel:x.actualChannel?CHANNELS[x.actualChannel]||'Не указан':''}))};
  }
  const u=s.undo[a],uc=u&&s.contacts[u.id];
  return {mode:'DEMO',day:d,goal:s.cfg.goal,paused:s.cfg.paused,
    progress:{count:touched_(s,a,d).size,quota:p?p.quota:s.cfg.quota},
+   planCreated:!!p,plan:(p?p.ids:[]).map(id=>s.contacts[id]).filter(c=>c&&c.owner===a).map(c=>({id:c.id,rev:c.rev,name:c.fullName,stage:STAGES[stage_(s,c)].label,status:c.status,due:c.due,done:touched_(s,a,d).has(c.id),canOpen:!['optout','invalid'].includes(c.status)})),
    due:mine.filter(x=>x.status==='ready'||x.status==='waiting'&&x.due&&x.due<=now).length,
-   report:{sent:v.sent,follow:v.follow,answers:v.answers,interest:v.interest,feedback:v.feedback,booked:v.booked,missed:v.missed},
+   report:{sent:v.sent,follow:v.follow,answers:v.answers,interest:v.interest,feedback:v.feedback,booked:v.booked,missed:v.missed,channels:channelStats_(s,d,a)},
    card,undoKey:u&&uc&&uc.owner===a&&uc.rev===u.rev&&Date.parse(now)-Date.parse(u.at)>=0&&Date.parse(now)-Date.parse(u.at)<=600000&&!['optout','invalid'].includes(uc.status)?u.key:null};
 }
 function webPlan_(loaded,a,request,now,staff,admins,digest){
@@ -1424,12 +1442,16 @@ function webPlan_(loaded,a,request,now,staff,admins,digest){
    return {ok:true,replayed:true,receipt:r,snapshot:webSnapshot_(s,a,now,retained)};
  }
  if(w.action==='home')return {ok:true,snapshot:webSnapshot_(s,a,now,null)};
+ if(w.action==='open'){
+   const c=s.contacts[w.contactId];if(!c||c.owner!==a||c.rev!==w.rev||['optout','invalid'].includes(c.status))return {ok:false,code:'STALE'};
+   return {ok:true,snapshot:webSnapshot_(s,a,now,c.id)};
+ }
  const before=touched_(s,a,day_(now)).size;
  const plan=plan_(s,{actor:a,kind:'web',input:'',web:w},now,staff,admins);
  if(plan.code)return {ok:false,code:plan.code,snapshot:webSnapshot_(s,a,now,null)};
  const after=touched_(s,a,day_(now)).size,p=roster_(s,a,day_(now));
  const receipt={actor:a,id:request.requestId,digest,action:w.action,before,after,quota:p?p.quota:s.cfg.quota,
-   outcomes:w.action==='outcome'?w.selected:[],cardId:plan.response?.cardId||null,
+   outcomes:w.action==='outcome'?w.selected:[],channel:w.channel||null,cardId:plan.response?.cardId||null,
    cardRev:plan.response?.cardId?s.contacts[plan.response.cardId].rev:null};
  const activity=plan.ops.find(x=>x.type==='activity'),change=plan.ops.find(x=>x.type==='contact');
  const payload=JSON.stringify({ops:plan.ops,receipt});
@@ -1453,7 +1475,7 @@ function webCRM_(e,cfg){
    const loaded=loadCRM_(cfg),result=webPlan_(loaded,a,req,new Date().toISOString(),cfg.staff,cfg.admins,webDigest_(req.command));
    if(result.row){loaded.history.appendRow(result.row);SpreadsheetApp.flush();}
    delete result.row;
-   if(result.receipt){const r=result.receipt;result.receipt={id:r.id,action:r.action,before:r.before,after:r.after,quota:r.quota,outcomes:r.outcomes};}
+   if(result.receipt){const r=result.receipt;result.receipt={id:r.id,action:r.action,before:r.before,after:r.after,quota:r.quota,outcomes:r.outcomes,channel:r.channel||null};}
    return reply(result);
  }catch(_){return reply({ok:false,code:'SERVER'});}
  finally{if(locked)lock.releaseLock();}
