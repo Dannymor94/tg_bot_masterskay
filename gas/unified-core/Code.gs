@@ -790,16 +790,16 @@ function channelStats_(s,d,actor){
  });
  return Object.fromEntries(keys.map(k=>[k,sets[k].size]));
 }
-function report_(s,d,staff){
-  const v=stats_(s,d,null),lines=staff.map(id=>{
+function report_(s,d,staff,actor=null){
+  const v=stats_(s,d,actor),lines=staff.filter(id=>!actor||id===actor).map(id=>{
     const x=stats_(s,d,id);const p=roster_(s,id,d),n=touched_(s,id,d).size;
     return id+': '+(p?n+'/'+p.quota:'план не сформирован')+(creditPlan_(s,id,d)?'':' (прежний учёт)')+' · ответы '+x.answers+
       ' · интерес '+x.interest+' · отзывы '+x.feedback;
   });
-  return inline_('Отчёт · '+d+' (МСК)'+(creditTeam_(s,d)?'\nПодтверждённые взаимодействия; старые отметки не включены.':'\nПрежняя методика учёта')+'\n\nПервичные касания: '+v.sent+'\nПродолжения: '+v.follow+
+  return inline_((actor?'Личный отчёт':'Отчёт')+' · '+d+' (МСК)'+((actor?creditPlan_(s,actor,d):creditTeam_(s,d))?'\nПодтверждённые взаимодействия; старые отметки не включены.':'\nПрежняя методика учёта')+'\n\nПервичные касания: '+v.sent+'\nПродолжения: '+v.follow+
     '\nОтветили: '+v.answers+'\nИнтерес: '+v.interest+'\nОтзывы: '+v.feedback+'\nРекомендации: '+v.referral+
     '\nЗаписались: '+v.booked+'\nНе дозвонились: '+v.missed+'\nЗавершено: '+v.closed+'\nНе беспокоить: '+v.optout+'\n\nПо сотрудникам:\n'+lines.join('\n')+
-    '\n\nКаналы · уникальные клиенты, включая попытки:\n'+Object.entries(channelStats_(s,d,null)).map(([k,n])=>(CHANNELS[k]||'Не указан')+': '+n).join('\n')+'\nОдин клиент может быть в нескольких каналах.\n\nКасания отмечены вручную. План зафиксирован на день.',[[btn_('Обновить','report')]]);
+    '\n\nКаналы · уникальные клиенты, включая попытки:\n'+Object.entries(channelStats_(s,d,actor)).map(([k,n])=>(CHANNELS[k]||'Не указан')+': '+n).join('\n')+'\nОдин клиент может быть в нескольких каналах.\n\nКасания отмечены вручную. План зафиксирован на день.',[[btn_('Обновить','report')]]);
 }
 function html_(v){return String(v).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');}
 function cardFormat_(text,name){
@@ -1314,7 +1314,7 @@ function plan_(s,event,now,staff,admins){
       r=(filter==='all'||filter==='due'||Object.prototype.hasOwnProperty.call(STAGES,filter))&&Number.isInteger(offset)&&offset>=0?
         list_(s,a,'',false,now,offset,filter):stale();
     }else if(input==='search'){pending({kind:'search'});r=prompt_('Введите ФИО, имя, номер телефона (от 3 цифр) или ID.');}
-    else if(input==='report'){r=report_(s,d,staff);if(event.compact===true)r.markup.inline_keyboard.push([chatOpen_()],[btn_('Назад','home')]);}
+    else if(input==='report'){r=report_(s,d,staff,event.analyticsEnabled===true&&!admin?a:null);if(event.compact===true)r.markup.inline_keyboard.push([chatOpen_()],[btn_('Назад','home')]);}
     else if(input==='/admin'||input==='admin')r=adminMenu_();
     else if(input==='admin:scripts')r=settings_(s,true);
     else if(input==='admin:goals')r=settings_(s,false);
@@ -1808,7 +1808,7 @@ function webParse_(raw){
  if(!v||typeof v!=='object'||Array.isArray(v)||v.protocol!==WEB_PROTOCOL_||
    typeof v.initData!=='string'||!v.initData||v.initData.length>8192||
    typeof v.requestId!=='string'||!/^[a-f0-9]{32}$/.test(v.requestId))return null;
- const fields={home:[],next:[],plan:[],catalog:['query','scope','stage','offset'],history:['contactId','rev','offset'],take:['contactId','rev'],open:['contactId','rev'],resume:['contactId','rev'],schedule:['contactId','rev','dueDay','goal'],sent:['contactId','rev','channel'],skip:['contactId','rev'],
+ const fields={home:[],next:[],plan:[],report:['scope','period'],catalog:['query','scope','stage','offset'],history:['contactId','rev','offset'],take:['contactId','rev'],open:['contactId','rev'],resume:['contactId','rev'],schedule:['contactId','rev','dueDay','goal'],sent:['contactId','rev','channel'],skip:['contactId','rev'],
    outcome:['contactId','rev','selected','note','stay','channel'],undo:['undoKey']};
  if(typeof v.action!=='string'||!Object.prototype.hasOwnProperty.call(fields,v.action))return null;
  const extras=v.action==='outcome'?['reasons','needs'].filter(k=>Object.prototype.hasOwnProperty.call(v,k)):[];
@@ -1819,6 +1819,7 @@ function webParse_(raw){
  if(['sent','outcome'].includes(v.action)&&(typeof v.channel!=='string'||!Object.prototype.hasOwnProperty.call(CHANNELS,v.channel)))return null;
  if(v.action==='sent'&&v.channel==='call')return null;
  if(v.action==='catalog'&&!catalogQuery_(v))return null;
+ if(v.action==='report'&&!reportQuery_(v))return null;
  if(v.action==='history'&&(!Number.isSafeInteger(v.offset)||v.offset<0||v.offset>200000||v.offset%20!==0))return null;
  if(v.action==='schedule'&&(!followDay_(v.dueDay)||!followGoal_(v.goal)))return null;
  if(v.action==='outcome'){
@@ -1950,9 +1951,44 @@ function webSnapshot_(s,a,now,cardId,historyOffset=0){
    report:{sent:v.sent,follow:v.follow,answers:v.answers,interest:v.interest,feedback:v.feedback,booked:v.booked,missed:v.missed,channels:channelStats_(s,d,a)},
    card,undoKey:u&&uc&&uc.owner===a&&uc.rev===u.rev&&Date.parse(now)-Date.parse(u.at)>=0&&Date.parse(now)-Date.parse(u.at)<=600000&&!['optout','invalid'].includes(uc.status)?u.key:null};
 }
+
+// AN-02: bounded read-only reports. Reuse AN-01 facts and plan denominators.
+const REPORT_DAYS_=Object.freeze({today:1,week:7,month:30});
+function reportQuery_(w){
+ return !!w&&['mine','team'].includes(w.scope)&&typeof w.period==='string'&&Object.prototype.hasOwnProperty.call(REPORT_DAYS_,w.period);
+}
+function reportSummary_(v){
+ return {interactions:v.interactions,attempts:v.attempts,messagesSent:v.messagesSent,confirmedClients:v.confirmedClients,
+   attemptedClients:v.attemptedClients,repliedClients:v.repliedClients,interestClients:v.interestClients,
+   feedbackClients:v.feedbackClients,bookingReportedClients:v.bookingReportedClients,missedCallAttempts:v.missedCallAttempts,
+   plan:v.plan,quality:{legacyActivityRows:v.quality.legacyActivityRows,unknownChannelInteractions:v.quality.unknownChannelInteractions,
+   verifiedBookings:v.quality.verifiedBookings,verifiedAttendance:v.quality.verifiedAttendance}};
+}
+function reportRead_(s,a,w,now,staff,admins,enabled){
+ if(!staff.includes(a))return {ok:false,code:'AUTH'};
+ if(!reportQuery_(w))return {ok:false,code:'REQUEST'};
+ if(w.scope==='team'&&!admins.includes(a))return {ok:false,code:'FORBIDDEN'};
+ if(enabled!==true)return {ok:false,code:'DISABLED'};
+ const to=day_(now),days=REPORT_DAYS_[w.period],from=day_(due_(now,1-days));
+ const filter={from,to,...(w.scope==='mine'?{actor:a}:{})};
+ const summary=reportSummary_(analyticsPeriod_(s,filter)),follow=followReport_(s,filter,now);
+ // Partition once for daily projections. Full journal mapping is preserved for legacy detection.
+ const daily=Object.create(null),mapped=new Set(Object.values(s.interactions).map(r=>r.actionKey));
+ for(let i=days-1;i>=0;i--){const d=day_(due_(now,-i));daily[d]={interactions:Object.create(null),interactionVoids:s.interactionVoids,activities:[],plans:Object.create(null)};}
+ for(const [id,r] of Object.entries(s.interactions))if(daily[r.day]&&(!filter.actor||r.actor===filter.actor))daily[r.day].interactions[id]=r;
+ for(const r of s.activities)if(daily[r.day]&&(!filter.actor||r.actor===filter.actor)&&!mapped.has(r.actionKey))daily[r.day].activities.push(r);
+ for(const [k,p] of Object.entries(s.plans)){const [actor,d]=k.split(':');if(daily[d]&&(!filter.actor||actor===filter.actor))daily[d].plans[k]=p;}
+ const trend=Object.entries(daily).map(([d,ds])=>{const v=analyticsPeriod_(ds,{from:d,to:d,...(filter.actor?{actor:filter.actor}:{})});return {day:d,confirmedClients:v.confirmedClients,plan:v.plan};});
+ // Team total includes historical actors; breakdown is explicitly current authorized staff.
+ const members=w.scope==='team'?[...new Set(staff)].map(actor=>({actor,summary:reportSummary_(analyticsPeriod_(s,{from,to,actor}))})): [];
+ return {ok:true,report:{schema:1,scope:w.scope,periodKey:w.period,period:{from,to,timezone:'Europe/Moscow'},asOf:now,
+   summary,trend,followup:{backlog:follow.backlog,cohort:follow.cohort,reschedules:follow.reschedules,quality:follow.quality},members}};
+}
+
 function webPlan_(loaded,a,request,now,staff,admins,digest,analyticsEnabled=false,creditEnabled=false){
  const s=loaded.state,w=request.command,key='m:'+a+':'+request.requestId;
- const snap=(id,offset=0)=>{const x=webSnapshot_(s,a,now,id,offset);x.capabilities.structuredOutcomes=analyticsEnabled===true?1:0;x.capabilities.scheduling=analyticsEnabled===true?1:0;if(x.card)x.card.canSchedule=analyticsEnabled===true&&['claimed','ready','waiting','queued'].includes(x.card.status);if(analyticsEnabled===true&&x.card?.status==='waiting'&&x.card.phase!=='first')x.card.canRecord=true;return x;};
+ if(w.action==='report'){if(s.seen.has(key))return {ok:false,code:'CONFLICT'};return reportRead_(s,a,w,now,staff,admins,analyticsEnabled);}
+ const snap=(id,offset=0)=>{const x=webSnapshot_(s,a,now,id,offset);x.capabilities.structuredOutcomes=analyticsEnabled===true?1:0;x.capabilities.scheduling=analyticsEnabled===true?1:0;x.capabilities.reports=analyticsEnabled===true?1:0;x.capabilities.teamReports=analyticsEnabled===true&&admins.includes(a)?1:0;if(x.card)x.card.canSchedule=analyticsEnabled===true&&['claimed','ready','waiting','queued'].includes(x.card.status);if(analyticsEnabled===true&&x.card?.status==='waiting'&&x.card.phase!=='first')x.card.canRecord=true;return x;};
  if(s.seen.has(key)){
    const r=s.webReceipts[key];
    if(!r||r.digest!==digest)return {ok:false,code:'CONFLICT'};
