@@ -685,6 +685,7 @@ const STAGES={
   replied:{label:'Есть ответ',icon:'🟢',rank:1},
   interest:{label:'Есть интерес',icon:'🟢',rank:0},
   feedback:{label:'Отзыв',icon:'🟣',rank:2},
+  referral:{label:'Рекомендация',icon:'🟣',rank:2},
   objection:{label:'Сомнения',icon:'🟠',rank:2},
   result:{label:'Результат',icon:'✅',rank:5},
   blocked:{label:'Исключён',icon:'⛔',rank:6}
@@ -696,7 +697,7 @@ function stage_(s,c,index){
   const recent=index?index.get(c.id):s.activities.slice().reverse().find(x=>x.id===c.id&&
     ['reply','interest','feedback','objection','referral','talked','booked','not_now'].includes(x.kind));
   if(recent)return {reply:'replied',interest:'interest',feedback:'feedback',
-    objection:'objection',referral:'replied',talked:'replied',booked:'result',not_now:'deferred'}[recent.kind];
+    objection:'objection',referral:'referral',talked:'replied',booked:'result',not_now:'deferred'}[recent.kind];
   return c.status==='ready'?'replied':'waiting';
 }
 function displayStage_(s,c){

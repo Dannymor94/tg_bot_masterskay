@@ -88,8 +88,8 @@ function createController(send,id,notify){
   if(action==='undo'&&snapshot?.undoKey)return execute({action,undoKey:snapshot.undoKey});
   if(!c||!c.canRecord)return null;
   if(action==='outcome'&&draft.selected.length&&channel)return execute({action,contactId:c.id,rev:c.rev,selected:[...draft.selected],note:draft.note,stay:draft.stay,channel,...(draft.reasons.length?{reasons:[...draft.reasons]}:{}),...(draft.needs.length?{needs:[...draft.needs]}:{})});
-  if(action==='sent'&&channel&&channel!=='call')return execute({action,contactId:c.id,rev:c.rev,channel});
-  if(action==='skip')return execute({action,contactId:c.id,rev:c.rev});
+  if(action==='sent'&&c.canSend!==false&&channel&&channel!=='call')return execute({action,contactId:c.id,rev:c.rev,channel});
+  if(action==='skip'&&c.status!=='waiting')return execute({action,contactId:c.id,rev:c.rev});
   return null;
  }
  return {read,navigate,select,tag,edit,setChannel,act,retry,back(){if(!busy&&!pending){view='card';changed();}},backToList(){if(!busy&&!pending){view=origin;changed();}},reset(){if(!busy&&!pending&&!stale){clear();changed();}}};
@@ -181,7 +181,7 @@ function mount(win){
     list.append(section);
   }
  }
- const catalogStages=[["all","Все этапы"],["due","Пора связаться"],["write","Нужно написать"],["waiting","Ждём ответа"],["replied","Есть ответ"],["interest","Есть интерес"],["feedback","Отзыв"],["objection","Сомнения"],["deferred","Не сейчас"],["result","Результат"],["blocked","Исключён"]];
+ const catalogStages=[["all","Все этапы"],["due","Пора связаться"],["write","Нужно написать"],["waiting","Ждём ответа"],["replied","Есть ответ"],["interest","Есть интерес"],["feedback","Отзыв"],["referral","Рекомендация"],["objection","Сомнения"],["deferred","Не сейчас"],["result","Результат"],["blocked","Исключён"]];
  function catalogParams(offset=0){return {query:get('client-search').value.trim(),scope:get('catalog-scope').value||'all',stage:get('catalog-stage').value||'all',offset};}
  function loadCatalog(offset=0){return handle(c.act('catalog',catalogParams(offset)));}
  function enterClients(focus=false){
@@ -200,7 +200,7 @@ function mount(win){
     get('catalog-prev').disabled=disabled||changed||!p?.hasPrevious;get('catalog-next').disabled=disabled||changed||!p?.hasNext;
     get('catalog-range').textContent=p&&p.total?(p.offset+1)+'–'+(p.offset+p.rows.length)+' из '+p.total:'0';
     if(p){
-      for(const [k,label] of catalogStages.filter(([k])=>k!=='all'&&k!=='due')){
+      for(const [k,label] of catalogStages.filter(([k])=>k!=='all'&&k!=='due'&&Object.prototype.hasOwnProperty.call(p.counts,k))){
         const b=doc.createElement('button');b.className='small stage-chip stage-'+k;b.textContent=label+' · '+p.counts[k];b.disabled=disabled||changed;b.setAttribute('aria-pressed',String(p.stage===k));b.addEventListener('click',()=>{get('catalog-stage').value=k;loadCatalog();});get('catalog-counts').append(b);
       }
       for(const x of p.rows){

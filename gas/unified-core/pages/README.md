@@ -26,3 +26,5 @@ Hardening: numeric ordering for same-time history entries, quick buttons without
 
 ## UX-05 / T-916 — structured outcome form
 Local optional reason/need tags, cleared when incompatible, single frozen outcome request, capability gate, explicit incoming reply distinct from outgoing attempt, waiting contact reply without resume. Referral no longer closes contact on new actions; historical closed records unchanged; old legacy closed statistic retains its prior definition. No live access or deployment. 16 targeted backend checks; cumulative tests and independent review pending.
+
+Hardening: referral has its own current stage (not reply or closure), waiting card blocks send/skip until resumed, explicit outcome draft tests cover tag gating, pruning, frozen retry, tab navigation and legacy capability. Controller 54 checks, targeted server 16. Legacy aggregate closure remains prior definition, not new confirmed analytics. Browser/Telegram not tested.

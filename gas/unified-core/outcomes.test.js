@@ -19,7 +19,7 @@ function run(src){
  ck(!s.activities.some(a=>a.kind==='first_sent'),'no invented send for explicit reply');
  ck(go('101',q,false).replayed&&journal.length===2,'retry one row');
  x=go('101',req('undo',{undoKey:x.snapshot.undoKey}));ck(api.period(s,range).confirmedClients===0&&api.period(s,range).taxonomy.reasons.knownClients===0,'undo tags');
- c=x.snapshot.card;x=go('101',req('outcome',{contactId:c.id,rev:c.rev,selected:['referral'],note:'',stay:true,channel:'wa'}));ck(x.ok&&s.contacts[id].status==='ready'&&api.stage(s,s.contacts[id])==='replied','referral alone open');
+ c=x.snapshot.card;x=go('101',req('outcome',{contactId:c.id,rev:c.rev,selected:['referral'],note:'',stay:true,channel:'wa'}));ck(x.ok&&s.contacts[id].status==='ready'&&api.stage(s,s.contacts[id])==='referral','referral alone open');
  ck(api.period(s,range).confirmedClients===0,'referral alone not contact');
  c=x.snapshot.card;x=go('101',req('sent',{contactId:id,rev:c.rev,channel:'wa'}));c=s.contacts[id];
  x=go('101',req('open',{contactId:id,rev:c.rev}));ck(x.snapshot.card.canRecord&&!x.snapshot.card.canSend,'waiting inbound allowed, not send');
