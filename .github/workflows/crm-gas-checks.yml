@@ -1,0 +1,55 @@
+name: CRM GAS and Mini App checks
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - 'gas/unified-core/**'
+      - '.github/workflows/crm-gas-checks.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: crm-gas-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  synthetic:
+    name: GAS and Mini App synthetic tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Run all CRM JavaScript suites
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --version
+          for test in gas/unified-core/*.test.js gas/unified-core/pages/*.test.js; do
+            echo "::group::$test"
+            node "$test"
+            echo "::endgroup::"
+          done
+      - name: Check JavaScript syntax
+        run: |
+          node --check < gas/unified-core/Code.gs
+          node --check gas/unified-core/pages/workspace.js
+          node --check gas/unified-core/pages/delight.js
+  browser:
+    name: Offline Chromium Mini App checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Install pinned browser test dependency
+        run: |
+          npm install --prefix "$RUNNER_TEMP/crm-browser" --no-save --ignore-scripts playwright@1.57.0
+          "$RUNNER_TEMP/crm-browser/node_modules/.bin/playwright" install --with-deps chromium
+      - name: Run offline browser against synthetic GAS responses
+        run: NODE_PATH="$RUNNER_TEMP/crm-browser/node_modules" node gas/unified-core/qa-browser.cjs
