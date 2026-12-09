@@ -34,6 +34,24 @@ function scheduleValid(snap,draft){const c=snap?.card,d=snap?.day;return !!(c?.c
 function blankDraft(){return {selected:[],reasons:[],needs:[],note:'',stay:false};}
 function pruneDraft(d){return {...d,reasons:tagAllowed('reasons',d.selected)?d.reasons:[],needs:tagAllowed('needs',d.selected)?d.needs:[]};}
 function toggle(a,k){if(a.includes(k))return a.filter(x=>x!==k);if(k==='call_missed')return [k];return a.filter(x=>x!=='call_missed'&&!(k==='booked'&&x==='not_now')&&!(k==='not_now'&&x==='booked')).concat(k);}
+function reportFields(entry,snap){
+ if(!entry||!['today','week','month','custom'].includes(entry.period)||!(entry.scope==='mine'||entry.scope==='team'&&snap?.capabilities?.teamReports===1))return null;
+ const q={scope:entry.scope,period:entry.period};
+ if(entry.period==='custom'){
+   if(addDay(entry.from,0)!==entry.from||addDay(entry.to,0)!==entry.to||entry.from>entry.to||entry.to>snap.day||entry.to>addDay(entry.from,89))return null;
+   q.from=entry.from;q.to=entry.to;
+ }
+ if(entry.campaignKey){if(!snap?.reportOptions?.campaigns?.some(x=>x.key===entry.campaignKey))return null;q.campaignKey=entry.campaignKey;}
+ if(entry.channel){if(![...Object.keys(channels),'unknown'].includes(entry.channel))return null;q.channel=entry.channel;}
+ if(entry.employee){if(entry.scope!=='team'||!snap?.reportOptions?.employees?.includes(entry.employee))return null;q.employee=entry.employee;}
+ return q;
+}
+function reportMatches(p,q){
+ if(!p||!q||p.scope!==q.scope||p.periodKey!==q.period)return false;
+ if(q.period==='custom'&&(p.period.from!==q.from||p.period.to!==q.to))return false;
+ return ['campaignKey','channel','employee'].every(k=>(p.filters?.[k]||'')===(q[k]||''));
+}
+
 function createController(send,id,notify){
  let snapshot=null,catalog=null,periodReport=null,pending=null,busy=false,view='home',draft=blankDraft(),schedule=null,stale=false,channel='',origin='home';
  const dirty=()=>!!(schedule||draft.selected.length||draft.reasons.length||draft.needs.length||draft.note||draft.stay);
@@ -51,7 +69,7 @@ function createController(send,id,notify){
  async function execute(command){
   if(busy||pending)return null;
   if(stale&&command.action!=='home')return null;
-  periodReport=null;pending={...command,requestId:id()};return retry();
+  if(command.action!=='report_export')periodReport=null;pending={...command,requestId:id()};return retry();
  }
  async function retry(){
   if(!pending||busy)return null;
@@ -60,13 +78,14 @@ function createController(send,id,notify){
    const r=await send(operation);
    if(!r||r.requestId!==operation.requestId||typeof r.ok!=='boolean')throw Error('response');
    if(!r.ok){
-    if(operation.action==='report'&&['AUTH','FORBIDDEN'].includes(r.code)){pending=null;periodReport=null;}
+    if(['report','report_export'].includes(operation.action)&&['AUTH','FORBIDDEN'].includes(r.code)){pending=null;periodReport=null;}
     if(['STALE','CONFLICT','REQUEST','DISABLED'].includes(r.code)){pending=null;stale=['STALE','CONFLICT'].includes(r.code);if(stale)catalog=null;}
     return r;
    }
+   if(operation.action==='report_export'){if(r.reportExport?.schema!==1||typeof r.reportExport.csv!=='string'||r.reportExport.csv.length>250000||!/^crm-report-\d{4}-\d{2}-\d{2}-\d{4}-\d{2}-\d{2}\.csv$/.test(r.reportExport.filename))throw Error('export');pending=null;return r;}
    if(operation.action==='report'){
     const p=r.report;
-    if(!p||p.schema!==1||p.scope!==operation.scope||p.periodKey!==operation.period||p.period?.timezone!=='Europe/Moscow'||!p.summary||!p.followup||!Array.isArray(p.trend)||p.trend.length!==({today:1,week:7,month:30})[operation.period]||!Array.isArray(p.members)||(p.scope==='mine'&&p.members.length))throw Error('report');
+    if(!p||p.schema!==1||!reportMatches(p,operation)||p.period?.timezone!=='Europe/Moscow'||!p.summary||(!p.followup&&!operation.channel)||!Array.isArray(p.trend)||p.trend.length!==(operation.period==='custom'?(Date.parse(operation.to)-Date.parse(operation.from))/86400000+1:({today:1,week:7,month:30})[operation.period])||!Array.isArray(p.members)||(p.scope==='mine'&&p.members.length))throw Error('report');
     periodReport=p;pending=null;stale=false;view='report';return r;
    }
    if(!r.snapshot||r.snapshot.mode!=='DEMO'||!r.snapshot.progress)throw Error('snapshot');
@@ -93,7 +112,7 @@ function createController(send,id,notify){
   if(action==='home')return !dirty()||stale?execute({action}):null;
   if(action==='schedule')return view==='schedule'&&scheduleValid(snapshot,schedule)?execute({action,contactId:c.id,rev:c.rev,dueDay:schedule.dueDay,goal:schedule.goal}):null;
   if(dirty()&&(action!=='outcome'||schedule))return null;
-  if(action==='report'&&view==='report'&&snapshot?.capabilities?.reports===1&&entry&&['today','week','month'].includes(entry.period)&&(entry.scope==='mine'||entry.scope==='team'&&snapshot.capabilities.teamReports===1))return execute({action,scope:entry.scope,period:entry.period});
+  if(['report','report_export'].includes(action)&&view==='report'&&snapshot?.capabilities?.reports===1){const q=reportFields(entry,snapshot);if(!q||action==='report_export'&&(snapshot.capabilities.reportExport!==1||!reportMatches(periodReport,q)))return null;return execute({action,...q});}
   if(['next','plan'].includes(action))return execute({action});
   if(action==='history'&&view==='card'&&c?.historyPage?.hasNext)return execute({action,contactId:c.id,rev:c.rev,offset:c.historyPage.offset+c.historyPage.pageSize});
   if(action==='catalog'&&entry&&snapshot?.capabilities?.catalog===1)return execute({action,query:entry.query,scope:entry.scope,stage:entry.stage,offset:entry.offset});
@@ -252,23 +271,36 @@ function mount(win){
   get('report-title').textContent=enabled?'Отчёты':'Мой отчёт';
   get('report-team-option').hidden=!team;if(!team)get('report-scope').value='mine';
   const blocked=s.busy||!!s.pending||s.stale||s.dirty;
-  for(const k of ['report-scope','report-period','report-load'])get(k).disabled=blocked||!enabled;
-  const p=s.periodReport,match=!!(p&&p.scope===get('report-scope').value&&p.periodKey===get('report-period').value);
+  const advanced=s.snapshot?.capabilities?.reportFilters===1;
+  get('report-advanced').hidden=!advanced;get('report-employee-wrap').hidden=!team||get('report-scope').value!=='team';
+  if(get('report-scope').value!=='team')get('report-employee').value='';
+  if(advanced){
+   const o=s.snapshot.reportOptions||{},sync=(id,rows,label)=>{const select=get(id),before=select.value||'';select.replaceChildren();const all=doc.createElement('option');all.value='';all.textContent=label;select.append(all);for(const r of rows){const opt=doc.createElement('option');opt.value=r.key;opt.textContent=r.label;select.append(opt);}select.value=rows.some(r=>r.key===before)?before:'';};
+   sync('report-campaign',o.campaigns||[],'Все кампании');sync('report-employee',(o.employees||[]).map(id=>({key:id,label:'Сотрудник '+id})),'Все сотрудники');
+   get('report-campaign-note').textContent=o.omittedCampaigns?'Доступны 100 последних кампаний; не показано '+o.omittedCampaigns+'.':'';
+   get('report-custom').hidden=get('report-period').value!=='custom';
+   for(const k of ['report-from','report-to']){get(k).max=s.snapshot.day;if(!get(k).value)get(k).value=s.snapshot.day;}
+  }
+  for(const k of ['report-scope','report-period','report-from','report-to','report-channel','report-campaign','report-employee'])get(k).disabled=blocked||!enabled;
+  const q=reportFields(readReportFields(),s.snapshot),p=s.periodReport,match=reportMatches(p,q);
+  get('report-load').disabled=blocked||!enabled||!q;
+  get('report-export').hidden=s.snapshot?.capabilities?.reportExport!==1;get('report-export').disabled=blocked||!match;
+  if(!match||blocked||s.view!=='report'){get('report-export-text').hidden=true;get('report-export-text').value='';}
   get('period-result').hidden=!enabled||!match;
   get('period-hint').textContent=s.dirty?'Сначала завершите или отмените черновик.':s.busy?'Загрузка отчёта…':match?'':'Выберите период и нажмите «Показать».';
   if(!match){for(const k of ['period-metrics','period-trend','period-members','period-follow','funnel-stages','funnel-cohorts','funnel-campaigns','insight-channels','insight-scripts','insight-feedback','insight-reasons','insight-needs','insight-first-channels','insight-first-scripts'])get(k).replaceChildren();get('period-meta').textContent='';get('period-quality').textContent='';return;}
   const pct=v=>typeof v==='number'?Math.round(v*100)+'%':'—';
-  const plan=v=>v?.knownPersonDays?String(v.achieved)+' / '+v.quota+' · '+pct(v.rate):'План не сформирован / нет данных';
+  const plan=v=>v===null?'Неприменимо к фильтру':v?.knownPersonDays?String(v.achieved)+' / '+v.quota+' · '+pct(v.rate):'План не сформирован / нет данных';
   const add=(parent,label,value)=>{const r=doc.createElement('div'),l=doc.createElement('span'),v=doc.createElement('strong');r.className='metric';l.textContent=label;v.textContent=String(value);r.append(l,v);parent.append(r);};
   const v=p.summary;
-  get('period-meta').textContent=p.period.from+' — '+p.period.to+' · МСК · '+p.asOf.replace('T',' ').slice(0,16)+' UTC';
-  get('period-quality').textContent='Уникальные клиенты за период; дни и сотрудники не суммируются. Отметки ручные, запись не подтверждена системой бронирования. Старых строк вне подтверждённого учёта: '+v.quality.legacyActivityRows+'. Процент плана отсутствует при неполном или смешанном учёте.';
+  get('period-meta').textContent=p.period.from+' — '+p.period.to+' · МСК · '+p.asOf.replace('T',' ').slice(0,16)+' UTC'+(p.filters?.channel?' · Канал: '+(channels[p.filters.channel]||'Не указан'):'')+(p.filters?.campaignKey?' · '+p.filters.campaignKey:'')+(p.filters?.employee?' · Сотрудник '+p.filters.employee:'');
+  get('period-quality').textContent='Уникальные клиенты за период; дни и сотрудники не суммируются. Отметки ручные, запись не подтверждена системой бронирования. Старых строк вне подтверждённого учёта: '+(v.quality.legacyActivityRows??'нет раздельной истории')+'. Процент плана отсутствует при неполном или смешанном учёте.';
   const metrics=get('period-metrics');metrics.replaceChildren();add(metrics,'Зачтено по известным планам',plan(v.plan));
   for(const [k,label] of [['interactions','Взаимодействия'],['attempts','Попытки'],['messagesSent','Отмеченные отправки'],['confirmedClients','Клиенты с касанием'],['repliedClients','Клиенты с ответом'],['interestClients','Есть интерес'],['feedbackClients','Получен отзыв'],['bookingReportedClients','Запись отмечена'],['missedCallAttempts','Не дозвонились']])add(metrics,label,v[k]);
   const trend=get('period-trend');trend.replaceChildren();for(const d of p.trend)add(trend,d.day+' · клиентов '+d.confirmedClients,plan(d.plan));
   renderFunnel(p);renderInsights(p);
-  const f=p.followup,follow=get('period-follow');follow.replaceChildren();
-  add(follow,'Открытые задачи сейчас',f.backlog.open);add(follow,'Просрочено сейчас',f.backlog.overdue);add(follow,'Первоначальный срок просрочен',f.backlog.originalPromiseOverdue);add(follow,'В срок / завершено',f.cohort.onTime+' / '+f.cohort.completed);add(follow,'Своевременность',pct(f.cohort.rate));add(follow,'Переносы / ревизии за период',f.reschedules);
+  const f=p.followup,follow=get('period-follow');follow.replaceChildren();get('followup-filter-note').textContent=f?'':'Для фильтра по каналу сроки не рассчитываются.';if(f){
+  add(follow,'Открытые задачи сейчас',f.backlog.open);add(follow,'Просрочено сейчас',f.backlog.overdue);add(follow,'Первоначальный срок просрочен',f.backlog.originalPromiseOverdue);add(follow,'В срок / завершено',f.cohort.onTime+' / '+f.cohort.completed);add(follow,'Своевременность',pct(f.cohort.rate));add(follow,'Переносы / ревизии за период',f.reschedules);}
   const members=get('period-members');members.replaceChildren();get('period-members-wrap').hidden=p.scope!=='team';
   for(const m of p.members){
    const details=doc.createElement('details'),head=doc.createElement('summary');head.textContent='Сотрудник '+m.actor+' · '+plan(m.summary.plan);details.append(head);
@@ -313,7 +345,7 @@ function mount(win){
     parent.append(detail);
   }
   const ch=get('insight-channels');ch.replaceChildren();for(const a of v.channels)group(ch,channel(a.channel),a);
-  get('insight-channel-note').textContent='Всего уникальных клиентов с касанием: '+v.total.confirmed+'. Не указан канал в '+v.quality.unknownChannelInteractions+' взаимодействиях. Клиенты могут встречаться в нескольких каналах.';
+  get('insight-channel-note').textContent=(p.filters?.channel?'Активность по выбранному фактическому каналу. Конверсия — по каналу входа в когорту. ':'')+'Всего уникальных клиентов с касанием: '+v.total.confirmed+'. Не указан канал в '+v.quality.unknownChannelInteractions+' взаимодействиях. Клиенты могут встречаться в нескольких каналах.';
   const scripts=get('insight-scripts');scripts.replaceChildren();for(const a of v.scripts)group(scripts,'Настройки V'+a.version+' · '+phase(a.phase),a);
   get('insight-script-note').textContent=(v.omittedScriptGroups?'Не показано групп: '+v.omittedScriptGroups+'. ':'')+'Версия настроек и этап карточки, а не подтверждённый текст отправленного сообщения.';
   const first=(id,rows,label)=>{const parent=get(id);parent.replaceChildren();for(const a of rows||[]){const x=a[basis];if(!x.entered)continue;const detail=doc.createElement('details'),head=doc.createElement('summary');head.textContent=label(a)+' · N='+x.entered;detail.append(head);
@@ -327,12 +359,17 @@ function mount(win){
   taxonomy('insight-reasons','insight-reason-note',v.reasons);taxonomy('insight-needs','insight-need-note',v.needs);
  }
 
- function loadReport(){return handle(c.act('report',{scope:get('report-scope').value,period:get('report-period').value}));}
+ function readReportFields(){
+  const period=get('report-period').value,scope=get('report-scope').value;
+  return {scope,period,...(period==='custom'?{from:get('report-from').value,to:get('report-to').value}:{}),campaignKey:get('report-campaign').value||'',channel:get('report-channel').value||'',employee:scope==='team'?get('report-employee').value||'':''};
+ }
+ function loadReport(){return handle(c.act('report',readReportFields()));}
 
  async function handle(p){
   if(!p)return;notice('Выполняем…');const r=await p;if(!r)return;
   if(r.ok){
    const receipt=r.receipt;
+   if(r.reportExport){const x=r.reportExport;get('report-export-text').value=x.csv;get('report-export-text').hidden=false;try{const url=win.URL.createObjectURL(new win.Blob(['\uFEFF',x.csv],{type:'text/csv;charset=utf-8'}));const a=doc.createElement('a');a.href=url;a.download=x.filename;a.click();setTimeout(()=>win.URL.revokeObjectURL(url),1000);}catch(_){}notice('CSV подготовлен. Если файл не скачался, скопируйте текст.','good');return;}
    if(r.report){notice('Отчёт загружен','good');return;}
    if(receipt?.action==='schedule'&&r.savedSchedule){notice((r.replayed?'Сохранение ранее подтверждено':'Задача сохранена')+' · '+r.savedSchedule.dueDay+' · '+followGoals[r.savedSchedule.goal],'good');}
    else if(receipt&& !['next','plan','resume','schedule','take'].includes(receipt.action)){
@@ -346,7 +383,7 @@ function mount(win){
  }
  items.forEach(([k,label])=>{const b=doc.createElement('button');b.type='button';b.textContent=label;b.addEventListener('click',()=>{c.select(k);effect(d=>d.selection());});buttons.push(b);get('choices').append(b);});
  for(const [k,values] of Object.entries(tags))for(const [v,label] of Object.entries(values)){const b=doc.createElement('button');b.type='button';b.textContent=label;b.addEventListener('click',()=>c.tag(k,v));tagButtons.push([k,v,b]);get('tag-list-'+k).append(b);}
- get('report-scope').value='mine';get('report-period').value='today';
+ get('report-scope').value='mine';get('report-period').value='today';for(const k of ['report-campaign','report-channel','report-employee'])get(k).value='';
  c=createController(send,id,render);
  get('schedule-open').addEventListener('click',()=>c.beginSchedule());get('schedule-date').addEventListener('change',()=>c.editSchedule('dueDay',get('schedule-date').value));get('schedule-goal').addEventListener('change',()=>c.editSchedule('goal',get('schedule-goal').value));for(const n of [0,1,3,7,30])get('schedule-d'+n).addEventListener('click',()=>c.editSchedule('dueDay',addDay(c.read().snapshot.day,n)));get('schedule-save').addEventListener('click',()=>handle(c.act('schedule')));get('schedule-cancel').addEventListener('click',()=>c.cancelSchedule());
  get('history-more').addEventListener('click',()=>handle(c.act('history')));for(const k of Object.keys(channels))get('pick-'+k).addEventListener('click',()=>c.setChannel(k));
@@ -358,7 +395,7 @@ function mount(win){
  get('retry').addEventListener('click',()=>handle(c.retry()));get('refresh').addEventListener('click',()=>handle(c.act('home')));get('undo').addEventListener('click',()=>handle(c.act('undo')));
  get('nav-home').addEventListener('click',()=>c.navigate('home'));get('nav-clients').addEventListener('click',()=>enterClients());get('nav-report').addEventListener('click',()=>{c.navigate('report');const s=c.read();if(s.view==='report'&&!s.dirty&&!s.pending&&!s.busy&&!s.stale&&!s.periodReport&&s.snapshot?.capabilities?.reports===1)loadReport();});
  get('funnel-horizon').value='7';get('funnel-mature').checked=false;for(const k of ['funnel-horizon','funnel-mature'])get(k).addEventListener('change',()=>renderPeriodReport(c.read()));
- get('report-load').addEventListener('click',loadReport);for(const k of ['report-scope','report-period'])get(k).addEventListener('change',()=>renderPeriodReport(c.read()));
+ get('report-load').addEventListener('click',loadReport);get('report-export').addEventListener('click',()=>handle(c.act('report_export',readReportFields())));for(const k of ['report-scope','report-period','report-from','report-to','report-channel','report-campaign','report-employee'])get(k).addEventListener('change',()=>{get('report-export-text').value='';get('report-export-text').hidden=true;renderPeriodReport(c.read());});
  get('quick-search').addEventListener('click',()=>enterClients(true));
  get('client-search').addEventListener('input',()=>{query=get('client-search').value;renderClients(c.read());});
  get('client-search').addEventListener('keydown',e=>{if(e.key==='Enter'&&c.read().snapshot?.capabilities?.catalog===1){e.preventDefault();loadCatalog();}});
@@ -374,5 +411,5 @@ function mount(win){
  if(initData)handle(c.act('home'));else notice('Откройте CRM через кнопку Telegram.','bad');
  return c;
 }
-return {toggle,createController,mount,fontSize,nextFont,themePref,visibleClients,tabFor,dayRows,daySections,continueTarget,addDay,scheduleValid};
+return {reportFields,reportMatches,toggle,createController,mount,fontSize,nextFont,themePref,visibleClients,tabFor,dayRows,daySections,continueTarget,addDay,scheduleValid};
 });

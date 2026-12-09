@@ -1808,10 +1808,10 @@ function webParse_(raw){
  if(!v||typeof v!=='object'||Array.isArray(v)||v.protocol!==WEB_PROTOCOL_||
    typeof v.initData!=='string'||!v.initData||v.initData.length>8192||
    typeof v.requestId!=='string'||!/^[a-f0-9]{32}$/.test(v.requestId))return null;
- const fields={home:[],next:[],plan:[],report:['scope','period'],catalog:['query','scope','stage','offset'],history:['contactId','rev','offset'],take:['contactId','rev'],open:['contactId','rev'],resume:['contactId','rev'],schedule:['contactId','rev','dueDay','goal'],sent:['contactId','rev','channel'],skip:['contactId','rev'],
+ const fields={home:[],next:[],plan:[],report:['scope','period'],report_export:['scope','period'],catalog:['query','scope','stage','offset'],history:['contactId','rev','offset'],take:['contactId','rev'],open:['contactId','rev'],resume:['contactId','rev'],schedule:['contactId','rev','dueDay','goal'],sent:['contactId','rev','channel'],skip:['contactId','rev'],
    outcome:['contactId','rev','selected','note','stay','channel'],undo:['undoKey']};
  if(typeof v.action!=='string'||!Object.prototype.hasOwnProperty.call(fields,v.action))return null;
- const extras=v.action==='outcome'?['reasons','needs'].filter(k=>Object.prototype.hasOwnProperty.call(v,k)):[];
+ const extras=(v.action==='outcome'?['reasons','needs']:['report','report_export'].includes(v.action)?['from','to','campaignKey','channel','employee']:[]).filter(k=>Object.prototype.hasOwnProperty.call(v,k));
  const keys=['protocol','initData','requestId','action'].concat(fields[v.action],extras);
  if(Object.keys(v).length!==keys.length||!keys.every(k=>Object.prototype.hasOwnProperty.call(v,k)))return null;
  if(fields[v.action].includes('contactId')&&(typeof v.contactId!=='string'||!/^demo-\d{2,6}$/.test(v.contactId)||!Number.isSafeInteger(v.rev)||v.rev<0))return null;
@@ -1819,7 +1819,7 @@ function webParse_(raw){
  if(['sent','outcome'].includes(v.action)&&(typeof v.channel!=='string'||!Object.prototype.hasOwnProperty.call(CHANNELS,v.channel)))return null;
  if(v.action==='sent'&&v.channel==='call')return null;
  if(v.action==='catalog'&&!catalogQuery_(v))return null;
- if(v.action==='report'&&!reportQuery_(v))return null;
+ if(['report','report_export'].includes(v.action)&&!reportQuery_(v))return null;
  if(v.action==='history'&&(!Number.isSafeInteger(v.offset)||v.offset<0||v.offset>200000||v.offset%20!==0))return null;
  if(v.action==='schedule'&&(!followDay_(v.dueDay)||!followGoal_(v.goal)))return null;
  if(v.action==='outcome'){
@@ -1831,6 +1831,7 @@ function webParse_(raw){
  // Canonical operation identity excludes short-lived authentication; selected order is semantically irrelevant.
  const command={action:v.action};fields[v.action].forEach(k=>command[k]=k==='selected'?WEB_OUTCOME_KEYS_.filter(x=>v.selected.includes(x)):v[k]);
  if(v.action==='outcome'){if(v.reasons?.length)command.reasons=analyticsOrderedTags_(v.reasons,AN_REASONS_);if(v.needs?.length)command.needs=analyticsOrderedTags_(v.needs,AN_NEEDS_);}
+ if(['report','report_export'].includes(v.action))extras.forEach(k=>command[k]=v[k]);
  return {requestId:v.requestId,initData:v.initData,command};
 }
 function webDigest_(command){
@@ -1955,7 +1956,13 @@ function webSnapshot_(s,a,now,cardId,historyOffset=0){
 // AN-02: bounded read-only reports. Reuse AN-01 facts and plan denominators.
 const REPORT_DAYS_=Object.freeze({today:1,week:7,month:30});
 function reportQuery_(w){
- return !!w&&['mine','team'].includes(w.scope)&&typeof w.period==='string'&&Object.prototype.hasOwnProperty.call(REPORT_DAYS_,w.period);
+ if(!w||!['mine','team'].includes(w.scope)||typeof w.period!=='string')return false;
+ const has=k=>Object.prototype.hasOwnProperty.call(w,k);
+ if(w.period==='custom'){
+   if(!followDay_(w.from)||!followDay_(w.to)||w.from>w.to||(Date.parse(w.to)-Date.parse(w.from))/86400000>=90)return false;
+ }else if(!Object.prototype.hasOwnProperty.call(REPORT_DAYS_,w.period)||has('from')||has('to'))return false;
+ return (!has('campaignKey')||typeof w.campaignKey==='string'&&/^(campaign|legacy-epoch):[1-9][0-9]{0,15}$/.test(w.campaignKey))&&
+   (!has('channel')||AN_CHANNELS_.includes(w.channel))&&(!has('employee')||w.scope==='team'&&typeof w.employee==='string'&&/^[1-9][0-9]{0,15}$/.test(w.employee));
 }
 function reportSummary_(v){
  return {interactions:v.interactions,attempts:v.attempts,messagesSent:v.messagesSent,confirmedClients:v.confirmedClients,
@@ -1984,7 +1991,7 @@ function cohortReport_(s,filter,asOf){
    // Stable timestamp sort preserves journal order for ties.
    rows.sort((a,b)=>Date.parse(a.at)-Date.parse(b.at));
    const i=rows.findIndex(r=>r.facts.confirmedContact);if(i<0)continue;
-   const first=rows[i];if(first.day<filter.from||first.day>filter.to)continue;
+   const first=rows[i];if(first.day<filter.from||first.day>filter.to||filter.campaignKey&&first.campaignKey!==filter.campaignKey||filter.channel&&first.channel!==filter.channel)continue;
    if(legacy.has(k)&&legacy.get(k)<=Date.parse(first.at)){priorLegacyExcluded++;continue;}
    // An explicit exclusion preceding entry is not an eligible first contact.
    if(rows.slice(0,i).some(r=>r.facts.invalid||r.facts.optout))continue;
@@ -2035,7 +2042,7 @@ function cohortReport_(s,filter,asOf){
 
 // AN-04/05: period activity is not a conversion denominator. No note/text inference.
 function reportInsights_(s,filter,period){
- const rows=Object.values(s.interactions).filter(r=>!s.interactionVoids[r.id]&&r.day>=filter.from&&r.day<=filter.to&&(!filter.actor||r.actor===filter.actor));
+ const rows=Object.values(s.interactions).filter(r=>!s.interactionVoids[r.id]&&r.day>=filter.from&&r.day<=filter.to&&(!filter.actor||r.actor===filter.actor)&&(!filter.campaignKey||r.campaignKey===filter.campaignKey)&&(!filter.channel||r.channel===filter.channel));
  const unique=(rs,k)=>new Set(rs.filter(r=>r.facts[k]).map(r=>r.clientId)).size;
  function activity(rs){
    return {interactions:rs.length,attempts:rs.filter(r=>r.facts.attempt).length,sent:rs.filter(r=>r.facts.sent).length,
@@ -2061,31 +2068,72 @@ function reportInsights_(s,filter,period){
      scriptExposureVerified:false,sentTextVerified:false,feedbackSentimentMeasured:false}};
 }
 
+
+// AN-06: bounded, authorized filters; campaign identifiers are stable, not labels.
+function reportOptions_(s,a,staff,admins){
+ const admin=admins.includes(a),seen=new Set(),campaigns=[];
+ const own=new Set(Object.values(s.interactions).filter(r=>r.actor===a).map(r=>r.campaignKey));
+ for(const r of s.activities)if(r.actor===a)own.add(analyticsCampaign_(s,r.version).key);
+ const current=analyticsCampaign_(s,s.cfg.version).key;
+ for(const v of Object.keys(s.versions).map(Number).sort((a,b)=>b-a)){
+   const c=analyticsCampaign_(s,v);
+   if(seen.has(c.key)||!admin&&c.key!==current&&!own.has(c.key))continue;
+   seen.add(c.key);if(campaigns.length<100)campaigns.push(c);
+ }
+ return {campaigns,omittedCampaigns:Math.max(0,seen.size-100),employees:admin?[...new Set(staff)]:[]};
+}
+function reportCsv_(r){
+ const rows=[['section','metric','value','denominator'],['metadata','scope',r.scope,''],['metadata','from',r.period.from,''],['metadata','to',r.period.to,''],['metadata','timezone',r.period.timezone,''],['metadata','as_of',r.asOf,'']];
+ for(const [k,v] of Object.entries(r.filters))rows.push(['filter',k,v,'']);
+ for(const [k,v] of Object.entries(r.summary))if(typeof v==='number')rows.push(['summary',k,v,'']);
+ if(r.summary.plan)for(const k of ['quota','achieved','knownPersonDays','unknownPersonDays','rate'])rows.push(['plan',k,r.summary.plan[k],k==='rate'?r.summary.plan.quota:'']);
+ for(const [k,v] of Object.entries(r.summary.quality))rows.push(['quality',k,v,'']);
+ for(const d of r.trend)rows.push(['day',d.day,d.confirmedClients,'']);
+ for(const h of Object.values(r.funnel.horizons))for(const basis of ['observed','mature']){
+   const v=h[basis];for(const k of ['entered','replied','interest','booked','allBookings','withoutInterest','withoutOrderedPath','excludedAfterEntry'])rows.push(['cohort_'+h.days+'_'+basis,k,v[k],v.entered]);
+ }
+ for(const a of r.insights.channels)for(const k of ['interactions','attempts','sent','missed','dialogue','confirmed','replies','interest','bookings'])rows.push(['channel_'+a.channel,k,a[k],'']);
+ for(const a of r.insights.scripts)for(const k of ['interactions','attempts','confirmed','replies','bookings'])rows.push(['script_'+a.version+'_'+a.phase,k,a[k],'']);
+ for(const [k,v] of Object.entries(r.insights.feedback))rows.push(['feedback',k,v,'']);
+ for(const kind of ['reasons','needs']){
+   const t=r.insights[kind];rows.push([kind,'known',t.knownClients,t.eligibleClients],[kind,'unknown',t.unknownClients,t.eligibleClients]);
+   for(const [k,v] of Object.entries(t.byCode))rows.push([kind,k,v.clients,t.knownClients]);
+ }
+ if(r.followup){for(const [k,v] of Object.entries(r.followup.backlog))rows.push(['followup_backlog',k,v,'']);for(const [k,v] of Object.entries(r.followup.cohort))rows.push(['followup_cohort',k,v,k==='rate'?r.followup.cohort.finalizedDenominator:'']);}
+ const escape=v=>{let s=v==null?'':String(v);if(typeof v==='string'&&/^[\s]*[=+\-@\t\r\n]/.test(s))s="'"+s;return '"'+s.replace(/"/g,'""')+'"';};
+ return {schema:1,filename:'crm-report-'+r.period.from+'-'+r.period.to+'.csv',csv:rows.map(row=>row.map(escape).join(',')).join('\r\n'),asOf:r.asOf};
+}
+
 function reportRead_(s,a,w,now,staff,admins,enabled){
  if(!staff.includes(a))return {ok:false,code:'AUTH'};
  if(!reportQuery_(w))return {ok:false,code:'REQUEST'};
  if(w.scope==='team'&&!admins.includes(a))return {ok:false,code:'FORBIDDEN'};
  if(enabled!==true)return {ok:false,code:'DISABLED'};
- const to=day_(now),days=REPORT_DAYS_[w.period],from=day_(due_(now,1-days));
- const filter={from,to,...(w.scope==='mine'?{actor:a}:{})};
- const period=analyticsPeriod_(s,filter),summary=reportSummary_(period),follow=followReport_(s,filter,now);
+ const today=day_(now),to=w.period==='custom'?w.to:today,from=w.period==='custom'?w.from:day_(due_(now,1-REPORT_DAYS_[w.period]));
+ if(to>today)return {ok:false,code:'REQUEST'};
+ const options=reportOptions_(s,a,staff,admins);
+ if(w.employee&&!staff.includes(w.employee))return {ok:false,code:'FORBIDDEN'};
+ if(w.campaignKey&&!options.campaigns.some(c=>c.key===w.campaignKey))return {ok:false,code:'REQUEST'};
+ const days=(Date.parse(to)-Date.parse(from))/86400000+1;
+ const filter={from,to,...(w.scope==='mine'?{actor:a}:w.employee?{actor:w.employee}:{}),...(w.campaignKey?{campaignKey:w.campaignKey}:{}),...(w.channel?{channel:w.channel}:{})};
+ const period=analyticsPeriod_(s,filter),summary=reportSummary_(period),follow=w.channel?null:followReport_(s,filter,now);
  // Partition once for daily projections. Full journal mapping is preserved for legacy detection.
  const daily=Object.create(null),mapped=new Set(Object.values(s.interactions).map(r=>r.actionKey));
- for(let i=days-1;i>=0;i--){const d=day_(due_(now,-i));daily[d]={interactions:Object.create(null),interactionVoids:s.interactionVoids,activities:[],plans:Object.create(null)};}
+ for(let i=days-1;i>=0;i--){const d=new Date(Date.parse(to)-i*86400000).toISOString().slice(0,10);daily[d]={interactions:Object.create(null),interactionVoids:s.interactionVoids,activities:[],plans:Object.create(null)};}
  for(const [id,r] of Object.entries(s.interactions))if(daily[r.day]&&(!filter.actor||r.actor===filter.actor))daily[r.day].interactions[id]=r;
  for(const r of s.activities)if(daily[r.day]&&(!filter.actor||r.actor===filter.actor)&&!mapped.has(r.actionKey))daily[r.day].activities.push(r);
  for(const [k,p] of Object.entries(s.plans)){const [actor,d]=k.split(':');if(daily[d]&&(!filter.actor||actor===filter.actor))daily[d].plans[k]=p;}
- const trend=Object.entries(daily).map(([d,ds])=>{const v=analyticsPeriod_(ds,{from:d,to:d,...(filter.actor?{actor:filter.actor}:{})});return {day:d,confirmedClients:v.confirmedClients,plan:v.plan};});
+ const trend=Object.entries(daily).map(([d,ds])=>{const v=analyticsPeriod_(ds,{...filter,from:d,to:d});return {day:d,confirmedClients:v.confirmedClients,plan:v.plan};});
  // Team total includes historical actors; breakdown is explicitly current authorized staff.
- const members=w.scope==='team'?[...new Set(staff)].map(actor=>({actor,summary:reportSummary_(analyticsPeriod_(s,{from,to,actor}))})): [];
+ const members=w.scope==='team'?(w.employee?[w.employee]:[...new Set(staff)]).map(actor=>({actor,summary:reportSummary_(analyticsPeriod_(s,{...filter,actor}))})): [];
  return {ok:true,report:{schema:1,scope:w.scope,periodKey:w.period,period:{from,to,timezone:'Europe/Moscow'},asOf:now,
-   summary,trend,funnel:cohortReport_(s,filter,now),insights:reportInsights_(s,filter,period),followup:{backlog:follow.backlog,cohort:follow.cohort,reschedules:follow.reschedules,quality:follow.quality},members}};
+   summary,trend,filters:{campaignKey:w.campaignKey||'',channel:w.channel||'',employee:w.employee||''},funnel:cohortReport_(s,filter,now),insights:reportInsights_(s,filter,period),followup:follow?{backlog:follow.backlog,cohort:follow.cohort,reschedules:follow.reschedules,quality:follow.quality}:null,members}};
 }
 
 function webPlan_(loaded,a,request,now,staff,admins,digest,analyticsEnabled=false,creditEnabled=false){
  const s=loaded.state,w=request.command,key='m:'+a+':'+request.requestId;
- if(w.action==='report'){if(s.seen.has(key))return {ok:false,code:'CONFLICT'};return reportRead_(s,a,w,now,staff,admins,analyticsEnabled);}
- const snap=(id,offset=0)=>{const x=webSnapshot_(s,a,now,id,offset);x.capabilities.structuredOutcomes=analyticsEnabled===true?1:0;x.capabilities.scheduling=analyticsEnabled===true?1:0;x.capabilities.reports=analyticsEnabled===true?1:0;x.capabilities.teamReports=analyticsEnabled===true&&admins.includes(a)?1:0;if(x.card)x.card.canSchedule=analyticsEnabled===true&&['claimed','ready','waiting','queued'].includes(x.card.status);if(analyticsEnabled===true&&x.card?.status==='waiting'&&x.card.phase!=='first')x.card.canRecord=true;return x;};
+ if(['report','report_export'].includes(w.action)){if(s.seen.has(key))return {ok:false,code:'CONFLICT'};if(w.action==='report_export'&&!admins.includes(a))return {ok:false,code:'FORBIDDEN'};const r=reportRead_(s,a,w,now,staff,admins,analyticsEnabled);return w.action==='report_export'&&r.ok?{ok:true,reportExport:reportCsv_(r.report)}:r;}
+ const snap=(id,offset=0)=>{const x=webSnapshot_(s,a,now,id,offset);x.capabilities.structuredOutcomes=analyticsEnabled===true?1:0;x.capabilities.scheduling=analyticsEnabled===true?1:0;x.capabilities.reports=analyticsEnabled===true?1:0;x.capabilities.teamReports=analyticsEnabled===true&&admins.includes(a)?1:0;x.capabilities.reportFilters=analyticsEnabled===true?1:0;x.capabilities.reportExport=analyticsEnabled===true&&admins.includes(a)?1:0;if(analyticsEnabled===true)x.reportOptions=reportOptions_(s,a,staff,admins);if(x.card)x.card.canSchedule=analyticsEnabled===true&&['claimed','ready','waiting','queued'].includes(x.card.status);if(analyticsEnabled===true&&x.card?.status==='waiting'&&x.card.phase!=='first')x.card.canRecord=true;return x;};
  if(s.seen.has(key)){
    const r=s.webReceipts[key];
    if(!r||r.digest!==digest)return {ok:false,code:'CONFLICT'};
