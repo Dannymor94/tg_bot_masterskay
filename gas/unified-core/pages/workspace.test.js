@@ -76,6 +76,20 @@ async function run(api){
  sched.navigate('card');sched.beginSchedule();sched.cancelSchedule();ck(!sched.read().dirty&&sched.read().view==='card','cancel local');
  ck(api.addDay('2026-12-31',1)==='2027-01-01'&&api.addDay('2026-02-30',1)==='','calendar safe');
 
+ const admin={version:1,campaign:'Original',goal:'Feedback',quota:10,followDays:3,templates:{first:'Old'},staff:[],staffCount:1,orphaned:0},commands=[];
+ let role=true,adminMode='ok',version=1;
+ const adminSnap=()=>({...snap(card,10),capabilities:{adminSettings:role?1:0},...(role?{admin:{...admin,version}}:{})});
+ const adm=api.createController(async q=>{commands.push(JSON.parse(JSON.stringify(q)));if(adminMode==='lost')throw Error('offline');if(adminMode==='denied')return {ok:false,code:'FORBIDDEN',requestId:q.requestId};if(q.action==='admin_config')version=2;return {ok:true,requestId:q.requestId,snapshot:adminSnap(),receipt:{id:q.requestId,action:q.action}};},()=>String(++id).padStart(32,'0'),()=>{});
+ await adm.act('home');adm.navigate('card');adm.navigate('outcomes');adm.setChannel('tg');adm.select('talked');adm.edit('note','Keep this note');adm.navigate('admin');ck(adm.read().view==='outcomes'&&adm.read().draft.note==='Keep this note','outcome draft blocks admin');
+ adm.reset();adm.navigate('admin');ck(adm.read().view==='admin','admin access');
+ adm.editAdmin('quota','51');await adm.act('admin_config');ck(commands.length===1,'invalid quota local');
+ adm.editAdmin('quota','15');adm.navigate('home');ck(adm.read().view==='admin'&&adm.read().dirty,'admin draft protects navigation');
+ adminMode='lost';await adm.act('admin_config');const frozenAdmin=JSON.stringify(commands.at(-1));adm.editAdmin('quota','12');ck(adm.read().pending&&adm.read().adminDraft.value==='15','admin lost response freezes edit');
+ adminMode='ok';await adm.retry();ck(JSON.stringify(commands.at(-1))===frozenAdmin&&!adm.read().dirty&&adm.read().view==='admin'&&adm.read().snapshot.admin.version===2,'admin confirmed replay');
+ adm.editAdmin('goal','New goal');adminMode='denied';await adm.act('admin_config');ck(adm.read().view==='home'&&!adm.read().snapshot.admin&&!adm.read().pending,'revoked admin cleared');
+ adm.navigate('admin');ck(adm.read().view==='home','staff route blocked');
+ ck(api.launchSection('#due')==='due'&&api.launchSection('#admin')==='admin'&&api.launchSection('#demo-01')===''&&api.launchSection('#staff')==='','only safe destinations');
+ ck(api.workFinished({planCreated:true,progress:{count:10,quota:10},dayWorkspace:{schema:1,rows:[]}}),'completed day');ck(!api.workFinished({planCreated:true,progress:{count:10,quota:10},dayWorkspace:{schema:1,rows:[{group:'remaining',done:false}]}}),'extra work available');
  ck(api.toggle(['talked'],'talked').length===0,'deselect');
  return n;
 }
