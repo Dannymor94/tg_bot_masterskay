@@ -48,6 +48,17 @@ function run(src){
  const later='2026-12-09T21:00:00.000Z';chat('a:'+ac.id+':'+ac.rev+':reply',later);
  ck(a.plans['101:2026-12-10']?.analytics.schema===2&&api.touched(a,'101','2026-12-10').has(ac.id),'incoming reply forms day plan');
  ck(api.period(a,{from:'2026-12-10',to:'2026-12-10'}).plan.rate===0.5,'new-day incoming reply credits quota');
+ // Both tracked plan schemas can coexist without untracked events: never combine unlike denominators.
+ const mix=init();
+ const cb=(actor,input,credit)=>api.plan(mix,{actor,kind:'callback',input,analyticsEnabled:true,creditEnabled:credit},now,staff,admins);
+ cb('101','next',true);let mc=mix.contacts['demo-01'];cb('101','a:'+mc.id+':'+mc.rev+':sent',true);
+ cb('202','next',false);mc=Object.values(mix.contacts).find(c=>c.owner==='202'&&c.status==='claimed');cb('202','a:'+mc.id+':'+mc.rev+':sent',false);
+ const mr=api.period(mix,range);
+ ck(mr.plan.basis==='mixed'&&mr.plan.rate===null&&mr.quality.legacyActivityRows===0,'tracked mixed denominator withheld');
+ ck(api.period(mix,{...range,actor:'101'}).plan.rate===0.5,'individual v2 rate');
+ ck(api.period(mix,{...range,actor:'202'}).plan.rate===0.5,'individual v1 rate');
+ const own=go('101',req('home')).snapshot;
+ ck(own.progress.creditedSlots===2&&own.progress.quotaRate===1,'DTO quota agrees with report');
  return n;
 }
 if(require.main===module)console.log(JSON.stringify({passed:run(src)}));module.exports=run;

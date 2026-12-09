@@ -421,6 +421,7 @@ function analyticsPeriod_(s,filter){
   });
   const known=plans.filter(([,p])=>[1,2].includes(p.analytics?.schema)),unknown=plans.length-known.length;
   const allCampaignPlan=Object.entries(s.plans).some(([k,p])=>{const [a,d]=k.split(':');return p.analytics?.schema===2&&d>=filter.from&&d<=filter.to&&(!filter.actor||a===filter.actor);});
+  const mixedBasis=known.some(([,p])=>p.analytics.schema===1)&&known.some(([,p])=>p.analytics.schema===2);
   const noQuota=!!filter.channel||!!filter.campaignKey&&allCampaignPlan;
   const knownKeys=new Map(known);
   const unmatched=new Set(rows.filter(r=>r.facts.confirmedContact&&
@@ -437,7 +438,7 @@ function analyticsPeriod_(s,filter){
     attemptedClients:metric('attempt'),repliedClients:metric('reply'),interestClients:metric('interest'),
     feedbackClients:metric('feedback'),bookingReportedClients:metric('bookingReported'),missedCallAttempts:count(r=>r.facts.missedCall),
     channels,taxonomy:analyticsTaxonomy_(rows),plan:noQuota?null:{quota,achieved,knownPersonDays:known.length,unknownPersonDays:unknown,
-      basis:allCampaignPlan?'person_day_or_mixed':'campaign_epoch',unmatchedConfirmedPersonDays:unmatched,rate:quota&&unknown===0&&legacy.length===0&&unmatched===0?achieved/quota:null},
+      basis:mixedBasis?'mixed':allCampaignPlan?'person_day':'campaign_epoch',unmatchedConfirmedPersonDays:unmatched,rate:quota&&!mixedBasis&&unknown===0&&legacy.length===0&&unmatched===0?achieved/quota:null},
     quality:{legacyActivityRows:filter.campaignKey||filter.channel?null:legacy.length,
       legacyClients:filter.campaignKey||filter.channel?null:new Set(legacy.map(r=>r.id)).size,
       unknownChannelInteractions:count(r=>r.channel==='unknown'),manualInteractions:rows.length,
@@ -1833,7 +1834,9 @@ function webSnapshot_(s,a,now,cardId){
  }
  const u=s.undo[a],uc=u&&s.contacts[u.id];
  return {mode:'DEMO',day:d,goal:s.cfg.goal,paused:s.cfg.paused,
-   progress:{count:touched_(s,a,d).size,quota:p?p.quota:s.cfg.quota,basis:creditQuality_(s,a,d).basis,legacyActivityRows:creditQuality_(s,a,d).legacyActivityRows,planCreated:!!p},
+   progress:{count:touched_(s,a,d).size,quota:p?p.quota:s.cfg.quota,basis:creditQuality_(s,a,d).basis,legacyActivityRows:creditQuality_(s,a,d).legacyActivityRows,planCreated:!!p,
+     creditedSlots:p?Math.min(p.quota,touched_(s,a,d).size):null,
+     quotaRate:p&&creditPlan_(s,a,d)&&!creditQuality_(s,a,d).legacyActivityRows?Math.min(p.quota,touched_(s,a,d).size)/p.quota:null},
    planCreated:!!p,plan:(p?p.ids:[]).map(id=>s.contacts[id]).filter(c=>c&&c.owner===a).map(c=>({id:c.id,rev:c.rev,name:c.fullName,stage:STAGES[stage_(s,c)].label,status:c.status,due:c.due,done:touched_(s,a,d).has(c.id),canOpen:!['optout','invalid'].includes(c.status)})),
    followupSummary:followReport_(s,{from:d,to:d,actor:a},now).backlog,
    due:mine.filter(x=>x.status==='ready'||x.status==='waiting'&&x.due&&x.due<=now).length,
