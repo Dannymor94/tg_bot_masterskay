@@ -5,7 +5,10 @@ function config_() {
   const p = PropertiesService.getScriptProperties();
   const token = p.getProperty('CRM_TEST_BOT_TOKEN');
   const username = p.getProperty('CRM_TEST_BOT_USERNAME');
-  const sheetId = p.getProperty('CRM_DEMO_SHEET_ID');
+  const mode=p.getProperty('CRM_DATA_MODE')||'DEMO',demoId=p.getProperty('CRM_DEMO_SHEET_ID');
+  if(!['DEMO','PILOT'].includes(mode))throw new Error('Invalid data mode');
+  const sheetId=mode==='PILOT'?p.getProperty('CRM_PILOT_SHEET_ID'):demoId;
+  if(mode==='PILOT'&&(p.getProperty('CRM_PILOT_ENABLED')!=='yes'||!demoId||sheetId===demoId||p.getProperty('CRM_REMINDERS_ENABLED')==='yes'))throw new Error('Pilot not authorized or reminders enabled');
   const secret = p.getProperty('CRM_WEBHOOK_SECRET');
   const staff = (p.getProperty('CRM_STAFF_IDS') || '').split(',').map(s => s.trim());
   if (!token || !username || !sheetId || !secret || !/^[a-f0-9]{64}$/.test(secret) ||
@@ -16,7 +19,8 @@ function config_() {
   const admins = rawAdmins === null ? (staff.length === 1 ? staff.slice() : []) :
     rawAdmins.split(',').map(s=>s.trim()).filter(Boolean);
   if (admins.some(id=>!staff.includes(id))) throw new Error('Admin must be allowlisted staff.');
-  return { token, username, sheetId, secret, staff, admins };
+  if(mode==='PILOT'&&(!admins.length||staff.length>100||new Set(staff).size!==staff.length||p.getProperty('CRM_WEBAPP_URL')!==CRM_EXPECTED_API_))throw new Error('Pilot staff or endpoint invalid');
+  return { token, username, sheetId, secret, staff, admins, mode };
 }
 
 function createSpikeSecret() {
@@ -33,8 +37,8 @@ function demoLog_(cfg) {
   const settings = book.getSheetByName('Настройки');
   const sheet = book.getSheetByName(LOG_SHEET);
   if (!settings || !sheet || settings.getRange('A2').getValue() !== 'mode' ||
-      settings.getRange('B2').getValue() !== 'DEMO') {
-    throw new Error('Not a demo workbook.');
+      settings.getRange('B2').getValue() !== (cfg.mode||'DEMO')) {
+    throw new Error('Workbook mode does not match configured data mode.');
   }
   const header = sheet.getRange(1, 1, 1, 4).getValues()[0].join('|');
   if (header !== 'Update ID|Время UTC|Тип|Результат') {
@@ -368,7 +372,7 @@ function analyticsApply_(s,op){
   if(['interaction_v1','interaction_v2'].includes(op.type)){
     const r=op.record,c=r&&s.contacts[r.clientId];
     require_(r&&r.schema===(op.type==='interaction_v2'?2:1)&&typeof r.actionKey==='string'&&r.id==='i:'+r.actionKey&&
-      /^[1-9]\d{0,15}:demo-\d{2,6}:\d+$/.test(r.actionKey)&&r.actionKey.startsWith(r.actor+':'+r.clientId+':')&&
+      actionKeyValid_(r.actionKey)&&r.actionKey.startsWith(r.actor+':'+r.clientId+':')&&
       c&&c.owner===r.actor&&!Object.prototype.hasOwnProperty.call(s.interactions,r.id),'Invalid interaction identity');
     require_(analyticsTime_(r.at)&&r.day===day_(r.at)&&['miniapp','chat'].includes(r.source)&&
       r.verification==='manual'&&AN_CHANNELS_.includes(r.channel)&&AN_ACTIONS_.includes(r.action)&&
@@ -580,8 +584,19 @@ function followReport_(s,filter,asOf){
     quality:{legacyTasksNotReconstructed:true,coverage:'tracked_only'}};
 }
 
+
+const PILOT_CLIENT_HEADER_=['id','name','phone','status','owner','rev','due','first_name','contact_allowed','personal_data_allowed'];
+function clientIdValid_(id){return typeof id==='string'&&/^(?:demo-\d{2,6}|pilot-\d{6})$/.test(id);}
+function actionKeyValid_(id){return typeof id==='string'&&/^[1-9]\d{0,15}:(?:demo-\d{2,6}|pilot-\d{6}):\d+$/.test(id);}
+function pilotNameValid_(v,max=160){return typeof v==='string'&&v.length>0&&v.length<=max&&v===v.trim()&&!/[\x00-\x1f\x7f]/.test(v)&&!(/^[=+\-@']/.test(v));}
+function pilotProfile_(r){
+ const name=str_(r[1]),firstName=str_(r[7]),phone=str_(r[2]);
+ require_(pilotNameValid_(name)&&pilotNameValid_(firstName,80)&&name.split(/\s+/).includes(firstName.split(/\s+/)[0])&&/^\+?[1-9]\d{7,14}$/.test(phone)&&str_(r[8]).toLowerCase()==='да'&&str_(r[9]).toLowerCase()==='да','Invalid pilot profile or authorization');
+ return {firstName,fullName:name,phone:'+'+phone.replace(/^\+/,''),eligible:true};
+}
+
 function initial_(settings,contacts,scripts) {
-  require_(settings.mode==='DEMO'&&settings.storage==='event_log_v1','Demo schema required');
+  require_(['DEMO','PILOT'].includes(settings.mode)&&settings.storage==='event_log_v1','CRM schema required');
   const quota=Number(settings.daily_goal), followDays=Number(settings.follow_days||3);
   require_(Number.isInteger(quota)&&quota>=1&&quota<=50&&
     Number.isInteger(followDays)&&followDays>=1&&followDays<=30,'Invalid mission settings');
@@ -595,14 +610,16 @@ function initial_(settings,contacts,scripts) {
   const cfg={version:1,campaign:str_(settings.campaign),goal:str_(settings.goal),quota,followDays,
     paused:false,templates};
   require_(cfg.campaign.length>0&&cfg.campaign.length<=80&&cfg.goal.length>0&&cfg.goal.length<=240,'Invalid goal');
-  const state={cfg,versions:{1:copy_(cfg)},contacts:Object.create(null),pending:Object.create(null),reminderPrefs:Object.create(null),
+  const state={mode:settings.mode,cfg,versions:{1:copy_(cfg)},contacts:Object.create(null),pending:Object.create(null),reminderPrefs:Object.create(null),
     activities:[],seen:new Set(),plans:Object.create(null),undo:Object.create(null),webReceipts:Object.create(null),interactions:Object.create(null),interactionVoids:Object.create(null),followups:Object.create(null),followupEvents:Object.create(null),followupVoids:Object.create(null),followupByAction:Object.create(null)};
+  const phones=new Set();
   contacts.forEach(r=>{
-    const id=str_(r[0]),name=str_(r[1]);
-    require_(/^demo-[0-9]{2,6}$/.test(id)&&name.startsWith('Демо ')&&name.length<=80&&
-      !str_(r[2])&&r[3]==='new'&&!str_(r[4])&&Number(r[5])===0&&!str_(r[6])&&!state.contacts[id],
-      'Only immutable synthetic seed contacts allowed');
-    state.contacts[id]=Object.assign({id,name,owner:'',status:'new',phase:'first',rev:0,version:0,due:''},demoProfile_(id,name));
+    const id=str_(r[0]),name=str_(r[1]),pilot=settings.mode==='PILOT';
+    require_((pilot?/^pilot-\d{6}$/.test(id):/^demo-[0-9]{2,6}$/.test(id)&&name.startsWith('Демо ')&&name.length<=80&&!str_(r[2]))&&
+      r[3]==='new'&&!str_(r[4])&&Number(r[5])===0&&!str_(r[6])&&!state.contacts[id],'Invalid immutable CRM seed');
+    const profile=pilot?pilotProfile_(r):demoProfile_(id,name);
+    if(pilot){require_(!phones.has(profile.phone),'Duplicate pilot phone');phones.add(profile.phone);}
+    state.contacts[id]=Object.assign({id,name,owner:'',status:'new',phase:'first',rev:0,version:0,due:''},profile);
   });
   return state;
 }
@@ -651,7 +668,10 @@ function loadCRM_(cfg){
     require_(!Object.prototype.hasOwnProperty.call(settings,r[0]),'Duplicate setting');
     settings[String(r[0])]=String(r[1]);
   });
-  const state=initial_(settings,rows_(book.getSheetByName('Клиенты'),7),rows_(book.getSheetByName('Скрипты'),3));
+  const clients=book.getSheetByName('Клиенты'),pilot=cfg.mode==='PILOT';
+  require_(settings.mode===(cfg.mode||'DEMO'),'Mode mismatch');
+  if(pilot)require_(clients&&clients.getRange(1,1,1,10).getValues()[0].join('|')===PILOT_CLIENT_HEADER_.join('|'),'Invalid pilot client header');
+  const state=initial_(settings,rows_(clients,pilot?10:7),rows_(book.getSheetByName('Скрипты'),3));
   const history=book.getSheetByName('История');
   require_(history&&history.getRange(1,1,1,8).getValues()[0].join('|')===HISTORY_HEADER.join('|'),'Invalid journal header');
   rows_(history,8).forEach(r=>{
@@ -670,7 +690,7 @@ function loadCRM_(cfg){
 function checkCRMConfiguration(){
   const cfg=config_();assertTestBot_(cfg);
   const loaded=loadCRM_(cfg);
-  const result={mode:'DEMO',contacts:Object.keys(loaded.state.contacts).length,
+  const result={mode:loaded.state.mode,release:CRM_RELEASE_,contacts:Object.keys(loaded.state.contacts).length,
     version:loaded.state.cfg.version,events:loaded.state.seen.size,ready:true};
   console.log(JSON.stringify(result));return result;
 }
@@ -874,7 +894,7 @@ function card_(s,c,a,d,more){
     if(c.phone)copies.push(copyButton_('Номер',c.phone));
     rows.push(copies);
     // Demo numbers are fictional and must never be used for outgoing requests.
-    text+='\n\nДЕМО · вымышленный номер.';
+    if(s.mode!=='PILOT')text+='\n\nДЕМО · вымышленный номер.';else text+='\n\nСвязь вручную. Ничего не отправляется автоматически.';
     if(own&&c.phone)rows.push([btn_('📞 Связаться',base+'channels')]);
   }
   if(canSend)rows.push([btn_('✓ Отправлено',base+'sent','success'),btn_('Итог разговора',base+'outcome','primary')]);
@@ -957,10 +977,10 @@ function outcomes_(s,c,draft){
   ]);
 }
 const CHANNELS={wa:'WhatsApp',tg:'Telegram',max:'MAX',call:'Телефон',other:'Другой канал'};
-function channels_(c){
+function channels_(c,mode){
   const base='a:'+c.id+':'+c.rev+':';
   return inline_(c.fullName+'\nПредпочтительный способ связи\n'+(c.channel||'Не выбран')+
-    '\nДЕМО: переходы и звонки отключены. Выбор канала не считается касанием.',[
+    (mode==='PILOT'?'\nСкопируйте номер и свяжитесь вручную. Выбор канала не считается касанием.':'\nДЕМО: переходы и звонки отключены. Выбор канала не считается касанием.'),[
       ...Object.keys(CHANNELS).map(k=>[btn_(CHANNELS[k],base+'ch_'+k)]),
       [btn_('↩ К карточке',base+'less')]
     ]);
@@ -1063,7 +1083,8 @@ function adminMenu_(analytics=false,compact=false,s=null){
 }
 // Optional compact chat hub. Never launches a reply-keyboard Web App:
  // signed initData is available from the inline web_app button and menu button.
-const CRM_PAGES_URL_='https://dannymor94.github.io/tg_bot_masterskay/';
+const CRM_PAGES_URL_='https://dannymor94.github.io/tg_bot_masterskay/crm-v12/';
+const CRM_EXPECTED_API_='https://script.google.com/macros/s/AKfycbxsNrbLKPw8nfgli-ZpqDexGPO7sc3eEZqkqf-ieq5wdS_A51jFZNndH7cvgCt0iekY0A/exec';
 function chatCompactEnabled_(){
  const p=PropertiesService.getScriptProperties();
  return p.getProperty('CRM_WEB_DEMO_ENABLED')==='yes'&&p.getProperty('CRM_CHAT_HUB_ENABLED')==='yes';
@@ -1079,7 +1100,7 @@ function chatDueContacts_(s,a,now){
 // TG-01: one personal digest per MSK day, explicitly opted in, no client sends.
 function reminderPolicy_(p){
  const raw=p.getProperty('CRM_REMINDER_HOUR_MSK');
- return {enabled:p.getProperty('CRM_REMINDERS_ENABLED')==='yes'&&p.getProperty('CRM_ANALYTICS_V1_ENABLED')==='yes'&&p.getProperty('CRM_WEB_DEMO_ENABLED')==='yes'&&p.getProperty('CRM_CHAT_HUB_ENABLED')==='yes'&&typeof raw==='string'&&/^(9|1[0-8])$/.test(raw),hour:Number(raw)};
+ return {enabled:p.getProperty('CRM_DATA_MODE')!=='PILOT'&&p.getProperty('CRM_REMINDERS_ENABLED')==='yes'&&p.getProperty('CRM_ANALYTICS_V1_ENABLED')==='yes'&&p.getProperty('CRM_WEB_DEMO_ENABLED')==='yes'&&p.getProperty('CRM_CHAT_HUB_ENABLED')==='yes'&&typeof raw==='string'&&/^(9|1[0-8])$/.test(raw),hour:Number(raw)};
 }
 function reminderSettings_(s,a,policy){
  const on=s.reminderPrefs[a]===true;
@@ -1381,6 +1402,9 @@ function plan_(s,event,now,staff,admins){
       else{const free=Object.values(s.contacts).filter(c=>c.status==='new'&&!c.owner).slice(0,w.count);
         if(!free.length)code='REQUEST';else{clear();for(const c of free){patch(c,{owner:a,status:'queued',version:s.cfg.version,due:''});extendPlan(c);}r=dayList_(s,a,d);}}
     }
+    else if(['optout','invalid'].includes(w.action)){
+      const c=own(w.contactId,w.rev);if(!c)code='STALE';else{clear();r=action(c,w.action);}
+    }
     else if(w.action==='schedule'){
       const c=own(w.contactId,w.rev),due=followDate_(w.dueDay,now);
       if(!c||!['claimed','ready','waiting','queued'].includes(c.status))code='STALE';
@@ -1499,10 +1523,10 @@ function plan_(s,event,now,staff,admins){
     else if(input==='admin:staff')r=staffSettings_(s,staff,admins);
     else if(input==='admin:base'){
       const counts=Object.values(s.contacts).reduce((m,c)=>(m[c.status]=(m[c.status]||0)+1,m),{});
-      r=inline_('📁 База · DEMO\n'+Object.keys(counts).map(k=>STATUS[k]+': '+counts[k]).join('\n')+'\n\nПроверка импорта: функция inspectClientImport в редакторе GAS. Реальная база не подключена.',[[btn_('↩ Управление','admin')]]);
+      r=inline_('📁 База · '+(s.mode||'DEMO')+'\n'+Object.keys(counts).map(k=>STATUS[k]+': '+counts[k]).join('\n')+'\n\nИмпорт и права доступа — только через владельца GAS.',[[btn_('↩ Управление','admin')]]);
     }else if(input==='admin:reports'){
       r=report_(s,d,staff);r.markup.inline_keyboard.push([btn_('↩ Управление','admin')]);
-    }else if(input==='admin:diag')r=inline_('CRM '+CRM_RELEASE_+' · DEMO\nЗаписей журнала: '+s.seen.size+
+    }else if(input==='admin:diag')r=inline_('CRM '+CRM_RELEASE_+' · '+(s.mode||'DEMO')+'\nЗаписей журнала: '+s.seen.size+
       '\nВерсия настроек: '+s.cfg.version+'\nТранспорт: webhook',[[btn_('↩ Управление','admin')]]);
     else if(input==='Отмена'||input==='cancel')r=menu_('Отменено.');
     else if(event.kind==='callback'&&p[0]==='o'){
@@ -1562,7 +1586,7 @@ function plan_(s,event,now,staff,admins){
           const draft=Object.assign({},priorPending,{editNote:false});pending(draft);r=outcomes_(s,c,draft);
         }else r=stale();
       }
-      else if(k==='channels')r=channels_(c);
+      else if(k==='channels')r=channels_(c,s.mode);
       else if(k.startsWith('ch_')&&Object.prototype.hasOwnProperty.call(CHANNELS,k.slice(3))){patch(c,{channel:CHANNELS[k.slice(3)]});r=card_(s,c,a,d,false);}
       else if(k==='refresh'){
         if((event.analyticsEnabled===true||s.cfg.campaignIdentity)&&analyticsCampaign_(s,c.version).key!==analyticsCampaign_(s,s.cfg.version).key){r=card_(s,c,a,d,false);r.text+='\nКонтакт относится к другой кампании; версия сохранена.';}
@@ -1704,6 +1728,75 @@ function inspectClientImport(){
   const summary=importPreview_(sheet.getDataRange().getDisplayValues());
   console.log(JSON.stringify(summary));return summary;
 }
+
+// Editor-only. No doGet or public RPC. Prepare a NEW private workbook, never overwrite a journal.
+function pilotSource_(rows){
+ require_(Array.isArray(rows)&&rows.length>=1,'Missing source');
+ const required=['Имя','Фамилия','Отчество','Телефон','Согласен на получение рассылок','Согласен на обработку персональных данных'],header=rows[0].map(str_),ix=required.map(k=>header.indexOf(k));
+ require_(ix.every((i,j)=>i>=0&&header.lastIndexOf(required[j])===i),'Invalid source headers');
+ const groups=Object.create(null),summary={rows:0,invalid:0,deniedRows:0,duplicates:0,blockedNumbers:0,eligible:0};
+ for(const r of rows.slice(1)){
+  if(!r.some(v=>str_(v)))continue;summary.rows++;
+  const raw=str_(r[ix[3]]),phone=digits_(raw),first=str_(r[ix[0]]),name=[r[ix[1]],r[ix[0]],r[ix[2]]].map(str_).filter(Boolean).join(' ');
+  const allowed=str_(r[ix[4]]).toLowerCase()==='да'&&str_(r[ix[5]]).toLowerCase()==='да';if(!allowed)summary.deniedRows++;
+  if(!/^[+\d\s().-]+$/.test(raw)||!/^[1-9]\d{7,14}$/.test(phone)){summary.invalid++;continue;}
+  const ok=allowed&&pilotNameValid_(first,80)&&pilotNameValid_(name)&&[str_(r[ix[1]]),str_(r[ix[2]])].every(v=>!v||pilotNameValid_(v,80));
+  const g=groups[phone];if(g){summary.duplicates++;g.ok=g.ok&&ok&&g.name===name&&g.first===first;}else groups[phone]={ok,name,first,phone};
+ }
+ const eligible=Object.values(groups).filter(g=>g.ok);summary.eligible=eligible.length;summary.blockedNumbers=Object.keys(groups).length-eligible.length;
+ return {summary,eligible};
+}
+function pilotSourceRead_(){
+ const p=PropertiesService.getScriptProperties(),source=p.getProperty('CRM_IMPORT_SOURCE_ID'),target=p.getProperty('CRM_PILOT_SHEET_ID'),demo=p.getProperty('CRM_DEMO_SHEET_ID');
+ require_(source&&target&&demo&&new Set([source,target,demo]).size===3,'Set distinct source, pilot and demo workbooks');
+ const tab=SpreadsheetApp.openById(source).getSheetByName(p.getProperty('CRM_IMPORT_SOURCE_TAB')||'Sheet1');
+ require_(tab&&tab.getLastRow()<=20000,'Source unavailable or too large');
+ return pilotSource_(tab.getDataRange().getDisplayValues());
+}
+function previewCRMPilotImport(){
+ const x=pilotSourceRead_();console.log(JSON.stringify(x.summary));return x.summary;
+}
+function prepareCRMPilotWorkbook(){
+ const p=PropertiesService.getScriptProperties(),lock=LockService.getScriptLock();
+ require_(lock.tryLock(5000),'CRM busy');
+ try{
+  require_((p.getProperty('CRM_DATA_MODE')||'DEMO')==='DEMO'&&p.getProperty('CRM_PILOT_ENABLED')!=='yes','Pilot preparation must not run while active');
+  require_(p.getProperty('CRM_PILOT_IMPORT_APPROVED')==='yes','Owner must approve authorized source and suppression list');
+  const limit=Number(p.getProperty('CRM_PILOT_IMPORT_LIMIT'));require_(Number.isSafeInteger(limit)&&limit>=1&&limit<=100,'Explicit pilot batch 1..100 required');
+  const x=pilotSourceRead_(),expected=Number(p.getProperty('CRM_PILOT_EXPECTED_ELIGIBLE'));
+  require_(Number.isSafeInteger(expected)&&expected>0&&expected===x.summary.eligible,'Review the latest eligible count first');
+  const cfg=config_();assertTestBot_(cfg);
+  const target=p.getProperty('CRM_PILOT_SHEET_ID'),book=SpreadsheetApp.openById(target);
+  require_(book.getSheets().every(s=>s.getLastRow()===0),'Target must be a NEW empty private workbook');
+  const source=SpreadsheetApp.openById(cfg.sheetId),settings=rows_(source.getSheetByName('Настройки'),3).map(r=>[str_(r[0]),str_(r[0])==='mode'?'PILOT':str_(r[1]),str_(r[2])]);
+  require_(settings[0]?.[0]==='mode'&&settings[0]?.[1]==='PILOT','Expected settings ordering');
+  const scripts=rows_(source.getSheetByName('Скрипты'),3);
+  const selected=x.eligible.slice(0,limit),clients=selected.map((r,i)=>['pilot-'+String(i+1).padStart(6,'0'),r.name,r.phone,'new','',0,'',r.first,'да','да']);
+  require_(clients.length>0,'No eligible contacts');
+  // Validate fully before writing. Text-formatted seed cells; no user-controlled formula prefixes.
+  const settingMap=Object.fromEntries(settings.map(r=>[r[0],r[1]]));initial_(settingMap,clients,scripts);
+  const safe=v=>typeof v!=='string'||!v.startsWith('=');
+  require_(settings.flat().every(safe)&&scripts.flat().every(safe),'Unsafe settings or script formula');
+  const write=(name,rows)=>{const sh=book.getSheetByName(name)||book.insertSheet(name);const range=sh.getRange(1,1,rows.length,rows[0].length);range.setNumberFormat('@');range.setValues(rows);};
+  write('Настройки',[['Ключ','Значение','Описание'],...settings]);write('Клиенты',[PILOT_CLIENT_HEADER_,...clients]);
+  write('Скрипты',[['key','version','text'],...scripts]);write('История',[HISTORY_HEADER]);write(LOG_SHEET,[['Update ID','Время UTC','Тип','Результат']]);
+  SpreadsheetApp.flush();
+  const checked=loadCRM_({...cfg,sheetId:target,mode:'PILOT'}).state;
+  require_(Object.keys(checked.contacts).length===clients.length&&checked.seen.size===0,'Pilot readback failed; do not activate');
+  p.deleteProperty('CRM_PILOT_IMPORT_APPROVED');
+  const result={prepared:true,imported:clients.length,eligible:x.summary.eligible,remaining:x.summary.eligible-clients.length,events:0,mode:'PILOT'};
+  console.log(JSON.stringify(result));return result;
+ }finally{lock.releaseLock();}
+}
+function checkCRMLaunch(){
+ const cfg=config_();assertTestBot_(cfg);
+ const loaded=loadCRM_(cfg),p=PropertiesService.getScriptProperties(),info=telegram_(cfg,'getWebhookInfo');
+ const result={release:CRM_RELEASE_,mode:cfg.mode,contacts:Object.keys(loaded.state.contacts).length,events:loaded.state.seen.size,staff:cfg.staff.length,admins:cfg.admins.length,
+  endpointMatches:p.getProperty('CRM_WEBAPP_URL')===CRM_EXPECTED_API_,webhookMatches:info.url===webhookTarget_(cfg)||info.url===legacyTarget_(cfg),
+  pendingUpdates:info.pending_update_count||0,web:p.getProperty('CRM_WEB_DEMO_ENABLED')==='yes',hub:chatCompactEnabled_(),analytics:analyticsEnabled_(),credit:creditEnabled_(),reminders:reminderPolicy_(p).enabled};
+ console.log(JSON.stringify(result));return result;
+}
+
 function selfTestCRM(){
   const settings={mode:'DEMO',storage:'event_log_v1',daily_goal:'3',follow_days:'3',campaign:'Test',goal:'Feedback'};
   const contacts=Array.from({length:12},(_,i)=>['demo-'+String(i+1).padStart(2,'0'),'Демо '+(i+1),'','new','',0,'']);
@@ -1983,14 +2076,14 @@ function miniSign_(check,token){
 }
 
 // V1.0 shared-core API. Disabled by default; DEMO only. No doGet or public HTML RPC.
-const WEB_PROTOCOL_='crm-demo-v1',CRM_RELEASE_='1.2.0-r6';
+const WEB_PROTOCOL_='crm-demo-v1',CRM_RELEASE_='1.2.0-r7';
 function webParse_(raw){
  if(typeof raw!=='string'||raw.length>14000)return null;
  let v;try{v=JSON.parse(raw);}catch(_){return null;}
  if(!v||typeof v!=='object'||Array.isArray(v)||v.protocol!==WEB_PROTOCOL_||
    typeof v.initData!=='string'||!v.initData||v.initData.length>8192||
    typeof v.requestId!=='string'||!/^[a-f0-9]{32}$/.test(v.requestId))return null;
- const fields={home:[],next:[],plan:[],admin_config:['version','field','value'],extra:['count'],report:['scope','period'],report_export:['scope','period'],catalog:['query','scope','stage','offset'],history:['contactId','rev','offset'],take:['contactId','rev'],open:['contactId','rev'],resume:['contactId','rev'],schedule:['contactId','rev','dueDay','goal'],sent:['contactId','rev','channel'],skip:['contactId','rev'],
+ const fields={home:[],next:[],plan:[],admin_config:['version','field','value'],extra:['count'],report:['scope','period'],report_export:['scope','period'],catalog:['query','scope','stage','offset'],history:['contactId','rev','offset'],take:['contactId','rev'],open:['contactId','rev'],resume:['contactId','rev'],schedule:['contactId','rev','dueDay','goal'],optout:['contactId','rev'],invalid:['contactId','rev'],sent:['contactId','rev','channel'],skip:['contactId','rev'],
    outcome:['contactId','rev','selected','note','stay','channel'],undo:['undoKey']};
  if(typeof v.action!=='string'||!Object.prototype.hasOwnProperty.call(fields,v.action))return null;
  const extras=(v.action==='catalog'?['pageSize','generation']:v.action==='outcome'?['reasons','needs']:['report','report_export'].includes(v.action)?['from','to','campaignKey','channel','employee']:[]).filter(k=>Object.prototype.hasOwnProperty.call(v,k));
@@ -1998,8 +2091,8 @@ function webParse_(raw){
  if(hasRelease&&v.release!==CRM_RELEASE_)return null;
  const keys=['protocol','initData','requestId','action'].concat(fields[v.action],extras,hasRelease?['release']:[]);
  if(Object.keys(v).length!==keys.length||!keys.every(k=>Object.prototype.hasOwnProperty.call(v,k)))return null;
- if(fields[v.action].includes('contactId')&&(typeof v.contactId!=='string'||!/^demo-\d{2,6}$/.test(v.contactId)||!Number.isSafeInteger(v.rev)||v.rev<0))return null;
- if(v.action==='undo'&&(typeof v.undoKey!=='string'||!/^[1-9]\d{0,15}:demo-\d{2,6}:\d+$/.test(v.undoKey)))return null;
+ if(fields[v.action].includes('contactId')&&(typeof v.contactId!=='string'||!clientIdValid_(v.contactId)||!Number.isSafeInteger(v.rev)||v.rev<0))return null;
+ if(v.action==='undo'&&(typeof v.undoKey!=='string'||!actionKeyValid_(v.undoKey)))return null;
  if(['sent','outcome'].includes(v.action)&&(typeof v.channel!=='string'||!Object.prototype.hasOwnProperty.call(CHANNELS,v.channel)))return null;
  if(v.action==='sent'&&v.channel==='call')return null;
  if(v.action==='catalog'&&!catalogQuery_(v))return null;
@@ -2018,7 +2111,7 @@ function webParse_(raw){
  const command={action:v.action};fields[v.action].forEach(k=>command[k]=k==='selected'?WEB_OUTCOME_KEYS_.filter(x=>v.selected.includes(x)):v[k]);
  if(v.action==='outcome'){if(v.reasons?.length)command.reasons=analyticsOrderedTags_(v.reasons,AN_REASONS_);if(v.needs?.length)command.needs=analyticsOrderedTags_(v.needs,AN_NEEDS_);}
  if(['catalog','report','report_export'].includes(v.action))extras.forEach(k=>command[k]=v[k]);
- return {requestId:v.requestId,initData:v.initData,command};
+ return {requestId:v.requestId,initData:v.initData,command,release:v.release||''};
 }
 function webDigest_(command){
  return Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256,JSON.stringify(command),Utilities.Charset.UTF_8)
@@ -2129,7 +2222,7 @@ function webSnapshot_(s,a,now,cardId,historyOffset=0){
      history:history.rows,historyPage:{schema:1,offset:history.offset,pageSize:history.pageSize,total:history.total,hasNext:history.hasNext}};
  }
  const u=s.undo[a],uc=u&&s.contacts[u.id];
- return {mode:'DEMO',day:d,goal:s.cfg.goal,paused:s.cfg.paused,capabilities:{catalog:1,cardHistory:1},
+ return {mode:s.mode||'DEMO',day:d,goal:s.cfg.goal,paused:s.cfg.paused,capabilities:{catalog:1,cardHistory:1},
    progress:{count:touched_(s,a,d).size,quota:p?p.quota:s.cfg.quota,basis:creditQuality_(s,a,d).basis,legacyActivityRows:creditQuality_(s,a,d).legacyActivityRows,planCreated:!!p,
      creditedSlots:p?Math.min(p.quota,touched_(s,a,d).size):null,
      quotaRate:p&&creditPlan_(s,a,d)&&!creditQuality_(s,a,d).legacyActivityRows?Math.min(p.quota,touched_(s,a,d).size)/p.quota:null},
@@ -2336,7 +2429,7 @@ function webPlan_(loaded,a,request,now,staff,admins,digest,analyticsEnabled=fals
  if(w.action==='admin_config'&&!admins.includes(a))return {ok:false,code:'FORBIDDEN'};
  if(w.action==='admin_config'&&!analyticsEnabled)return {ok:false,code:'DISABLED'};
  if(['report','report_export'].includes(w.action)){if(s.seen.has(key))return {ok:false,code:'CONFLICT'};if(w.action==='report_export'&&!admins.includes(a))return {ok:false,code:'FORBIDDEN'};const r=reportRead_(s,a,w,now,staff,admins,analyticsEnabled);return w.action==='report_export'&&r.ok?{ok:true,reportExport:reportCsv_(r.report)}:r;}
- const snap=(id,offset=0)=>{const x=webSnapshot_(s,a,now,id,offset);x.capabilities.adminSettings=analyticsEnabled===true&&admins.includes(a)?1:0;if(x.capabilities.adminSettings)x.admin=adminProjection_(s,staff,admins);x.capabilities.catalogMore=1;x.capabilities.extraClients=creditEnabled===true&&creditPlan_(s,a,day_(now))?1:0;x.extra={available:s.cfg.paused?0:Object.values(s.contacts).filter(c=>c.status==='new'&&!c.owner).length,aboveGoal:Math.max(0,x.progress.count-x.progress.quota)};x.capabilities.structuredOutcomes=analyticsEnabled===true?1:0;x.capabilities.scheduling=analyticsEnabled===true?1:0;x.capabilities.reports=analyticsEnabled===true?1:0;x.capabilities.teamReports=analyticsEnabled===true&&admins.includes(a)?1:0;x.capabilities.reportFilters=analyticsEnabled===true?1:0;x.capabilities.reportExport=analyticsEnabled===true&&admins.includes(a)?1:0;if(analyticsEnabled===true)x.reportOptions=reportOptions_(s,a,staff,admins);if(x.card)x.card.canSchedule=analyticsEnabled===true&&['claimed','ready','waiting','queued'].includes(x.card.status);if(analyticsEnabled===true&&x.card?.status==='waiting'&&x.card.phase!=='first')x.card.canRecord=true;return x;};
+ const snap=(id,offset=0)=>{const x=webSnapshot_(s,a,now,id,offset);x.capabilities.adminSettings=analyticsEnabled===true&&admins.includes(a)?1:0;if(x.capabilities.adminSettings)x.admin=adminProjection_(s,staff,admins);x.capabilities.catalogMore=1;x.capabilities.extraClients=creditEnabled===true&&creditPlan_(s,a,day_(now))?1:0;x.extra={available:s.cfg.paused?0:Object.values(s.contacts).filter(c=>c.status==='new'&&!c.owner).length,aboveGoal:Math.max(0,x.progress.count-x.progress.quota)};x.capabilities.structuredOutcomes=analyticsEnabled===true?1:0;x.capabilities.scheduling=analyticsEnabled===true?1:0;x.capabilities.reports=analyticsEnabled===true?1:0;x.capabilities.teamReports=analyticsEnabled===true&&admins.includes(a)?1:0;x.capabilities.reportFilters=analyticsEnabled===true?1:0;x.capabilities.reportExport=analyticsEnabled===true&&admins.includes(a)?1:0;if(analyticsEnabled===true)x.reportOptions=reportOptions_(s,a,staff,admins);if(x.card)x.card.canExclude=true;if(x.card)x.card.canSchedule=analyticsEnabled===true&&['claimed','ready','waiting','queued'].includes(x.card.status);if(analyticsEnabled===true&&x.card?.status==='waiting'&&x.card.phase!=='first')x.card.canRecord=true;return x;};
  if(s.seen.has(key)){
    const r=s.webReceipts[key];
    if(!r||r.digest!==digest)return {ok:false,code:'CONFLICT'};
@@ -2381,6 +2474,8 @@ function webCRM_(e,cfg){
    lock=LockService.getScriptLock();locked=lock.tryLock(1500);
    if(!locked)return reply({ok:false,code:'BUSY'});
    cfg=config_();if(webActor_(req.initData,Math.floor(Date.now()/1000),cfg.staff,c=>miniSign_(c,cfg.token))!==a)return reply({ok:false,code:'AUTH'});
+   if(PropertiesService.getScriptProperties().getProperty('CRM_WEB_DEMO_ENABLED')!=='yes')return reply({ok:false,code:'DISABLED'});
+   if(cfg.mode==='PILOT'&&req.release!==CRM_RELEASE_)return reply({ok:false,code:'VERSION'});
    const loaded=loadCRM_(cfg),result=webPlan_(loaded,a,req,new Date().toISOString(),cfg.staff,cfg.admins,webDigest_(req.command),analyticsEnabled_(),creditEnabled_());
    if(result.row){loaded.history.appendRow(result.row);SpreadsheetApp.flush();}
    delete result.row;

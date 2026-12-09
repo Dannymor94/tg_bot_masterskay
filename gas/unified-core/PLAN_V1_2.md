@@ -1,6 +1,6 @@
 # CRM V1.2 — approved package
 
-26 tasks; GAS + Sheets + Pages; no production changes. Release 1.2.0-r6. Candidate does not imply live readiness.
+26 tasks; GAS + Sheets + Pages; no production changes. Release 1.2.0-r7. Candidate does not imply live readiness.
 
 | Task | Status | Scope |
 |---|---|---|
@@ -54,3 +54,5 @@ R5 taxonomy: preserve historical V1 codes and validate against their original vo
 R5 refinement: default 30-day view so mature cohorts are visible; prior period activity by actual channel and same version/phase only, not causal rates. Comparison includes partial-today warning; current and historical script versions are not treated as actual sent text. Quality panel lists unmapped activity, missing channel, plan coverage and missing verification; new categories retain separate denominators. Demo seeds fictional early replies, objections and booking marks through actual commands. No actual booking integration or message sending. Browser/real GAS latency and independent audit pending.
 
 R6 launch audit: see LAUNCH_GATE.md. Synthetic-only contact and workbook guard is a P0 for real launch; production mode/import not implemented. Action-specific busy/confirmation feedback and accessible controls added. No live changes.
+
+R7: unified controlled PILOT candidate, separate explicitly approved private workbook, no synthetic profiles, existing demo remains default. Owner-only source preview and empty target preparation with 1..100 contact batch and explicit eligible count, strict consent flags and duplicate suppression. Mini App exclusion actions use same journal; no automatic messages or reminders. New Pages route /crm-v12/ uses fixed existing candidate /exec; owner must confirm deployment matches before activation. Live tests and independent review remain required.
