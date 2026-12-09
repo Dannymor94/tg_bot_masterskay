@@ -59,7 +59,7 @@ function telegram_(cfg, method, params) {
   catch (_) { throw new Error('Invalid Telegram response.'); }
   if (response.getResponseCode() !== 200 || !body.ok) {
     // Removing controls from an already cleared message is idempotent.
-    if(method==='editMessageReplyMarkup'&&response.getResponseCode()===400&&/message is not modified/i.test(String(body.description||'')))return true;
+    if(['editMessageReplyMarkup','editMessageWidgetData'].includes(method)&&response.getResponseCode()===400&&/message is not modified/i.test(String(body.description||'')))return true;
     throw new Error('Telegram API rejected request.');
   }
   return body.result;
@@ -953,7 +953,7 @@ function doPost(e){
   if(!authorizedRequest_(e,cfg.secret)||!e.postData||typeof e.postData.contents!=='string'||
     e.postData.contents.length>65536)return ack_();
   let u;try{u=JSON.parse(e.postData.contents);}catch(_){return ack_();}
-  if(u&&u.widget_query)return wsHandle_(cfg,u.widget_query);
+  if(u&&(u.widget_query||u.shared_widget_query))return wsHandle_(cfg,u.widget_query||u.shared_widget_query);
   const event=parseCRM_(u,cfg.staff);if(!event)return ack_();
   const lock=LockService.getScriptLock();
   if(!lock.tryLock(5000))throw new Error('CRM busy');
@@ -1261,57 +1261,116 @@ function selfTestSpike() {
 
 // V0.8 synthetic experiment, no CRM mutations.
 const WS_LABELS=["Разговор состоялся","Нет ответа на звонок","Есть интерес","Запись оформлена","Получен отзыв","Сомнения","Не сейчас","Рекомендация"];
-const WS_BODY="<style>body{margin:0;padding:10px;font:15px sans-serif;color:var(--tg-theme-text-color,#fff)}.grid{display:grid;grid-template-columns:1fr 1fr;gap:6px}button{border:0;border-radius:8px;padding:12px 5px;font:inherit;color:var(--tg-theme-text-color,#fff);background:var(--tg-theme-secondary-bg-color,#283849)}button.on{background:#34773b;color:#fff}#ok{width:100%;margin-top:8px;background:#276c9c;color:white}#hint{margin:8px 0;font-size:13px}</style><b>Как прошло общение? · ДЕМО</b><p id=\"hint\"></p><div class=\"grid\"><button id=\"b0\">Разговор состоялся</button><button id=\"b1\">Нет ответа на звонок</button><button id=\"b2\">Есть интерес</button><button id=\"b3\">Запись оформлена</button><button id=\"b4\">Получен отзыв</button><button id=\"b5\">Сомнения</button><button id=\"b6\">Не сейчас</button><button id=\"b7\">Рекомендация</button></div><button id=\"ok\">Подтвердить</button>";
-const WS_UI="var mask=0,sent=0,done=false,busy=false,elapsed=0,attempts=0;\ntry{var v=JSON.parse(localStorage.getItem('ws')||'{}');mask=v.mask|0;sent=v.sent|0;done=v.done===true;elapsed=Number(v.elapsed)||0;attempts=Number(v.attempts)||0}catch(e){}\nfunction store(){try{localStorage.setItem('ws',JSON.stringify({mask:mask,sent:sent,done:done,elapsed:elapsed,attempts:attempts}))}catch(e){}}\nfunction draw(message){for(var i=0;i<8;i++){var b=document.getElementById('b'+i),on=!!(mask&(1<<i));b.className=on?'on':'';b.textContent=(on?'✓ ':'')+labels[i];b.disabled=busy||done||!!sent}\nvar ok=document.getElementById('ok');ok.disabled=busy||done||!mask;ok.textContent=done?'Сохранено':busy?'Сохраняем…':sent?'Повторить подтверждение':'Подтвердить';\ndocument.getElementById('hint').textContent=message||(done?'Тест сохранён · '+elapsed+' мс · запросов: '+attempts:sent?'Повторите тот же запрос для проверки результата':'Выберите один или несколько вариантов');}\nfunction choose(i){if(busy||done||sent)return;var bit=1<<i;if(mask&bit)mask&=~bit;else if(i===1)mask=2;else{mask&=~2;if(i===3)mask&=~64;if(i===6)mask&=~8;mask|=bit}store();draw()}\nfor(var i=0;i<8;i++){(function(n){document.getElementById('b'+n).addEventListener('click',function(){choose(n)})})(i)}\ndocument.getElementById('ok').addEventListener('click',function(){if(busy||done||!mask)return;sent=mask;attempts++;var started=Date.now();store();busy=true;draw();\ntry{TelegramWidget.request('w8:'+nonce+':'+sent).then(function(a){busy=false;if(a.result==='OK'){elapsed=Math.max(0,Date.now()-started);done=true;store();draw()}else if(a.result==='REJECT'){draw('Сеанс устарел. Откройте новый тест.');document.getElementById('ok').disabled=true}else draw('Ответ не подтверждён. Повторите запрос.')},function(){busy=false;draw('Нет подтверждения. Повторите запрос.')})}catch(e){busy=false;draw('Запрос недоступен. Используйте обычное меню.')}});\ndraw();TelegramWidget.ready();";
+const WS_BODY="<style>body{margin:0;padding:10px;font:15px sans-serif;color:var(--tg-theme-text-color,#fff)}.grid{display:grid;grid-template-columns:1fr 1fr;gap:6px}button{border:0;border-radius:8px;padding:12px 5px;font:inherit;color:var(--tg-theme-text-color,#fff);background:var(--tg-theme-secondary-bg-color,#283849)}button.on{background:#34773b;color:#fff}#ok{width:100%;margin-top:8px;background:#276c9c;color:white}#hint{margin:8px 0;font-size:13px}#status{width:100%;margin-top:6px}</style><b>Как прошло общение? · ДЕМО</b><p id=\"hint\"></p><div class=\"grid\"><button id=\"b0\">Разговор состоялся</button><button id=\"b1\">Нет ответа на звонок</button><button id=\"b2\">Есть интерес</button><button id=\"b3\">Запись оформлена</button><button id=\"b4\">Получен отзыв</button><button id=\"b5\">Сомнения</button><button id=\"b6\">Не сейчас</button><button id=\"b7\">Рекомендация</button></div><button id=\"ok\">Подтвердить</button><button id=\"status\">Проверить сохранение</button>";
+const WS_UI="var mask=0,sent=0,done=false,busy=false,rejected=false,elapsed=0,attempts=0;\ntry{var v=JSON.parse(localStorage.getItem('ws')||'{}');mask=v.mask|0;sent=v.sent|0;done=v.done===true;rejected=v.rejected===true;elapsed=Number(v.elapsed)||0;attempts=Number(v.attempts)||0}catch(e){}\nfunction store(){try{localStorage.setItem('ws',JSON.stringify({mask:mask,sent:sent,done:done,rejected:rejected,elapsed:elapsed,attempts:attempts}))}catch(e){}}\nfunction draw(message){for(var i=0;i<8;i++){var b=document.getElementById('b'+i),on=!!(mask&(1<<i));b.className=on?'on':'';b.textContent=(on?'✓ ':'')+labels[i];b.disabled=busy||done||rejected||!!sent}\nvar ok=document.getElementById('ok');ok.disabled=busy||done||rejected||!mask;ok.textContent=done?'Сохранено':busy?'Сохраняем…':sent?'Повторить подтверждение':'Подтвердить';\ndocument.getElementById('status').disabled=busy||done;\ndocument.getElementById('hint').textContent=message||(done?'Тест сохранён · '+(elapsed?elapsed+' мс · ':'')+'запросов: '+attempts:rejected?'Сеанс закрыт. Проверьте состояние или используйте обычное меню.':sent?'Повторите запрос или проверьте состояние':'Выберите один или несколько вариантов');}\nfunction applyState(state){if(state&&state.nonce===nonce&&state.status==='saved'&&Number.isInteger(state.mask)&&state.mask>0&&state.mask<256){mask=sent=state.mask;done=true;rejected=false;store();draw();return true}return false}\nfunction sync(){try{applyState(JSON.parse(TelegramWidget.chatData||'null'))}catch(e){}}\nfunction choose(i){if(busy||done||rejected||sent)return;var bit=1<<i;if(mask&bit)mask&=~bit;else if(i===1)mask=2;else{mask&=~2;if(i===3)mask&=~64;if(i===6)mask&=~8;mask|=bit}store();draw()}\nfunction request(status){if(busy||done||(!status&&(rejected||!mask)))return;if(!status)sent=mask;attempts++;var started=Date.now();store();busy=true;draw();\ntry{TelegramWidget.request('w8:'+nonce+':'+(status?'status':sent)).then(function(a){busy=false;elapsed=Math.max(0,Date.now()-started);var state;try{state=JSON.parse(a.result)}catch(e){}\nif(applyState(state))return;if(done){draw();return}if(state&&state.status==='open'&&status){sent=0;rejected=false;store();draw('Не сохранено. Можно изменить выбор.')}else if(state&&state.status==='reject'){rejected=true;store();draw()}else draw('Нет подтверждения. Повторите запрос или проверьте состояние.')},function(){busy=false;draw(done?'Сохранено':'Нет подтверждения. Повторите запрос или проверьте состояние.')})}catch(e){busy=false;draw('Запрос недоступен. Используйте обычное меню.')}}\nfor(var i=0;i<8;i++){(function(n){document.getElementById('b'+n).addEventListener('click',function(){choose(n)})})(i)}\ndocument.getElementById('ok').addEventListener('click',function(){request(false)});\ndocument.getElementById('status').addEventListener('click',function(){request(true)});\ndraw();if(typeof TelegramWidget!=='undefined'){sync();TelegramWidget.onEvent('chatDataChanged',sync);TelegramWidget.ready();}else{rejected=true;draw('Откройте виджет в Telegram.');document.getElementById('status').disabled=true}";
 
 function wsValidMask_(m){return Number.isInteger(m)&&m>0&&m<256&&(!(m&2)||m===2)&&!((m&8)&&(m&64));}
 function wsHtml_(nonce){
   if(!/^[a-f0-9]{32}$/.test(nonce))throw Error('Invalid experiment ID');
   return WS_BODY+'<script>var nonce='+JSON.stringify(nonce)+',labels='+JSON.stringify(WS_LABELS)+';'+WS_UI+'</script>';
 }
+function wsState_(session,status){
+  return {nonce:session.nonce,status,mask:session.mask};
+}
 function wsAccept_(q,session,staff,now){
   if(!q||!session||!q.from||q.from.is_bot||!q.chat||q.chat.type!=='private'||
     !Number.isSafeInteger(q.from.id)||q.chat.id!==q.from.id||!staff.includes(String(q.from.id))||
     String(q.from.id)!==session.actor||q.message_id!==session.messageId||
     q.inline_message_id||q.widget_id||!q.type||q.type.type!=='data'||typeof q.data!=='string')return null;
-  const m=/^w8:([a-f0-9]{32}):([1-9][0-9]{0,2})$/.exec(q.data);
-  if(!m||m[1]!==session.nonce||!wsValidMask_(Number(m[2]))||now>session.expires)return null;
-  const mask=Number(m[2]);
-  if(session.mask!==null)return {answer:session.mask===mask?'OK':'REJECT',write:false};
-  return {answer:'OK',write:true,mask};
+  const m=/^w8:([a-f0-9]{32}):(status|[1-9][0-9]{0,2})$/.exec(q.data);
+  if(!m||m[1]!==session.nonce)return null;
+  const status=m[2]==='status',mask=status?null:Number(m[2]);
+  if(!status&&!wsValidMask_(mask))return null;
+  // A committed outcome remains authoritative after expiry. Conflicting writes never replace it.
+  if(session.mask!==null)return {answer:'OK',write:false,state:wsState_(session,'saved')};
+  if(now>session.expires)return null;
+  if(status)return {answer:'OPEN',write:false,state:wsState_(session,'open')};
+  return {answer:'OK',write:true,mask,state:{nonce:session.nonce,status:'saved',mask}};
 }
 function wsEnabled_(){return PropertiesService.getScriptProperties().getProperty('CRM_WIDGET_SPIKE')==='yes';}
 function wsHandle_(cfg,q){
-  if(!wsEnabled_()||!q||!q.from||!cfg.admins.includes(String(q.from.id)))return ack_();
-  if(typeof q.id!=='string'||!q.id||q.id.length>128)return ack_();
-  const lock=LockService.getScriptLock();if(!lock.tryLock(5000))throw Error('Experiment busy');
-  let result;
+  const started=Date.now();
+  if(!q||typeof q.id!=='string'||!q.id||q.id.length>128)return ack_();
+  let result=null,locked=false,lock=null,session=null,actor=q.from&&String(q.from.id);
   try{
-    const p=PropertiesService.getScriptProperties(),key='WS8_'+q.from.id;
-    const session=JSON.parse(p.getProperty(key)||'null');
-    result=wsAccept_(q,session,cfg.admins,Date.now());
-    if(result&&result.write){session.mask=result.mask;p.setProperty(key,JSON.stringify(session));}
-  }finally{lock.releaseLock();}
-  telegram_(cfg,'answerWidgetQuery',{widget_query_id:q.id,data:result?result.answer:'REJECT'});
+    if(wsEnabled_()&&cfg.admins.includes(actor)){
+      lock=LockService.getScriptLock();locked=lock.tryLock(750);
+      if(!locked)result={state:{status:'retry'}};
+      else{
+        const p=PropertiesService.getScriptProperties(),key='WS8_'+actor;
+        // Recheck flag after acquiring lock so disable cannot race a commit.
+        if(wsEnabled_()){
+          session=JSON.parse(p.getProperty(key)||'null');
+          result=wsAccept_(q,session,cfg.admins,Date.now());
+          if(result&&result.write){session.mask=result.mask;p.setProperty(key,JSON.stringify(session));}
+        }
+      }
+    }
+  }catch(_){result={state:{status:'retry'}};}
+  finally{if(locked)lock.releaseLock();}
+  const state=result?result.state:{status:'reject'};
+  // Reply after persistence, before synchronization. A failed reply never rolls back the outcome.
+  let answered=false,synced=false;
+  try{telegram_(cfg,'answerWidgetQuery',{widget_query_id:q.id,data:JSON.stringify(state)});answered=true;}catch(_){}
+  const replyMs=Date.now()-started;
+  if(state.status==='saved'&&session){
+    try{telegram_(cfg,'editMessageWidgetData',{chat_id:Number(actor),message_id:session.messageId,chat_data:JSON.stringify(state)});synced=true;}catch(_){}
+  }
+  console.log(JSON.stringify({widget:true,status:state.status,replyMs,answered,synced}));
   return ack_();
+}
+function wsSnapshot_(info,cfg){
+  // The documented API cannot recover a custom certificate, secret header or explicit IP pin.
+  // Only accept the known GAS DEMO transport: ordinary TLS, explicit update types, one connection.
+  if(info.url!==webhookTarget_(cfg)||info.has_custom_certificate!==false||
+    info.max_connections!==1||!Array.isArray(info.allowed_updates)||
+    info.allowed_updates.length!==2||!['message','callback_query'].every(x=>info.allowed_updates.includes(x)))
+    throw Error('Unsupported or unknown webhook configuration');
+  return {allowed_updates:info.allowed_updates.slice(),max_connections:info.max_connections};
+}
+function wsMatches_(info,snapshot,cfg){
+  return info.url===webhookTarget_(cfg)&&info.has_custom_certificate===false&&
+    info.max_connections===snapshot.max_connections&&Array.isArray(info.allowed_updates)&&
+    info.allowed_updates.length===snapshot.allowed_updates.length&&snapshot.allowed_updates.every(x=>info.allowed_updates.includes(x));
+}
+function wsExperimentConfig_(snapshot){return {allowed_updates:snapshot.allowed_updates.concat(['widget_query','shared_widget_query']),max_connections:snapshot.max_connections};}
+function wsSetWebhook_(cfg,snapshot){
+  telegram_(cfg,'setWebhook',Object.assign({url:webhookTarget_(cfg),drop_pending_updates:false},snapshot));
 }
 function enableWidgetSpike(){
   const cfg=config_();demoLog_(cfg);assertTestBot_(cfg);
-  const info=telegram_(cfg,'getWebhookInfo');
-  if(info.url!==webhookTarget_(cfg)||cfg.admins.length!==1)throw Error('Require existing demo webhook and exactly one admin');
-  telegram_(cfg,'setWebhook',{url:webhookTarget_(cfg),allowed_updates:['message','callback_query','widget_query'],max_connections:1,drop_pending_updates:false});
-  PropertiesService.getScriptProperties().setProperty('CRM_WIDGET_SPIKE','yes');
+  if(cfg.admins.length!==1)throw Error('Require exactly one admin');
+  const lock=LockService.getScriptLock();if(!lock.tryLock(5000))throw Error('Experiment busy');
+  try{
+    const p=PropertiesService.getScriptProperties(),info=telegram_(cfg,'getWebhookInfo');
+    let snap=JSON.parse(p.getProperty('WS8_WEBHOOK_BACKUP')||'null');
+    if(!snap){snap=wsSnapshot_(info,cfg);p.setProperty('WS8_WEBHOOK_BACKUP',JSON.stringify(snap));}
+    const desired=wsExperimentConfig_(snap);
+    if(!wsMatches_(info,snap,cfg)&&!wsMatches_(info,desired,cfg))throw Error('Webhook changed externally');
+    if(!wsMatches_(info,desired,cfg))wsSetWebhook_(cfg,desired);
+    if(!wsMatches_(telegram_(cfg,'getWebhookInfo'),desired,cfg))throw Error('Webhook not verified; backup retained');
+    p.setProperty('CRM_WIDGET_SPIKE','yes');
+  }finally{lock.releaseLock();}
   console.log('Widget experiment enabled');
 }
 function sendWidgetSpike(){
   const cfg=config_();demoLog_(cfg);assertTestBot_(cfg);
-  if(!wsEnabled_()||cfg.admins.length!==1)throw Error('Enable widget experiment first');
+  if(cfg.admins.length!==1)throw Error('Require one admin');
   const actor=cfg.admins[0],nonce=Utilities.getUuid().replace(/-/g,'').toLowerCase();
   const lock=LockService.getScriptLock();if(!lock.tryLock(5000))throw Error('Experiment busy');
   try{
-    const msg=telegram_(cfg,'sendWidget',{chat_id:Number(actor),html:wsHtml_(nonce),allow_queries:true,caption:'Тест скорости · без записи в CRM. Если виджет не отображается, используйте обычное меню.'});
+    if(!wsEnabled_())throw Error('Enable widget experiment first');
+    const p=PropertiesService.getScriptProperties();
+    const previous=JSON.parse(p.getProperty('WS8_'+actor)||'null');
+    if(previous&&previous.mask!==null){
+      // Repair synchronization before replacing the sole recovery record.
+      telegram_(cfg,'editMessageWidgetData',{chat_id:Number(actor),message_id:previous.messageId,chat_data:JSON.stringify(wsState_(previous,'saved'))});
+    }
+    const msg=telegram_(cfg,'sendWidget',{chat_id:Number(actor),html:wsHtml_(nonce),allow_queries:true,
+      chat_data:JSON.stringify({nonce,status:'open',mask:null}),
+      caption:'Тест скорости · без записи в CRM. Для обычного режима используйте меню внизу чата.'});
     if(!msg||!Number.isSafeInteger(msg.message_id))throw Error('Missing widget message ID');
-    PropertiesService.getScriptProperties().setProperty('WS8_'+actor,JSON.stringify({actor,nonce,messageId:msg.message_id,expires:Date.now()+3600000,mask:null}));
+    p.setProperty('WS8_'+actor,JSON.stringify({actor,nonce,messageId:msg.message_id,expires:Date.now()+3600000,mask:null}));
   }finally{lock.releaseLock();}
   console.log('Synthetic widget sent');
 }
@@ -1319,15 +1378,24 @@ function inspectWidgetSpike(){
   const cfg=config_(),p=PropertiesService.getScriptProperties();
   if(cfg.admins.length!==1)throw Error('Require one admin');
   const s=JSON.parse(p.getProperty('WS8_'+cfg.admins[0])||'null');
-  const r={enabled:wsEnabled_(),session:!!s,confirmed:!!s&&s.mask!==null,selected:s&&s.mask!==null?WS_LABELS.filter((_,i)=>s.mask&(1<<i)).length:0};
+  const r={enabled:wsEnabled_(),session:!!s,confirmed:!!s&&s.mask!==null,selected:s&&s.mask!==null?WS_LABELS.filter((_,i)=>s.mask&(1<<i)).length:0,rollbackAvailable:!!p.getProperty('WS8_WEBHOOK_BACKUP')};
   console.log(JSON.stringify(r));return r;
 }
 function disableWidgetSpike(){
   const cfg=config_();demoLog_(cfg);assertTestBot_(cfg);
-  const info=telegram_(cfg,'getWebhookInfo');
-  if(info.url!==webhookTarget_(cfg))throw Error('Refusing unrelated webhook');
-  telegram_(cfg,'setWebhook',{url:webhookTarget_(cfg),allowed_updates:['message','callback_query'],max_connections:1,drop_pending_updates:false});
-  const p=PropertiesService.getScriptProperties();p.deleteProperty('CRM_WIDGET_SPIKE');cfg.admins.forEach(a=>p.deleteProperty('WS8_'+a));
+  const lock=LockService.getScriptLock();if(!lock.tryLock(5000))throw Error('Experiment busy');
+  try{
+    const p=PropertiesService.getScriptProperties(),snap=JSON.parse(p.getProperty('WS8_WEBHOOK_BACKUP')||'null');
+    if(!snap)throw Error('No recorded webhook baseline; do not guess');
+    const info=telegram_(cfg,'getWebhookInfo'),desired=wsExperimentConfig_(snap);
+    if(!wsMatches_(info,snap,cfg)&&!wsMatches_(info,desired,cfg))throw Error('Webhook changed externally');
+    // Disable writes first. Retain the snapshot on any failure so rollback can be retried.
+    p.deleteProperty('CRM_WIDGET_SPIKE');
+    if(!wsMatches_(info,snap,cfg))wsSetWebhook_(cfg,snap);
+    if(!wsMatches_(telegram_(cfg,'getWebhookInfo'),snap,cfg))throw Error('Rollback not verified; backup retained');
+    cfg.admins.forEach(a=>p.deleteProperty('WS8_'+a));
+    p.deleteProperty('WS8_WEBHOOK_BACKUP');
+  }finally{lock.releaseLock();}
 }
 function selfTestWidgetSpike(){
   let passed=0;function check(v){if(!v)throw Error('Widget test '+passed);passed++}
@@ -1336,8 +1404,11 @@ function selfTestWidgetSpike(){
   check(wsAccept_(q,s,['101'],1000).write);
   check(wsAccept_(q,{...s,mask:21},['101'],1000).write===false);
   check(wsAccept_(q,{...s,mask:21},['101'],1000).answer==='OK');
-  check(wsAccept_({...q,data:'w8:'+nonce+':5'},{...s,mask:21},['101'],1000).answer==='REJECT');
+  check(wsAccept_({...q,data:'w8:'+nonce+':5'},{...s,mask:21},['101'],1000).state.mask===21);
   check(!wsAccept_(q,s,['202'],1000));check(!wsAccept_(q,s,['101'],2001));
+  check(wsAccept_(q,{...s,mask:21},['101'],2001).state.status==='saved');
+  check(wsAccept_({...q,data:'w8:'+nonce+':status'},s,['101'],1000).state.status==='open');
+  check(wsAccept_({...q,data:'w8:'+nonce+':status'},{...s,mask:21},['101'],2001).state.mask===21);
   check(!wsAccept_({...q,message_id:51},s,['101'],1000));
   check(!wsAccept_({...q,chat:{id:101,type:'group'}},s,['101'],1000));
   check(!wsAccept_({...q,type:{type:'sign_data'}},s,['101'],1000));
