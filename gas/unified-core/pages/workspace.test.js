@@ -9,17 +9,18 @@ async function run(api){
  const c=api.createController(send,()=>String(++id).padStart(32,'0'),()=>{});
  await c.act('home');ck(c.read().view==='home'&&calls.length===1,'home');
  await c.act('next');ck(c.read().view==='card'&&c.read().snapshot.card.id===card.id,'card');
- c.navigate('outcomes');c.select('talked');c.select('interest');c.select('feedback');c.select('feedback');c.edit('note','Test');
+ c.navigate('outcomes');c.setChannel('wa');c.select('talked');c.select('interest');c.select('feedback');c.select('feedback');c.edit('note','Test');
  ck(calls.length===2&&c.read().draft.selected.length===2,'zero requests for selection/note');
- c.select('call_missed');ck(c.read().draft.selected.join(',')==='call_missed','exclusive missed');c.select('booked');c.select('not_now');ck(c.read().draft.selected.join(',')==='not_now','exclusive booking');
+ c.setChannel('call');c.select('call_missed');ck(c.read().draft.selected.join(',')==='call_missed','exclusive missed');c.setChannel('wa');c.select('booked');c.select('not_now');ck(c.read().draft.selected.join(',')==='not_now','exclusive booking');
  c.select('talked');mode='lost';const p=c.act('outcome');await c.act('outcome');await p;
  ck(calls.length===3&&!!c.read().pending,'single in-flight, retry retained');const frozen=JSON.stringify(calls.at(-1));c.edit('note','Changed');c.select('interest');c.navigate('report');ck(c.read().draft.note==='Test'&&c.read().view==='outcomes','freeze pending');
  mode='ok';await c.retry();ck(JSON.stringify(calls.at(-1))===frozen,'same request on retry');ck(c.read().view==='card'&&c.read().snapshot.card.id===nextCard.id&&!c.read().draft.note,'automatic next');
  const count=calls.length;c.navigate('report');c.navigate('home');ck(calls.length===count,'local navigation');
- c.navigate('card');c.navigate('outcomes');c.select('talked');c.edit('note','Draft');c.navigate('report');c.navigate('outcomes');ck(c.read().draft.note==='Draft','draft survives local nav');
+ c.navigate('card');c.navigate('outcomes');c.setChannel('tg');c.select('talked');c.edit('note','Draft');c.navigate('report');c.navigate('outcomes');ck(c.read().draft.note==='Draft','draft survives local nav');
  mode='stale';await c.act('outcome');ck(c.read().stale&&c.read().draft.note==='Draft'&&!c.read().pending,'stale retains draft');
  const k=calls.length;await c.act('sent');ck(calls.length===k,'stale blocks writes');mode='ok';await c.act('home');ck(!c.read().stale&&!c.read().draft.note,'explicit refresh');
- await c.act('next');c.navigate('card');c.navigate('outcomes');c.select('talked');c.edit('note','Keep draft');c.back();ck(c.read().dirty&&c.read().view==='card','back keeps draft');const prev=calls.length;await c.act('sent');await c.act('skip');await c.act('next');await c.act('undo');ck(calls.length===prev,'draft blocks competing writes');c.navigate('outcomes');ck(c.read().draft.note==='Keep draft','reopen draft');c.reset();ck(!c.read().dirty&&!c.read().draft.note,'explicit reset');
+ await c.act('next');c.navigate('card');c.navigate('outcomes');c.setChannel('tg');c.select('talked');c.edit('note','Keep draft');c.back();ck(c.read().dirty&&c.read().view==='card','back keeps draft');const prev=calls.length;await c.act('sent');await c.act('skip');await c.act('next');await c.act('undo');ck(calls.length===prev,'draft blocks competing writes');c.navigate('outcomes');ck(c.read().draft.note==='Keep draft','reopen draft');c.reset();ck(!c.read().dirty&&!c.read().draft.note,'explicit reset');
+ c.navigate('card');c.setChannel('');const prev2=calls.length;await c.act('sent');ck(calls.length===prev2,'channel required');c.setChannel('call');await c.act('sent');ck(calls.length===prev2,'phone cannot be message');c.setChannel('tg');await c.act('sent');ck(calls.at(-1).channel==='tg','actual channel sent');ck(api.nextFont('normal')==='large'&&api.nextFont('xlarge')==='compact','font cycle');ck(api.fontSize({getItem:()=> 'invalid'})==='normal','invalid font fallback');
  ck(api.toggle(['talked'],'talked').length===0,'deselect');
  return n;
 }
