@@ -14,7 +14,7 @@ Approved by owner 2026-12-09. Synthetic only, no production deployment. Baseline
 | AN-03 | IN_REVIEW | First observed confirmed contact per client/campaign; ordered funnel, 7/30 MSK day horizons, maturity and direct booking; synthetic tests; CI/browser/HIGH review pending |
 | AN-04 | IN_REVIEW | Actual channel activity and first-contact channel/config phase cohort attribution; no causal claims; CI/browser/HIGH review pending |
 | AN-05 | IN_REVIEW | Feedback/referral and objection/not-now counts, reason/need coverage with explicit unknown and multi-label; CI/browser/HIGH review pending |
-| AN-06 | Pending | Role-safe export |
+| AN-06 | IN_REVIEW | Custom 90-day MSK periods, campaign/channel/employee filters, admin aggregate CSV; synthetic checks; CI/browser/HIGH review pending |
 | ADM-01 | Pending | Stable campaign IDs, settings |
 | TG-01 | Pending | Integrated chat hub and explicit notification policy |
 | QA-01 | Pending | Required CI, independent HIGH review, browser/device and rollback |
