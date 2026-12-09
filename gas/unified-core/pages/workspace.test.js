@@ -59,6 +59,23 @@ async function run(api){
  enabled=false;await structured.act('home');structured.navigate('outcomes');structured.select('reply');structured.select('objection');structured.tag('reasons','price');
  ck(!structured.read().draft.selected.includes('reply')&&!structured.read().draft.reasons.length,'legacy capability guard');
 
+
+ const scheduled=[],schedCard={...card,status:'waiting',canSchedule:true,nextDueDay:'2026-12-10',followup:{goal:'reply',originalDue:'2026-12-08T21:00:00Z'}};
+ let schedSeq=0,schedMode='ok';
+ const sched=api.createController(async q=>{scheduled.push(JSON.parse(JSON.stringify(q)));if(schedMode==='lost')throw Error('offline');return {ok:true,requestId:q.requestId,snapshot:{...snap(schedCard,0),day:'2026-12-09',capabilities:{scheduling:1}},receipt:q.action==='schedule'?{id:schedMode==='wrong'?'wrong':q.requestId,action:'schedule',before:0,after:0}:null}},()=>String(++schedSeq).padStart(32,'0'),()=>{});
+ await sched.act('home');sched.navigate('card');sched.beginSchedule();
+ ck(sched.read().view==='schedule'&&sched.read().schedule.dueDay==='2026-12-10'&&sched.read().schedule.goal==='reply','existing task prefilled');
+ await sched.act('schedule');ck(scheduled.length===1,'same date and goal no save');
+ sched.editSchedule('dueDay','2026-02-30');await sched.act('schedule');ck(scheduled.length===1,'invalid date blocked');
+ sched.editSchedule('dueDay','2027-03-10');await sched.act('schedule');ck(scheduled.length===1,'beyond ninety days blocked');
+ sched.editSchedule('dueDay','2026-12-09');sched.editSchedule('goal','feedback');sched.navigate('report');sched.navigate('outcomes');ck(sched.read().view==='report'&&sched.read().schedule.goal==='feedback','schedule not overwritten by outcome');
+ await sched.act('next');await sched.act('home');ck(scheduled.length===1,'draft blocks competing work');
+ sched.navigate('schedule');schedMode='lost';await sched.act('schedule');const frozenSchedule=JSON.stringify(scheduled.at(-1));sched.editSchedule('goal','other');ck(sched.read().pending&&sched.read().schedule.goal==='feedback','frozen schedule after lost response');
+ schedMode='wrong';await sched.retry();ck(sched.read().pending&&sched.read().schedule,'mismatched receipt not success');
+ schedMode='ok';const success=await sched.retry();ck(JSON.stringify(scheduled.at(-1))===frozenSchedule&&success.savedSchedule.goal==='feedback'&&sched.read().view==='home'&&!sched.read().dirty,'exact retry and home');
+ sched.navigate('card');sched.beginSchedule();sched.cancelSchedule();ck(!sched.read().dirty&&sched.read().view==='card','cancel local');
+ ck(api.addDay('2026-12-31',1)==='2027-01-01'&&api.addDay('2026-02-30',1)==='','calendar safe');
+
  ck(api.toggle(['talked'],'talked').length===0,'deselect');
  return n;
 }

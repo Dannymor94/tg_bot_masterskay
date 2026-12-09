@@ -1075,7 +1075,7 @@ function plan_(s,event,now,staff,admins){
     const transition=ops[ops.length-1];
     const r=followMake_(s,c,'schedule',[],due,goal,now,event.analyticsEnabled===true,null);
     if(r){transition.followupExpected=r.id;emit({type:'followup_v1',record:r});}
-    const result=next();result.text='Следующее касание назначено: '+day_(due)+'\n\n'+result.text;return result;
+    const result=event.kind==='web'?dayList_(s,a,d):next();result.text='Следующее касание назначено: '+day_(due)+'\n\n'+result.text;return result;
   }
   function own(id,rev){
     const c=s.contacts[id];return c&&c.owner===a&&c.rev===Number(rev)&&!['optout','invalid'].includes(c.status)?c:null;
@@ -1222,7 +1222,7 @@ function plan_(s,event,now,staff,admins){
     else if(w.action==='schedule'){
       const c=own(w.contactId,w.rev),due=followDate_(w.dueDay,now);
       if(!c||!['claimed','ready','waiting','queued'].includes(c.status))code='STALE';
-      else if(!due||!followGoal_(w.goal))code='REQUEST';
+      else if(!due||!followGoal_(w.goal)||s.followups[c.id]&&day_(s.followups[c.id].due)===w.dueDay&&s.followups[c.id].goal===w.goal)code='REQUEST';
       else{clear();r=scheduleFollow(c,due,w.goal);}
     }
     else if(w.action==='take'){
@@ -1920,6 +1920,11 @@ function cardHistory_(s,c,a,offset=0){
    latestNote:rows.find(r=>!r.corrected&&r.note)?.note||'',last:last?{day:last.day,label:last.label,channel:last.channel,basis:last.basis}:null};
 }
 
+// UX-06: recent task transitions, separate from communication history.
+function taskTimeline_(s,c,a){
+ const rows=Object.values(s.followupEvents).filter(r=>r.clientId===c.id&&r.actor===a);
+ return rows.slice(-10).reverse().map(r=>({day:day_(r.at),kind:r.disposition,from:r.before?day_(r.before.due):'',to:r.after?day_(r.after.due):'',goal:r.after?FU_GOALS_[r.after.goal]:'',corrected:!!s.followupVoids[r.id]}));
+}
 function webSnapshot_(s,a,now,cardId,historyOffset=0){
  const d=day_(now),p=roster_(s,a,d),mine=mine_(s,a),active=mine.find(c=>c.status==='claimed'),v=stats_(s,d,a);
  const c=cardId?s.contacts[cardId]:active;
@@ -1930,7 +1935,7 @@ function webSnapshot_(s,a,now,cardId,historyOffset=0){
    const history=cardHistory_(s,own,a,historyOffset),task=s.followups[own.id],due=task?.due||own.due||'';
    card={id:own.id,rev:own.rev,name:own.fullName,phone:own.phone,stage:STAGES[stage_(s,own)].label,
      status:own.status,phase:own.phase,due:own.due,followup:s.followups[own.id]?copy_(s.followups[own.id]):null,canRecord,canSend,canResume:['queued','waiting','ready'].includes(own.status)&&!(s.cfg.paused&&own.phase==='first'),
-     script:canSend?templateFor_(s,own).text:'',scriptVersion:own.version,nextDueDay:due?day_(due):'',nextGoal:task?FU_GOALS_[task.goal]:'',lastNote:history.latestNote,lastInteraction:history.last,
+     script:canSend?templateFor_(s,own).text:'',scriptVersion:own.version,nextDueDay:due?day_(due):'',nextGoal:task?FU_GOALS_[task.goal]:'',lastNote:history.latestNote,lastInteraction:history.last,taskTimeline:taskTimeline_(s,own,a),
      history:history.rows,historyPage:{schema:1,offset:history.offset,pageSize:history.pageSize,total:history.total,hasNext:history.hasNext}};
  }
  const u=s.undo[a],uc=u&&s.contacts[u.id];
@@ -1947,7 +1952,7 @@ function webSnapshot_(s,a,now,cardId,historyOffset=0){
 }
 function webPlan_(loaded,a,request,now,staff,admins,digest,analyticsEnabled=false,creditEnabled=false){
  const s=loaded.state,w=request.command,key='m:'+a+':'+request.requestId;
- const snap=(id,offset=0)=>{const x=webSnapshot_(s,a,now,id,offset);x.capabilities.structuredOutcomes=analyticsEnabled===true?1:0;if(analyticsEnabled===true&&x.card?.status==='waiting'&&x.card.phase!=='first')x.card.canRecord=true;return x;};
+ const snap=(id,offset=0)=>{const x=webSnapshot_(s,a,now,id,offset);x.capabilities.structuredOutcomes=analyticsEnabled===true?1:0;x.capabilities.scheduling=analyticsEnabled===true?1:0;if(x.card)x.card.canSchedule=analyticsEnabled===true&&['claimed','ready','waiting','queued'].includes(x.card.status);if(analyticsEnabled===true&&x.card?.status==='waiting'&&x.card.phase!=='first')x.card.canRecord=true;return x;};
  if(s.seen.has(key)){
    const r=s.webReceipts[key];
    if(!r||r.digest!==digest)return {ok:false,code:'CONFLICT'};

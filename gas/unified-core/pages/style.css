@@ -43,3 +43,6 @@ button.primary,button.on{background:var(--accent);color:var(--accent-text)}:focu
 
 /* UX-05 */
 .tag-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px}.tag-grid button{margin:0;min-height:44px;white-space:normal;overflow-wrap:anywhere;font-size:.875rem}#tags-reasons[hidden],#tags-needs[hidden],#choices button[hidden]{display:none}#outcome-summary{margin:8px 0}
+
+/* UX-06 */
+.schedule-presets{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px;margin:10px 0}.schedule-presets button{margin:0;min-height:44px;white-space:normal}#schedule input,#schedule select{display:block;width:100%;min-height:48px;font:inherit;background:var(--secondary);color:var(--text);border:1px solid var(--line);border-radius:10px;padding:8px;margin:5px 0 12px}#task-timeline p{overflow-wrap:anywhere;border-left:3px solid var(--line);padding-left:8px}#schedule-current:empty,#schedule-original:empty,#task-timeline-box[hidden],#schedule-open[hidden]{display:none}
