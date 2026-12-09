@@ -2,7 +2,7 @@
 const fs=require('node:fs'),path=require('node:path');
 const src=fs.readFileSync(path.join(__dirname,'Code.gs'),'utf8');
 function run(src){
- const api=new Function(src+'\nreturn {init:initial_,parse:webParse_,web:webPlan_,period:analyticsPeriod_};')();
+ const api=new Function(src+'\nreturn {init:initial_,parse:webParse_,web:webPlan_,period:analyticsPeriod_,plan:plan_};')();
  let n=0;const ck=(x,m)=>{if(!x)throw Error(m);n++;};
  const settings={mode:'DEMO',storage:'event_log_v1',daily_goal:'2',follow_days:'3',campaign:'Test',goal:'Feedback'},contacts=Array.from({length:12},(_,i)=>['demo-'+String(i+1).padStart(2,'0'),'Демо '+(i+1),'','new','',0,'']),scripts=['first','reply','follow','referral','clarify'].map(k=>[k,1,k+' {name}']);
  const s=api.init(settings,contacts,scripts),staff=['101','202'],admins=['101'],now='2026-12-09T21:05:00.000Z';
@@ -29,6 +29,10 @@ function run(src){
  ck(JSON.stringify(s)===before,'no mutation');
  const b=api.period(s,{from:t.report.period.from,to:t.report.period.to});ck(t.report.summary.plan.rate===b.plan.rate,'canonical rate');
  for(const d of t.report.trend){const v=api.period(s,{from:d.day,to:d.day});ck(JSON.stringify(d.plan)===JSON.stringify(v.plan)&&d.confirmedClients===v.confirmedClients,'daily projection agrees '+d.day);}
+ const chat=(actor,analyticsEnabled,input='report')=>api.plan(s,{actor,kind:'callback',input,analyticsEnabled},now,staff,admins).response.text;
+ const personal=chat('202',true);ck(personal.includes('Личный отчёт')&&personal.includes('202:')&&!personal.includes('101:'),'enabled ordinary chat report is personal');
+ ck(chat('101',true).includes('202:')&&chat('101',true).includes('101:'),'admin chat report team');
+ ck(!chat('202',true,'admin:reports').includes('101:'),'forged admin report denied');
  const home=go('202',req('home'));ck(home.snapshot.capabilities.reports===1&&home.snapshot.capabilities.teamReports===0,'staff capability');
  ck(go('101',req('home')).snapshot.capabilities.teamReports===1,'admin capability');
  return n;

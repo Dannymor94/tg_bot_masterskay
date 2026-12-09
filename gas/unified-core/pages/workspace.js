@@ -261,7 +261,7 @@ function mount(win){
   const plan=v=>v?.knownPersonDays?String(v.achieved)+' / '+v.quota+' · '+pct(v.rate):'План не сформирован / нет данных';
   const add=(parent,label,value)=>{const r=doc.createElement('div'),l=doc.createElement('span'),v=doc.createElement('strong');r.className='metric';l.textContent=label;v.textContent=String(value);r.append(l,v);parent.append(r);};
   const v=p.summary;
-  get('period-meta').textContent=p.period.from+' — '+p.period.to+' · МСК · '+p.asOf.slice(0,10)+' UTC';
+  get('period-meta').textContent=p.period.from+' — '+p.period.to+' · МСК · '+p.asOf.replace('T',' ').slice(0,16)+' UTC';
   get('period-quality').textContent='Уникальные клиенты за период; дни и сотрудники не суммируются. Отметки ручные, запись не подтверждена системой бронирования. Старых строк вне подтверждённого учёта: '+v.quality.legacyActivityRows+'. Процент плана отсутствует при неполном или смешанном учёте.';
   const metrics=get('period-metrics');metrics.replaceChildren();add(metrics,'Зачтено по известным планам',plan(v.plan));
   for(const [k,label] of [['interactions','Взаимодействия'],['attempts','Попытки'],['messagesSent','Отмеченные отправки'],['confirmedClients','Клиенты с касанием'],['repliedClients','Клиенты с ответом'],['interestClients','Есть интерес'],['feedbackClients','Получен отзыв'],['bookingReportedClients','Запись отмечена'],['missedCallAttempts','Не дозвонились']])add(metrics,label,v[k]);
@@ -269,7 +269,12 @@ function mount(win){
   const f=p.followup,follow=get('period-follow');follow.replaceChildren();
   add(follow,'Открытые задачи сейчас',f.backlog.open);add(follow,'Просрочено сейчас',f.backlog.overdue);add(follow,'Первоначальный срок просрочен',f.backlog.originalPromiseOverdue);add(follow,'В срок / завершено',f.cohort.onTime+' / '+f.cohort.completed);add(follow,'Своевременность',pct(f.cohort.rate));add(follow,'Переносы / ревизии за период',f.reschedules);
   const members=get('period-members');members.replaceChildren();get('period-members-wrap').hidden=p.scope!=='team';
-  for(const m of p.members)add(members,'Сотрудник '+m.actor+' · ответы '+m.summary.repliedClients,plan(m.summary.plan));
+  for(const m of p.members){
+   const details=doc.createElement('details'),head=doc.createElement('summary');head.textContent='Сотрудник '+m.actor+' · '+plan(m.summary.plan);details.append(head);
+   const v=m.summary;
+   for(const [k,label] of [['interactions','Взаимодействия'],['attempts','Попытки'],['messagesSent','Отмеченные отправки'],['confirmedClients','Клиенты с касанием'],['repliedClients','Клиенты с ответом'],['interestClients','Есть интерес'],['feedbackClients','Получен отзыв'],['bookingReportedClients','Запись отмечена'],['missedCallAttempts','Не дозвонились']])add(details,label,v[k]);
+   add(details,'Старых строк вне подтверждённого учёта',v.quality.legacyActivityRows);members.append(details);
+  }
  }
  function loadReport(){return handle(c.act('report',{scope:get('report-scope').value,period:get('report-period').value}));}
 

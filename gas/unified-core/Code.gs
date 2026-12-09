@@ -790,16 +790,16 @@ function channelStats_(s,d,actor){
  });
  return Object.fromEntries(keys.map(k=>[k,sets[k].size]));
 }
-function report_(s,d,staff){
-  const v=stats_(s,d,null),lines=staff.map(id=>{
+function report_(s,d,staff,actor=null){
+  const v=stats_(s,d,actor),lines=staff.filter(id=>!actor||id===actor).map(id=>{
     const x=stats_(s,d,id);const p=roster_(s,id,d),n=touched_(s,id,d).size;
     return id+': '+(p?n+'/'+p.quota:'план не сформирован')+(creditPlan_(s,id,d)?'':' (прежний учёт)')+' · ответы '+x.answers+
       ' · интерес '+x.interest+' · отзывы '+x.feedback;
   });
-  return inline_('Отчёт · '+d+' (МСК)'+(creditTeam_(s,d)?'\nПодтверждённые взаимодействия; старые отметки не включены.':'\nПрежняя методика учёта')+'\n\nПервичные касания: '+v.sent+'\nПродолжения: '+v.follow+
+  return inline_((actor?'Личный отчёт':'Отчёт')+' · '+d+' (МСК)'+((actor?creditPlan_(s,actor,d):creditTeam_(s,d))?'\nПодтверждённые взаимодействия; старые отметки не включены.':'\nПрежняя методика учёта')+'\n\nПервичные касания: '+v.sent+'\nПродолжения: '+v.follow+
     '\nОтветили: '+v.answers+'\nИнтерес: '+v.interest+'\nОтзывы: '+v.feedback+'\nРекомендации: '+v.referral+
     '\nЗаписались: '+v.booked+'\nНе дозвонились: '+v.missed+'\nЗавершено: '+v.closed+'\nНе беспокоить: '+v.optout+'\n\nПо сотрудникам:\n'+lines.join('\n')+
-    '\n\nКаналы · уникальные клиенты, включая попытки:\n'+Object.entries(channelStats_(s,d,null)).map(([k,n])=>(CHANNELS[k]||'Не указан')+': '+n).join('\n')+'\nОдин клиент может быть в нескольких каналах.\n\nКасания отмечены вручную. План зафиксирован на день.',[[btn_('Обновить','report')]]);
+    '\n\nКаналы · уникальные клиенты, включая попытки:\n'+Object.entries(channelStats_(s,d,actor)).map(([k,n])=>(CHANNELS[k]||'Не указан')+': '+n).join('\n')+'\nОдин клиент может быть в нескольких каналах.\n\nКасания отмечены вручную. План зафиксирован на день.',[[btn_('Обновить','report')]]);
 }
 function html_(v){return String(v).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');}
 function cardFormat_(text,name){
@@ -1314,7 +1314,7 @@ function plan_(s,event,now,staff,admins){
       r=(filter==='all'||filter==='due'||Object.prototype.hasOwnProperty.call(STAGES,filter))&&Number.isInteger(offset)&&offset>=0?
         list_(s,a,'',false,now,offset,filter):stale();
     }else if(input==='search'){pending({kind:'search'});r=prompt_('Введите ФИО, имя, номер телефона (от 3 цифр) или ID.');}
-    else if(input==='report'){r=report_(s,d,staff);if(event.compact===true)r.markup.inline_keyboard.push([chatOpen_()],[btn_('Назад','home')]);}
+    else if(input==='report'){r=report_(s,d,staff,event.analyticsEnabled===true&&!admin?a:null);if(event.compact===true)r.markup.inline_keyboard.push([chatOpen_()],[btn_('Назад','home')]);}
     else if(input==='/admin'||input==='admin')r=adminMenu_();
     else if(input==='admin:scripts')r=settings_(s,true);
     else if(input==='admin:goals')r=settings_(s,false);
