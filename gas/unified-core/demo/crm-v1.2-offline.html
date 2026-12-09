@@ -2695,6 +2695,7 @@ function mount(win){
  }
  const id=()=>Array.from(win.crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,'0')).join('');
  function render(s){
+  const switched=lastView!==s.view;if(switched){if(lastView==='home'||lastView==='clients')scrollPositions[lastView]=win.scrollY||0;lastView=s.view;}
   const snap=s.snapshot,card=snap?.card,disabled=s.busy||!!s.pending||s.stale;
   for(const name of ['home','clients','card','outcomes','schedule','report'])get(name).hidden=s.view!==name;
   get('delight').hidden=!snap||s.view!=='home';
@@ -2703,7 +2704,6 @@ function mount(win){
   const tab=tabFor(s.view,s.origin);
   for(const name of ['home','clients','report']){const b=get('nav-'+name);b.className=tab===name?'active':'';b.setAttribute('aria-current',tab===name?'page':'false');b.disabled=s.busy||!!s.pending||!snap;}
   get('quick-search').disabled=s.busy||!!s.pending||!snap;get('card-back').disabled=s.busy||!!s.pending;
-  const switched=lastView!==s.view;if(switched){if(lastView==='home'||lastView==='clients')scrollPositions[lastView]=win.scrollY||0;lastView=s.view;}
   
   const target=continueTarget(snap);get('start').disabled=disabled||!snap||(s.dirty&&!card);get('start').textContent=s.dirty?(s.schedule?'Продолжить планирование':'Продолжить отметку'):target.kind==='next'?(snap?.planCreated?'Следующий клиент':'Начать общение'):'Продолжить общение';
   get('retry').hidden=s.busy||!s.pending;get('refresh').hidden=!s.stale||s.busy||!!s.pending;get('refresh').textContent=s.dirty?'Обновить и сбросить черновик':'Обновить карточку';
