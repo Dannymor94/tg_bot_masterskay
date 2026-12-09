@@ -17,7 +17,7 @@ Approved by owner 2026-12-09. Synthetic only, no production deployment. Baseline
 | AN-06 | IN_REVIEW | Custom 90-day MSK periods, campaign/channel/employee filters, admin aggregate CSV; synthetic checks; CI/browser/HIGH review pending |
 | ADM-01 | IN_REVIEW | Explicit campaign rename/start, existing versioned goals/scripts, staff role view and staged editor-only allowlist; CI/HIGH review pending |
 | TG-01 | IN_REVIEW | Compact chat shortcuts, journaled personal opt-in/out, default-off daily digest with reservation and quiet window; live trigger/CI/HIGH review pending |
-| QA-01 | Pending | Required CI, independent HIGH review, browser/device and rollback |
+| QA-01 | IN_REVIEW | QA-01A/B/C hardening; independent HIGH review, dedicated GAS/browser CI, real GAS/device and rollback pending |
 
 Main Python PLAN is unrelated to these owner-approved GAS tasks; track here to avoid miscounting formal tasks. No merges/deployments performed.
 T-908 requires HIGH independent review of journal provenance, correction, legacy compatibility, report denominators and rollback before merge. Coordinator self-check is not independent. Required CI not run in connector runtime.

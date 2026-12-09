@@ -46,3 +46,6 @@ button.primary,button.on{background:var(--accent);color:var(--accent-text)}:focu
 
 /* UX-06 */
 .schedule-presets{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px;margin:10px 0}.schedule-presets button{margin:0;min-height:44px;white-space:normal}#schedule input,#schedule select{display:block;width:100%;min-height:48px;font:inherit;background:var(--secondary);color:var(--text);border:1px solid var(--line);border-radius:10px;padding:8px;margin:5px 0 12px}#task-timeline p{overflow-wrap:anywhere;border-left:3px solid var(--line);padding-left:8px}#schedule-current:empty,#schedule-original:empty,#task-timeline-box[hidden],#schedule-open[hidden]{display:none}
+
+/* QA-01: mobile report controls. */
+#report select,#report input[type=date]{display:block;width:100%;min-width:0;min-height:48px;font:inherit;background:var(--secondary);color:var(--text);border:1px solid var(--line);border-radius:10px;padding:8px;margin:4px 0 12px}#report label:not(.check){display:block;margin-top:8px}#report summary{min-height:44px;display:flex;align-items:center;overflow-wrap:anywhere;cursor:pointer}#report .metric{flex-wrap:wrap;align-items:center}#report .metric>*{min-width:0;max-width:100%;overflow-wrap:anywhere}#funnel-stages progress{width:100%;height:12px;accent-color:var(--accent)}#report-export-text{min-height:100px}

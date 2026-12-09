@@ -429,10 +429,14 @@ function analyticsPeriod_(s,filter){
     (()=>{const p=knownKeys.get(r.actor+':'+r.day);return !p||p.analytics.schema===1&&p.analytics.campaignKey!==r.campaignKey;})())
     .map(r=>r.actor+':'+r.day+':'+r.clientId)).size;
   let quota=0,achieved=0;
-  if(!noQuota)for(const [key,p] of known){
-    const [actor,day]=key.split(':');quota+=p.quota;
-    const ids=new Set(rows.filter(r=>r.actor===actor&&r.day===day&&(p.analytics.schema===2||r.campaignKey===p.analytics.campaignKey)&&r.facts.confirmedContact).map(r=>r.clientId));
-    achieved+=Math.min(p.quota,ids.size);
+  if(!noQuota){
+    const credited=new Map();
+    for(const r of rows){
+      if(!r.facts.confirmedContact)continue;
+      const k=r.actor+':'+r.day,p=knownKeys.get(k);if(!p||p.analytics.schema===1&&p.analytics.campaignKey!==r.campaignKey)continue;
+      if(!credited.has(k))credited.set(k,new Set());credited.get(k).add(r.clientId);
+    }
+    for(const [key,p] of known){quota+=p.quota;achieved+=Math.min(p.quota,credited.get(key)?.size||0);}
   }
   return {schema:1,period:{from:filter.from,to:filter.to,timezone:'Europe/Moscow'},interactions:rows.length,
     attempts:count(r=>r.facts.attempt),messagesSent:count(r=>r.facts.sent),confirmedClients:metric('confirmedContact'),
@@ -1018,8 +1022,10 @@ function chatCompactEnabled_(){
 }
 function chatOpen_(){return {text:'Открыть CRM',web_app:{url:CRM_PAGES_URL_}};}
 function chatDueContacts_(s,a,now){
- return mine_(s,a).filter(c=>c.status==='ready'||c.status==='waiting'&&c.due&&c.due<=now)
-  .sort((x,y)=>String(x.due||now).localeCompare(String(y.due||now))||x.id.localeCompare(y.id));
+ const d=day_(now),date=c=>s.followups[c.id]?.due||c.due||'';
+ return mine_(s,a).filter(c=>!['closed','invalid','optout'].includes(c.status)&&!(s.cfg.paused&&c.phase==='first')&&
+   (date(c)?day_(date(c))<=d:c.status==='ready'))
+  .sort((x,y)=>String(date(x)||now).localeCompare(String(date(y)||now))||x.id.localeCompare(y.id));
 }
 
 // TG-01: one personal digest per MSK day, explicitly opted in, no client sends.
@@ -1033,8 +1039,7 @@ function reminderSettings_(s,a,policy){
 }
 function reminderDue_(s,a,now){
  const today=day_(now);let due=0,overdue=0;
- for(const c of mine_(s,a)){
-   if(['closed','invalid','optout'].includes(c.status))continue;
+ for(const c of chatDueContacts_(s,a,now)){
    const date=s.followups[c.id]?.due||c.due||'',day=date?day_(date):'';
    if(day&&day<=today){if(day<today)overdue++;else due++;}
    else if(!date&&c.status==='ready')due++;
@@ -1370,7 +1375,7 @@ function plan_(s,event,now,staff,admins){
     }else if(x.kind==='edit'){
       const k=x.field,max=k==='campaign'?80:k==='goal'?240:256;
       const scriptField=SCRIPTS.includes(k)||Object.prototype.hasOwnProperty.call(FOLLOW_CONTEXT,k.slice(7))&&k.startsWith('follow_');
-      if(x.version!==s.cfg.version||x.campaignMode&&event.analyticsEnabled!==true){clear();r=stale();}
+      if(x.version!==s.cfg.version||x.campaignMode&&event.analyticsEnabled!==true&&!s.cfg.campaignIdentity){clear();r=stale();}
       else if(!input||input.length>max||(['quota','followDays'].includes(k)&&(!/^[1-9][0-9]?$/.test(input)||Number(input)>(k==='quota'?50:30)))||
         (scriptField&&input.split('{name}').join('X'.repeat(80)).length>256)){
         r=prompt_(k==='quota'?'Введите число 1–50.':k==='followDays'?'Введите число 1–30.':'Введите короткую фразу: до 256 символов после подстановки имени.');
@@ -1412,12 +1417,12 @@ function plan_(s,event,now,staff,admins){
       r=(filter==='all'||filter==='due'||Object.prototype.hasOwnProperty.call(STAGES,filter))&&Number.isInteger(offset)&&offset>=0?
         list_(s,a,'',false,now,offset,filter):stale();
     }else if(input==='search'){pending({kind:'search'});r=prompt_('Введите ФИО, имя, номер телефона (от 3 цифр) или ID.');}
-    else if(input==='report'){r=report_(s,d,staff,event.analyticsEnabled===true&&!admin?a:null);if(event.compact===true)r.markup.inline_keyboard.push([chatOpen_()],[btn_('Назад','home')]);}
+    else if(input==='report'){r=report_(s,d,staff,!admin?a:null);if(event.compact===true)r.markup.inline_keyboard.push([chatOpen_()],[btn_('Назад','home')]);}
     else if(input==='/admin'||input==='admin')r=adminMenu_(event.analyticsEnabled===true);
     else if(input==='admin:scripts')r=settings_(s,true);
     else if(input==='admin:goals')r=settings_(s,false);
-    else if(input==='admin:campaigns'&&event.analyticsEnabled===true)r=campaignSettings_(s);
-    else if(event.kind==='callback'&&p[0]==='admin'&&p[1]==='campaign'&&event.analyticsEnabled===true){
+    else if(input==='admin:campaigns'&&(event.analyticsEnabled===true||s.cfg.campaignIdentity))r=campaignSettings_(s);
+    else if(event.kind==='callback'&&p[0]==='admin'&&p[1]==='campaign'&&(event.analyticsEnabled===true||s.cfg.campaignIdentity)){
       if(p.length!==4||!['rename','start'].includes(p[2])||Number(p[3])!==s.cfg.version)r=stale();
       else{pending({kind:'edit',field:'campaign',version:s.cfg.version,campaignMode:p[2]});r=prompt_(p[2]==='rename'?'Введите новое название текущей кампании. ID останется прежним.':'Введите название новой кампании. Будет создан отдельный ID.');}
     }
@@ -1491,7 +1496,7 @@ function plan_(s,event,now,staff,admins){
       else if(k==='channels')r=channels_(c);
       else if(k.startsWith('ch_')&&Object.prototype.hasOwnProperty.call(CHANNELS,k.slice(3))){patch(c,{channel:CHANNELS[k.slice(3)]});r=card_(s,c,a,d,false);}
       else if(k==='refresh'){
-        if(event.analyticsEnabled===true&&analyticsCampaign_(s,c.version).key!==analyticsCampaign_(s,s.cfg.version).key){r=card_(s,c,a,d,false);r.text+='\nКонтакт относится к другой кампании; версия сохранена.';}
+        if((event.analyticsEnabled===true||s.cfg.campaignIdentity)&&analyticsCampaign_(s,c.version).key!==analyticsCampaign_(s,s.cfg.version).key){r=card_(s,c,a,d,false);r.text+='\nКонтакт относится к другой кампании; версия сохранена.';}
         else{patch(c,{version:s.cfg.version});r=card_(s,c,a,d,false);}
       }
       else if(k==='wa'){
@@ -1506,7 +1511,7 @@ function plan_(s,event,now,staff,admins){
     }else if(event.kind==='callback'&&p[0]==='e'){
       const k=p[2]||'';
       if(Number(p[1])!==s.cfg.version||(!Object.prototype.hasOwnProperty.call(FIELDS,k)&&!(k.startsWith('follow_')&&Object.prototype.hasOwnProperty.call(FOLLOW_CONTEXT,k.slice(7)))))r=stale();
-      else if(k==='campaign'&&event.analyticsEnabled===true)r=campaignSettings_(s);
+      else if(k==='campaign'&&(event.analyticsEnabled===true||s.cfg.campaignIdentity))r=campaignSettings_(s);
       else{
         const value=SCRIPTS.includes(k)?s.cfg.templates[k]:k.startsWith('follow_')?(s.cfg.templates[k]||FOLLOW_CONTEXT[k.slice(7)]):s.cfg[k];
         pending({kind:'edit',field:k,version:s.cfg.version});
@@ -1704,7 +1709,7 @@ function selfTestCRM(){
   run('202','pause:4');check(!s.cfg.paused,'non-admin pause denied');
   run('101','pause:4');check(s.cfg.paused,'admin pause');
   run('101','pause:5');check(!s.cfg.paused,'resume');
-  const report=run('101','report').text;check(report.includes('Первичные касания: 3')&&report===run('202','report').text,'shared report');
+  const report=run('101','report').text;check(report.includes('Первичные касания: 3')&&!run('202','report').text.includes('101:'),'admin team and employee personal report');
   const nextDay='2026-12-09T08:01:00.000Z';run('101','startday','callback',nextDay);
   check(roster_(s,'101',day_(nextDay)).ids.includes(c.id),'deferred carried forward');
   check(roster_(s,'101',day_(nextDay)).quota===4,'new quota');
@@ -1871,6 +1876,7 @@ function miniIssue_(cfg,event){
  // Called only after webhook secret and private-chat allowlist checks.
  const lock=LockService.getScriptLock();if(!lock.tryLock(1500))throw Error('Login busy');
  try{
+   const current=config_();if(current.secret!==cfg.secret||current.token!==cfg.token||!current.staff.includes(event.actor))return ack_();cfg=current;
    const p=PropertiesService.getScriptProperties(),key='MINIAPP_ISSUE_'+event.actor;
    const now=Math.floor(Date.now()/1000),last=JSON.parse(p.getProperty(key)||'null');
    if(last&&last.updateId===event.id)return ack_();
@@ -2180,10 +2186,12 @@ function reportInsights_(s,filter,period){
 function reportOptions_(s,a,staff,admins){
  const admin=admins.includes(a),seen=new Set(),campaigns=[];
  const own=new Set(Object.values(s.interactions).filter(r=>r.actor===a).map(r=>r.campaignKey));
- for(const r of s.activities)if(r.actor===a)own.add(analyticsCampaign_(s,r.version).key);
- const current=analyticsCampaign_(s,s.cfg.version).key;
- for(const v of Object.keys(s.versions).map(Number).sort((a,b)=>b-a)){
-   const c=analyticsCampaign_(s,v);
+ const versions=Object.keys(s.versions).map(Number).sort((a,b)=>a-b),index=new Map();let previous=null,prevVersion=0,prevExplicit=false;
+ for(const v of versions){const cfg=s.versions[v],c={key:cfg.campaignIdentity?.id||(!prevExplicit&&previous&&prevVersion===v-1&&previous.label===cfg.campaign?previous.key:'legacy-epoch:'+v),label:cfg.campaign};index.set(v,c);previous=c;prevVersion=v;prevExplicit=!!cfg.campaignIdentity;}
+ for(const r of s.activities)if(r.actor===a&&index.has(r.version))own.add(index.get(r.version).key);
+ const current=index.get(s.cfg.version).key;
+ for(const v of versions.reverse()){
+   const c=index.get(v);
    if(seen.has(c.key)||!admin&&c.key!==current&&!own.has(c.key))continue;
    seen.add(c.key);if(campaigns.length<100)campaigns.push(c);
  }
