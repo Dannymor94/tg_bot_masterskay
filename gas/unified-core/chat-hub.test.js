@@ -26,11 +26,12 @@ function run(src){
  const rich=(actor,input)=>api.plan(s,{actor,input,kind:input.startsWith('/')?'message':'callback',compact:true,analyticsEnabled:true},now,staff,admins);
  const keys=r=>r.response.markup.inline_keyboard.flat().map(b=>b.callback_data||'web_app');
  const staffHub=keys(rich('202','/start')),adminHub=keys(rich('101','/start'));
- ck(staffHub.includes('web_app')&&staffHub.includes('chat:due')&&staffHub.includes('chat:reminders')&&staffHub.includes('legacy'),'essential chat tasks');
+ ck(staffHub.includes('web_app')&&staffHub.includes('chat:reminders')&&staffHub.includes('chat:more')&&!staffHub.includes('legacy'),'essential chat tasks');
+ ck(rich('202','/start').response.markup.inline_keyboard.flat().some(b=>b.web_app?.url.endsWith('#due')),'due deep link');ck(keys(rich('202','chat:more')).includes('legacy'),'fallback under more');
  ck(!staffHub.some(k=>['search','startday','report','admin'].includes(k)),'no duplicate full workspace or admin');
  ck(adminHub.includes('admin'),'admin gets management entry');
  const manage=keys(rich('101','admin'));
- ck(['admin:campaigns','admin:goals','admin:scripts','admin:staff','admin:reminders','admin:diag','web_app'].every(k=>manage.includes(k)),'management and workspace link');
+ ck(['admin:legacy','admin:reminders','admin:diag','web_app'].every(k=>manage.includes(k))&&manage.some(k=>k.startsWith('pause:')),'management and workspace link');ck(rich('101','admin').response.markup.inline_keyboard.flat().some(b=>b.web_app?.url.endsWith('#admin')),'admin deep link');ck(!manage.some(k=>['admin:campaigns','admin:goals','admin:scripts','admin:staff'].includes(k)),'no duplicate config editors');ck(keys(rich('101','admin:legacy')).includes('admin:scripts'),'admin fallback retained');
  ck(!manage.some(k=>['admin:funnel','admin:base','admin:reports'].includes(k)),'detailed reporting only Mini App in default management');
  ck(rich('202','admin').response.text.includes('администратору'),'admin remains gated');
  ck(rich('202','legacy').response.markup.keyboard.flat().length===4,'legacy fallback retained');

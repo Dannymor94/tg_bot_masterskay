@@ -1,6 +1,6 @@
 # CRM V1.2 — approved package
 
-26 tasks; GAS + Sheets + Pages; no production changes. Release 1.2.0-r2. Candidate does not imply live readiness.
+26 tasks; GAS + Sheets + Pages; no production changes. Release 1.2.0-r3. Candidate does not imply live readiness.
 
 | Task | Status | Scope |
 |---|---|---|
@@ -16,11 +16,11 @@
 | FLOW-02 | candidate | 10-row append with journal generation reset; day list local chunks. |
 | FLOW-03 | candidate | Restore in-memory list scroll on return to tab; browser verification pending. |
 | FLOW-04 | candidate | Read-only catalog refresh, reject stale revisions, reset changed journal pages; no draft auto-refresh. |
-| MENU-01 | pending |  |
-| MENU-02 | pending |  |
-| MENU-03 | pending |  |
-| MENU-04 | pending |  |
-| ADM-01 | pending |  |
+| MENU-01 | candidate | Minimal hub with due deep link, reminders, more and admin entry. |
+| MENU-02 | candidate | Whitelisted hash targets due/admin/report after authorization. Real Telegram launch pending. |
+| MENU-03 | candidate | 3 staff tabs / 4 admin tabs from server capability. |
+| MENU-04 | candidate | Explicit more / legacy fallback; admin legacy retained. |
+| ADM-01 | candidate | Versioned campaign, quota, goal and script editor, staff overview; owner-only access changes. |
 | AN-01 | pending |  |
 | AN-02 | pending |  |
 | AN-03 | pending |  |
@@ -36,3 +36,6 @@ Source branch crm-miniapp-gas; publish isolated demos only to crm-miniapp-pages.
 R2: explicit extra clients only after confirmed person-day plan, original quota preserved. Additional allocation limited to available clients, 1/5/10, pause respected, no implicit extra free allocation by next. Legacy 20-row catalog retained. New 10-row catalog detects any journal generation change and resets first page conservatively. Day display limit grows by 10 locally. Scroll positions in memory only, reset on reload. Real browser and GAS tests pending.
 
 R2 synthetic UI regression: append 10, preserve list/scroll on return, reset after journal change, final partial page, explicit extra confirmation. The scroll value is captured before hiding the outgoing section. Real layout verification remains pending.
+
+
+R3 UX source audit: fixed redundant CTA when target reached and no work remains; lower nav already fixed, added role layout and moved toast above it; simplified chat defaults, context links contain no client data. Admin edits use existing config event, optimistic version and current admin check, same lock and receipt; owner role grants remain GAS-only. No production deploy. Real browser and Telegram validation pending.

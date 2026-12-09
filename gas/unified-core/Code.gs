@@ -990,6 +990,24 @@ function applyCRMStaffChange(){
    p.deleteProperty('CRM_STAFF_CHANGE_JSON');return {staff:next.staff.length,admins:next.admins.length};
  }finally{lock.releaseLock();}
 }
+
+// V1.2: administrative writes use the same config event and lock as chat.
+function adminEdit_(w){
+ if(!Number.isSafeInteger(w.version)||w.version<1||typeof w.field!=='string')return false;
+ if(w.field==='quota'||w.field==='followDays')return Number.isInteger(w.value)&&w.value>=1&&w.value<=(w.field==='quota'?50:30);
+ if(typeof w.value!=='string'||!w.value.trim()||w.value!==w.value.trim())return false;
+ if(['campaign_rename','campaign_start'].includes(w.field))return w.value.length<=80;
+ if(w.field==='goal')return w.value.length<=240;
+ return (SCRIPTS.includes(w.field)||w.field.startsWith('follow_')&&Object.prototype.hasOwnProperty.call(FOLLOW_CONTEXT,w.field.slice(7)))&&w.value.split('{name}').join('X'.repeat(80)).length<=256;
+}
+function adminProjection_(s,staff,admins){
+ const c=s.cfg,templates=Object.fromEntries(SCRIPTS.concat(Object.keys(FOLLOW_CONTEXT).map(k=>'follow_'+k)).map(k=>[k,c.templates[k]||FOLLOW_CONTEXT[k.slice(7)]||'']));
+ const active=new Set(staff);
+ return {version:c.version,campaign:c.campaign,campaignKey:analyticsCampaign_(s,c.version).key,goal:c.goal,quota:c.quota,followDays:c.followDays,paused:c.paused,templates,
+  staff:[...active].slice(0,100).map(id=>({id,admin:admins.includes(id)})),staffCount:active.size,
+  orphaned:Object.values(s.contacts).filter(c=>c.owner&&!active.has(c.owner)&&!['closed','invalid','optout'].includes(c.status)).length};
+}
+
 function campaignSettings_(s){
  const c=analyticsCampaign_(s,s.cfg.version),rows=[
    [btn_('Переименовать текущую','admin:campaign:rename:'+s.cfg.version)],
@@ -1004,12 +1022,12 @@ function staffSettings_(s,staff,admins){
  return inline_('Сотрудники: '+ids.length+' · Администраторы: '+new Set(admins).size+'\n'+rows.join('\n')+(ids.length>60?'\nПоказаны первые 60.':'')+'\nОткрытые контакты без действующего сотрудника: '+orphaned+'\nДоступ изменяет владелец через GAS; контакты не переназначаются автоматически.',[[btn_('Назад','admin')]]);
 }
 
-function adminMenu_(analytics=false,compact=false){
-  if(analytics&&compact)return inline_('Управление\nКампании, цели, сценарии и доступ. Подробные отчёты и клиентская база — в CRM.',[
-    [btn_('Кампании','admin:campaigns'),btn_('Цели и сроки','admin:goals')],
-    [btn_('Скрипты','admin:scripts'),btn_('Сотрудники','admin:staff')],
+function adminMenu_(analytics=false,compact=false,s=null){
+  if(analytics&&compact&&s)return inline_('Управление\nКампания: '+s.cfg.campaign+'\nНовые задания: '+(s.cfg.paused?'на паузе':'активны')+'\nНастройки кампании и сценариев — в CRM.',[
+    [chatOpen_('admin','Настройки CRM')],
+    [btn_(s.cfg.paused?'Возобновить новые задания':'Пауза новых заданий','pause:'+s.cfg.version)],
     [btn_('Напоминания','admin:reminders'),btn_('Диагностика','admin:diag')],
-    [chatOpen_()],[btn_('К общению','home')]
+    [btn_('Резерв управления','admin:legacy')],[btn_('К общению','home')]
   ]);
   return inline_('⚙ Управление\nНастраиваем процесс, не вмешиваясь в каждый разговор.',[
     [btn_('🎯 Цели и сроки','admin:goals','primary'),btn_('📝 Скрипты','admin:scripts')],
@@ -1026,7 +1044,7 @@ function chatCompactEnabled_(){
  const p=PropertiesService.getScriptProperties();
  return p.getProperty('CRM_WEB_DEMO_ENABLED')==='yes'&&p.getProperty('CRM_CHAT_HUB_ENABLED')==='yes';
 }
-function chatOpen_(){return {text:'Открыть CRM',web_app:{url:CRM_PAGES_URL_}};}
+function chatOpen_(section='',label='Открыть CRM'){return {text:label,web_app:{url:CRM_PAGES_URL_+(['due','admin','report'].includes(section)?'#'+section:'')}};}
 function chatDueContacts_(s,a,now){
  const d=day_(now),date=c=>s.followups[c.id]?.due||c.due||'';
  return mine_(s,a).filter(c=>!['closed','invalid','optout'].includes(c.status)&&!(s.cfg.paused&&c.phase==='first')&&
@@ -1087,7 +1105,7 @@ function chatHub_(s,a,now,reset,analytics=false,admin=false){
  const text='Мастерская · Сегодня\n'+progress_(s,a,d)+'\n\nПора связаться: '+q+' · Ответы: '+v.answers+
   '\n'+(q?'Есть разговоры, к которым пора вернуться.':'Один разговор за раз.')+
   '\n\nВ приложении — карточки, заметки и быстрый выбор результатов.';
- const rows=analytics?[[chatOpen_()],[btn_('Пора связаться · '+q,'chat:due'),btn_('Напоминания','chat:reminders')],...(admin?[[btn_('Управление','admin')]]:[]),[btn_('Резервный режим','legacy')]]:[[chatOpen_()],[btn_('Пора связаться · '+q,'chat:due'),btn_('Отчёт','report')],[btn_('Резервный режим','legacy')]];
+ const rows=analytics?[[chatOpen_()],[chatOpen_('due','Пора связаться · '+q)],[btn_('Напоминания','chat:reminders'),btn_('Ещё','chat:more')],...(admin?[[btn_('Управление','admin')]]:[])]:[[chatOpen_()],[btn_('Пора связаться · '+q,'chat:due'),btn_('Отчёт','report')],[btn_('Резервный режим','legacy')]];
  const r=inline_(text,rows);
  if(reset)r.resetKeyboard=true;
  return r;
@@ -1319,7 +1337,14 @@ function plan_(s,event,now,staff,admins){
   if(event.kind==='web'){
     const w=event.web;
     let r=null,code=null;
-    if(w.action==='next'){clear();r=next();}
+    if(w.action==='admin_config'){
+      if(!admin)code='FORBIDDEN';else if(event.analyticsEnabled!==true)code='DISABLED';else if(w.version!==s.cfg.version)code='STALE';else if(!adminEdit_(w))code='REQUEST';
+      else{const k=w.field,v=w.value,mode=k==='campaign_start'?'start':k==='campaign_rename'?'rename':undefined;
+        const values=mode?{campaign:v}:['goal','quota','followDays'].includes(k)?{[k]:v}:{templates:Object.assign({},s.cfg.templates,{[k]:v})};
+        const old=mode?s.cfg.campaign:values.templates?s.cfg.templates[k]||FOLLOW_CONTEXT[k.slice(7)]:s.cfg[k];
+        if(mode!=='start'&&old===v)code='REQUEST';else{clear();change(values,mode);r={text:'Настройки сохранены'};}}
+    }
+    else if(w.action==='next'){clear();r=next();}
     else if(w.action==='plan'){clear();ensureDay();r=dayList_(s,a,d);}
     else if(w.action==='extra'){
       const p=roster_(s,a,d),t=touched_(s,a,d);
@@ -1408,6 +1433,7 @@ function plan_(s,event,now,staff,admins){
       else{r=menu_('🌿 Мастерская\n'+progress_(s,a,d)+'\nСегодня — возможности для хорошего разговора.');r.resetKeyboard=input==='/start'||input==='/menu';}
     }else if(input==='/legacy'||input==='legacy'){r=menu_('Резервный режим CRM. Чтобы вернуться к главному экрану, отправьте /menu.');}
     else if(input==='chat:due'&&event.compact===true)r=chatDue_(s,a,now);
+    else if(input==='chat:more'&&event.compact===true)r=inline_('Основная работа — в CRM. Если приложение недоступно, воспользуйтесь резервным режимом.',[[btn_('Резервный режим','legacy')],[btn_('Назад','home')]]);
     else if(input==='/reminders'||input==='chat:reminders')r=reminderSettings_(s,a,event.reminderPolicy);
     else if(event.kind==='callback'&&['chat:reminders:on','chat:reminders:off'].includes(input)){
       const enabled=input.endsWith(':on');
@@ -1431,7 +1457,8 @@ function plan_(s,event,now,staff,admins){
         list_(s,a,'',false,now,offset,filter):stale();
     }else if(input==='search'){pending({kind:'search'});r=prompt_('Введите ФИО, имя, номер телефона (от 3 цифр) или ID.');}
     else if(input==='report'){r=report_(s,d,staff,!admin?a:null);if(event.compact===true)r.markup.inline_keyboard.push([chatOpen_()],[btn_('Назад','home')]);}
-    else if(input==='/admin'||input==='admin')r=adminMenu_(event.analyticsEnabled===true,event.compact===true);
+    else if(input==='/admin'||input==='admin')r=adminMenu_(event.analyticsEnabled===true,event.compact===true,s);
+    else if(input==='admin:legacy')r=adminMenu_(event.analyticsEnabled===true,false);
     else if(input==='admin:scripts')r=settings_(s,true);
     else if(input==='admin:goals')r=settings_(s,false);
     else if(input==='admin:campaigns'&&(event.analyticsEnabled===true||s.cfg.campaignIdentity))r=campaignSettings_(s);
@@ -1446,7 +1473,7 @@ function plan_(s,event,now,staff,admins){
       r=inline_('📁 База · DEMO\n'+Object.keys(counts).map(k=>STATUS[k]+': '+counts[k]).join('\n')+'\n\nПроверка импорта: функция inspectClientImport в редакторе GAS. Реальная база не подключена.',[[btn_('↩ Управление','admin')]]);
     }else if(input==='admin:reports'){
       r=report_(s,d,staff);r.markup.inline_keyboard.push([btn_('↩ Управление','admin')]);
-    }else if(input==='admin:diag')r=inline_('🔧 CRM V0.7.3 · DEMO\nЗаписей журнала: '+s.seen.size+
+    }else if(input==='admin:diag')r=inline_('CRM '+CRM_RELEASE_+' · DEMO\nЗаписей журнала: '+s.seen.size+
       '\nВерсия настроек: '+s.cfg.version+'\nТранспорт: webhook',[[btn_('↩ Управление','admin')]]);
     else if(input==='Отмена'||input==='cancel')r=menu_('Отменено.');
     else if(event.kind==='callback'&&p[0]==='o'){
@@ -1537,7 +1564,7 @@ function plan_(s,event,now,staff,admins){
       const v=s.versions[Number(p[2])];
       if(Number(p[1])!==s.cfg.version||!v)r=stale();else{change({templates:copy_(v.templates)});r=settings_(s,true);}
     }else if(event.kind==='callback'&&p[0]==='pause'){
-      if(Number(p[1])!==s.cfg.version)r=stale();else{change({paused:!s.cfg.paused});r=settings_(s,false);}
+      if(Number(p[1])!==s.cfg.version)r=stale();else{change({paused:!s.cfg.paused});r=event.analyticsEnabled===true&&event.compact===true?adminMenu_(true,true,s):settings_(s,false);}
     }else if(input==='spike:ping')r={text:'',markup:null};
     else r=menu_('Выберите действие в меню.');
   }
@@ -1927,14 +1954,14 @@ function miniSign_(check,token){
 }
 
 // V1.0 shared-core API. Disabled by default; DEMO only. No doGet or public HTML RPC.
-const WEB_PROTOCOL_='crm-demo-v1',CRM_RELEASE_='1.2.0-r2';
+const WEB_PROTOCOL_='crm-demo-v1',CRM_RELEASE_='1.2.0-r3';
 function webParse_(raw){
  if(typeof raw!=='string'||raw.length>14000)return null;
  let v;try{v=JSON.parse(raw);}catch(_){return null;}
  if(!v||typeof v!=='object'||Array.isArray(v)||v.protocol!==WEB_PROTOCOL_||
    typeof v.initData!=='string'||!v.initData||v.initData.length>8192||
    typeof v.requestId!=='string'||!/^[a-f0-9]{32}$/.test(v.requestId))return null;
- const fields={home:[],next:[],plan:[],extra:['count'],report:['scope','period'],report_export:['scope','period'],catalog:['query','scope','stage','offset'],history:['contactId','rev','offset'],take:['contactId','rev'],open:['contactId','rev'],resume:['contactId','rev'],schedule:['contactId','rev','dueDay','goal'],sent:['contactId','rev','channel'],skip:['contactId','rev'],
+ const fields={home:[],next:[],plan:[],admin_config:['version','field','value'],extra:['count'],report:['scope','period'],report_export:['scope','period'],catalog:['query','scope','stage','offset'],history:['contactId','rev','offset'],take:['contactId','rev'],open:['contactId','rev'],resume:['contactId','rev'],schedule:['contactId','rev','dueDay','goal'],sent:['contactId','rev','channel'],skip:['contactId','rev'],
    outcome:['contactId','rev','selected','note','stay','channel'],undo:['undoKey']};
  if(typeof v.action!=='string'||!Object.prototype.hasOwnProperty.call(fields,v.action))return null;
  const extras=(v.action==='catalog'?['pageSize','generation']:v.action==='outcome'?['reasons','needs']:['report','report_export'].includes(v.action)?['from','to','campaignKey','channel','employee']:[]).filter(k=>Object.prototype.hasOwnProperty.call(v,k));
@@ -1948,6 +1975,7 @@ function webParse_(raw){
  if(v.action==='sent'&&v.channel==='call')return null;
  if(v.action==='catalog'&&!catalogQuery_(v))return null;
  if(v.action==='extra'&&![1,5,10].includes(v.count))return null;
+ if(v.action==='admin_config'&&!adminEdit_(v))return null;
  if(['report','report_export'].includes(v.action)&&!reportQuery_(v))return null;
  if(v.action==='history'&&(!Number.isSafeInteger(v.offset)||v.offset<0||v.offset>200000||v.offset%20!==0))return null;
  if(v.action==='schedule'&&(!followDay_(v.dueDay)||!followGoal_(v.goal)))return null;
@@ -2265,8 +2293,10 @@ function reportRead_(s,a,w,now,staff,admins,enabled){
 
 function webPlan_(loaded,a,request,now,staff,admins,digest,analyticsEnabled=false,creditEnabled=false){
  const s=loaded.state,w=request.command,key='m:'+a+':'+request.requestId;
+ if(w.action==='admin_config'&&!admins.includes(a))return {ok:false,code:'FORBIDDEN'};
+ if(w.action==='admin_config'&&!analyticsEnabled)return {ok:false,code:'DISABLED'};
  if(['report','report_export'].includes(w.action)){if(s.seen.has(key))return {ok:false,code:'CONFLICT'};if(w.action==='report_export'&&!admins.includes(a))return {ok:false,code:'FORBIDDEN'};const r=reportRead_(s,a,w,now,staff,admins,analyticsEnabled);return w.action==='report_export'&&r.ok?{ok:true,reportExport:reportCsv_(r.report)}:r;}
- const snap=(id,offset=0)=>{const x=webSnapshot_(s,a,now,id,offset);x.capabilities.catalogMore=1;x.capabilities.extraClients=creditEnabled===true&&creditPlan_(s,a,day_(now))?1:0;x.extra={available:s.cfg.paused?0:Object.values(s.contacts).filter(c=>c.status==='new'&&!c.owner).length,aboveGoal:Math.max(0,x.progress.count-x.progress.quota)};x.capabilities.structuredOutcomes=analyticsEnabled===true?1:0;x.capabilities.scheduling=analyticsEnabled===true?1:0;x.capabilities.reports=analyticsEnabled===true?1:0;x.capabilities.teamReports=analyticsEnabled===true&&admins.includes(a)?1:0;x.capabilities.reportFilters=analyticsEnabled===true?1:0;x.capabilities.reportExport=analyticsEnabled===true&&admins.includes(a)?1:0;if(analyticsEnabled===true)x.reportOptions=reportOptions_(s,a,staff,admins);if(x.card)x.card.canSchedule=analyticsEnabled===true&&['claimed','ready','waiting','queued'].includes(x.card.status);if(analyticsEnabled===true&&x.card?.status==='waiting'&&x.card.phase!=='first')x.card.canRecord=true;return x;};
+ const snap=(id,offset=0)=>{const x=webSnapshot_(s,a,now,id,offset);x.capabilities.adminSettings=analyticsEnabled===true&&admins.includes(a)?1:0;if(x.capabilities.adminSettings)x.admin=adminProjection_(s,staff,admins);x.capabilities.catalogMore=1;x.capabilities.extraClients=creditEnabled===true&&creditPlan_(s,a,day_(now))?1:0;x.extra={available:s.cfg.paused?0:Object.values(s.contacts).filter(c=>c.status==='new'&&!c.owner).length,aboveGoal:Math.max(0,x.progress.count-x.progress.quota)};x.capabilities.structuredOutcomes=analyticsEnabled===true?1:0;x.capabilities.scheduling=analyticsEnabled===true?1:0;x.capabilities.reports=analyticsEnabled===true?1:0;x.capabilities.teamReports=analyticsEnabled===true&&admins.includes(a)?1:0;x.capabilities.reportFilters=analyticsEnabled===true?1:0;x.capabilities.reportExport=analyticsEnabled===true&&admins.includes(a)?1:0;if(analyticsEnabled===true)x.reportOptions=reportOptions_(s,a,staff,admins);if(x.card)x.card.canSchedule=analyticsEnabled===true&&['claimed','ready','waiting','queued'].includes(x.card.status);if(analyticsEnabled===true&&x.card?.status==='waiting'&&x.card.phase!=='first')x.card.canRecord=true;return x;};
  if(s.seen.has(key)){
    const r=s.webReceipts[key];
    if(!r||r.digest!==digest)return {ok:false,code:'CONFLICT'};
