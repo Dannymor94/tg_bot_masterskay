@@ -3,7 +3,7 @@ Approved by owner 2026-12-09. Synthetic only, no production deployment. Baseline
 
 | Task | Status | Dependency / next step |
 |---|---|---|
-| AN-01 | IN_REVIEW (increments 1–2) | Versioned manual interaction facts, default-off switch, correction, period projection; stable campaign transition and structured reason/need facts; next follow-up lifecycle and actual plan credit alignment |
+| AN-01 | IN_REVIEW (increments 1–3) | Versioned manual interaction facts, default-off switch, correction, period projection; stable campaign transition and structured reason/need facts; follow-up lifecycle candidate; next actual plan credit alignment, task coverage and integrated review |
 | UX-01 | Pending | Shared shell, accessibility |
 | UX-02 | Pending | Accurate plan and next actions |
 | UX-03 | Pending | Role-safe list/search |
