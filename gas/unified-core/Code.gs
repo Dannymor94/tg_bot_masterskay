@@ -1921,7 +1921,7 @@ function miniSign_(check,token){
 }
 
 // V1.0 shared-core API. Disabled by default; DEMO only. No doGet or public HTML RPC.
-const WEB_PROTOCOL_='crm-demo-v1';
+const WEB_PROTOCOL_='crm-demo-v1',CRM_RELEASE_='1.2.0-r1';
 function webParse_(raw){
  if(typeof raw!=='string'||raw.length>14000)return null;
  let v;try{v=JSON.parse(raw);}catch(_){return null;}
@@ -1932,7 +1932,9 @@ function webParse_(raw){
    outcome:['contactId','rev','selected','note','stay','channel'],undo:['undoKey']};
  if(typeof v.action!=='string'||!Object.prototype.hasOwnProperty.call(fields,v.action))return null;
  const extras=(v.action==='outcome'?['reasons','needs']:['report','report_export'].includes(v.action)?['from','to','campaignKey','channel','employee']:[]).filter(k=>Object.prototype.hasOwnProperty.call(v,k));
- const keys=['protocol','initData','requestId','action'].concat(fields[v.action],extras);
+ const hasRelease=Object.prototype.hasOwnProperty.call(v,'release');
+ if(hasRelease&&v.release!==CRM_RELEASE_)return null;
+ const keys=['protocol','initData','requestId','action'].concat(fields[v.action],extras,hasRelease?['release']:[]);
  if(Object.keys(v).length!==keys.length||!keys.every(k=>Object.prototype.hasOwnProperty.call(v,k)))return null;
  if(fields[v.action].includes('contactId')&&(typeof v.contactId!=='string'||!/^demo-\d{2,6}$/.test(v.contactId)||!Number.isSafeInteger(v.rev)||v.rev<0))return null;
  if(v.action==='undo'&&(typeof v.undoKey!=='string'||!/^[1-9]\d{0,15}:demo-\d{2,6}:\d+$/.test(v.undoKey)))return null;
@@ -2289,7 +2291,7 @@ function webPlan_(loaded,a,request,now,staff,admins,digest,analyticsEnabled=fals
 function webCRM_(e,cfg){
  const respond=x=>ContentService.createTextOutput(JSON.stringify(x)).setMimeType(ContentService.MimeType.JSON);
  const req=webParse_(e.postData.contents);
- const reply=x=>respond(Object.assign({protocol:WEB_PROTOCOL_,requestId:req?req.requestId:null},x));
+ const reply=x=>respond(Object.assign({protocol:WEB_PROTOCOL_,release:CRM_RELEASE_,requestId:req?req.requestId:null},x));
  if(!req)return reply({ok:false,code:'REQUEST'});
  if(PropertiesService.getScriptProperties().getProperty('CRM_WEB_DEMO_ENABLED')!=='yes')return reply({ok:false,code:'DISABLED'});
  let lock,locked=false;

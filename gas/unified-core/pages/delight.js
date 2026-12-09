@@ -51,7 +51,7 @@
   const panel=el('delight'),plant=el('plant'),progress=el('delight-progress'),message=el('delight-message'),burst=el('delight-burst');
   function reduced(){return !!media?.matches;}
   function applyPrefs(){
-   panel.classList.toggle('no-motion',!prefs.motion||reduced());
+   panel.classList.toggle('no-motion',!prefs.motion||reduced());if(doc.documentElement)doc.documentElement.dataset.motion=prefs.motion&&!reduced()?'on':'off';
    for(const k of Object.keys(defaults))el('pref-'+k).checked=prefs[k];
    if(!prefs.humor)message.textContent='';
    else if(!message.textContent)message.textContent=last||phrase('welcome','',i++);
