@@ -256,7 +256,7 @@ function mount(win){
   const p=s.periodReport,match=!!(p&&p.scope===get('report-scope').value&&p.periodKey===get('report-period').value);
   get('period-result').hidden=!enabled||!match;
   get('period-hint').textContent=s.dirty?'Сначала завершите или отмените черновик.':s.busy?'Загрузка отчёта…':match?'':'Выберите период и нажмите «Показать».';
-  if(!match){for(const k of ['period-metrics','period-trend','period-members','period-follow','funnel-stages','funnel-cohorts','funnel-campaigns'])get(k).replaceChildren();get('period-meta').textContent='';get('period-quality').textContent='';return;}
+  if(!match){for(const k of ['period-metrics','period-trend','period-members','period-follow','funnel-stages','funnel-cohorts','funnel-campaigns','insight-channels','insight-scripts','insight-feedback','insight-reasons','insight-needs','insight-first-channels','insight-first-scripts'])get(k).replaceChildren();get('period-meta').textContent='';get('period-quality').textContent='';return;}
   const pct=v=>typeof v==='number'?Math.round(v*100)+'%':'—';
   const plan=v=>v?.knownPersonDays?String(v.achieved)+' / '+v.quota+' · '+pct(v.rate):'План не сформирован / нет данных';
   const add=(parent,label,value)=>{const r=doc.createElement('div'),l=doc.createElement('span'),v=doc.createElement('strong');r.className='metric';l.textContent=label;v.textContent=String(value);r.append(l,v);parent.append(r);};
@@ -266,7 +266,7 @@ function mount(win){
   const metrics=get('period-metrics');metrics.replaceChildren();add(metrics,'Зачтено по известным планам',plan(v.plan));
   for(const [k,label] of [['interactions','Взаимодействия'],['attempts','Попытки'],['messagesSent','Отмеченные отправки'],['confirmedClients','Клиенты с касанием'],['repliedClients','Клиенты с ответом'],['interestClients','Есть интерес'],['feedbackClients','Получен отзыв'],['bookingReportedClients','Запись отмечена'],['missedCallAttempts','Не дозвонились']])add(metrics,label,v[k]);
   const trend=get('period-trend');trend.replaceChildren();for(const d of p.trend)add(trend,d.day+' · клиентов '+d.confirmedClients,plan(d.plan));
-  renderFunnel(p);
+  renderFunnel(p);renderInsights(p);
   const f=p.followup,follow=get('period-follow');follow.replaceChildren();
   add(follow,'Открытые задачи сейчас',f.backlog.open);add(follow,'Просрочено сейчас',f.backlog.overdue);add(follow,'Первоначальный срок просрочен',f.backlog.originalPromiseOverdue);add(follow,'В срок / завершено',f.cohort.onTime+' / '+f.cohort.completed);add(follow,'Своевременность',pct(f.cohort.rate));add(follow,'Переносы / ревизии за период',f.reschedules);
   const members=get('period-members');members.replaceChildren();get('period-members-wrap').hidden=p.scope!=='team';
@@ -298,6 +298,33 @@ function mount(win){
   const cohorts=get('funnel-cohorts');cohorts.replaceChildren();for(const d of h.byDay){const a=d[basis];if(!a.entered)continue;add(cohorts,d.day+' · N='+a.entered,'Ответы '+a.replied+' · записи '+a.allBookings+' ('+pct(a.rates.allBookings)+')');}
   const campaigns=get('funnel-campaigns');campaigns.replaceChildren();for(const c of h.campaigns){const a=c[basis];if(!a.entered)continue;const detail=doc.createElement('details'),head=doc.createElement('summary');head.textContent=c.label+' · '+c.key+' · N='+a.entered;detail.append(head);for(const [k,label] of [['replied','Ответы'],['interest','Интерес после ответа'],['booked','Записи после интереса'],['allBookings','Все записи']])add(detail,label,a[k]+' / '+a.entered+' · '+pct(a.rates[k]));campaigns.append(detail);}
   get('funnel-campaign-note').textContent=h.omittedCampaigns?'Показано до 10 кампаний по числу входов; не показано: '+h.omittedCampaigns+'. Общий итог включает все.':'';
+ }
+
+
+ function renderInsights(p){
+  const v=p?.insights,h=p?.funnel?.horizons?.[get('funnel-horizon').value],basis=get('funnel-mature').checked===true?'mature':'observed';
+  get('insight-section').hidden=v?.schema!==1;if(v?.schema!==1)return;
+  const pct=n=>typeof n==='number'?Math.round(n*100)+'%':'—',channel=k=>channels[k]||(k==='unknown'?'Не указан':k);
+  const phase=k=>({first:'Первое касание',reply:'Ответ',follow:'Повторное касание',referral:'Рекомендации',clarify:'Уточнение',unknown:'Неизвестно'})[k]||k;
+  const add=(parent,label,value)=>{const r=doc.createElement('div'),l=doc.createElement('span'),x=doc.createElement('strong');r.className='metric';l.textContent=label;x.textContent=String(value);r.append(l,x);parent.append(r);};
+  function group(parent,label,a){
+    const detail=doc.createElement('details'),head=doc.createElement('summary');head.textContent=label+' · '+a.confirmed+' с касанием';detail.append(head);
+    for(const [k,l] of [['interactions','Взаимодействия'],['attempts','Попытки'],['sent','Отмеченные отправки'],['missed','Не дозвонились'],['dialogue','Разговоры (клиенты)'],['confirmed','Клиенты с касанием'],['replies','Клиенты с ответом'],['interest','Есть интерес'],['bookings','Записи отмечены']])add(detail,l,a[k]);
+    parent.append(detail);
+  }
+  const ch=get('insight-channels');ch.replaceChildren();for(const a of v.channels)group(ch,channel(a.channel),a);
+  get('insight-channel-note').textContent='Всего уникальных клиентов с касанием: '+v.total.confirmed+'. Не указан канал в '+v.quality.unknownChannelInteractions+' взаимодействиях. Клиенты могут встречаться в нескольких каналах.';
+  const scripts=get('insight-scripts');scripts.replaceChildren();for(const a of v.scripts)group(scripts,'Настройки V'+a.version+' · '+phase(a.phase),a);
+  get('insight-script-note').textContent=(v.omittedScriptGroups?'Не показано групп: '+v.omittedScriptGroups+'. ':'')+'Версия настроек и этап карточки, а не подтверждённый текст отправленного сообщения.';
+  const first=(id,rows,label)=>{const parent=get(id);parent.replaceChildren();for(const a of rows||[]){const x=a[basis];if(!x.entered)continue;const detail=doc.createElement('details'),head=doc.createElement('summary');head.textContent=label(a)+' · N='+x.entered;detail.append(head);
+    add(detail,'Ответили',x.replied+' / '+x.entered+' · '+pct(x.rates.replied));add(detail,'Запись отмечена',x.allBookings+' / '+x.entered+' · '+pct(x.rates.allBookings));parent.append(detail);}};
+  first('insight-first-channels',h?.firstChannels,a=>channel(a.channel));first('insight-first-scripts',h?.firstScripts,a=>'Настройки V'+(a.version??'—')+' · '+phase(a.phase));
+  get('insight-cohort-note').textContent='Окно '+(h?.days??get('funnel-horizon').value)+' дней · '+(basis==='mature'?'завершившие окно':'все наблюдаемые')+'. Привязка к первому касанию, не доказательство эффективности.'+(h?.omittedFirstScripts?' Не показано групп сценариев: '+h.omittedFirstScripts+'.':'');
+  const feedback=get('insight-feedback');feedback.replaceChildren();
+  for(const [k,l] of [['feedbackClients','Получен отзыв'],['referralClients','Рекомендация'],['objectionClients','Сомнения'],['notNowClients','Не сейчас'],['optoutClients','Не беспокоить'],['invalidClients','Неверный контакт'],['missedCallAttempts','Не дозвонились (попытки)']])add(feedback,l,v.feedback[k]);
+  function taxonomy(id,note,t){const parent=get(id);parent.replaceChildren();get(note).textContent='Из '+t.eligibleClients+' клиентов отмечено: '+t.knownClients+'; не указано: '+t.unknownClients+'. Покрытие '+pct(t.coverage)+'. Можно отметить несколько вариантов.';
+    for(const a of Object.values(t.byCode))add(parent,a.label,a.clients+' / '+t.knownClients+' · '+pct(a.rate));}
+  taxonomy('insight-reasons','insight-reason-note',v.reasons);taxonomy('insight-needs','insight-need-note',v.needs);
  }
 
  function loadReport(){return handle(c.act('report',{scope:get('report-scope').value,period:get('report-period').value}));}
