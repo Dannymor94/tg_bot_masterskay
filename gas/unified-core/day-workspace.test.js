@@ -31,6 +31,14 @@ function run(src){
  ck(api.web({state:s},'101',q,now,staff,admins,'b'.repeat(64)).snapshot.card.id==='demo-02','open own off plan read only');
  ck(!api.web({state:s},'202',q,now,staff,admins,'b'.repeat(64)).ok,'foreign rejected');
  s.cfg.paused=true;ck(api.day(s,'101',now).rows.find(r=>r.id==='demo-04').group==='deferred','pause');
+ ck(w.activeId==='demo-01','authoritative active card');
+ s.cfg.paused=false;
+ set(11,{status:'waiting',phase:'follow',due:''});s.plans['101:'+d].ids.push('demo-11');
+ ck(api.day(s,'101',now).rows.find(r=>r.id==='demo-11').group==='waiting','unknown due not new task');
+ set(8,{status:'ready',phase:'reply',due:'2026-12-10T08:00:00Z'});
+ ck(!api.day(s,'101',now).rows.some(r=>r.id==='demo-08'),'future ready not due off plan');
+ set(12,{status:'waiting',phase:'first',due:'2026-12-08T08:00:00Z'});s.cfg.paused=true;
+ ck(!api.day(s,'101',now).rows.some(r=>r.id==='demo-12'),'paused first contact not actionable');
  return n;
 }
 if(require.main===module)console.log(JSON.stringify({passed:run(src)}));module.exports=run;

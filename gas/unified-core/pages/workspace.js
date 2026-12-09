@@ -11,9 +11,17 @@ function visibleClients(plan,query,filter){
  const words=String(query||'').trim().toLocaleLowerCase('ru').split(/\s+/).filter(Boolean);
  return (plan||[]).filter(x=>(filter==='all'||filter==='done'&&x.done||filter==='open'&&!x.done)&&words.every(w=>String(x.name).toLocaleLowerCase('ru').includes(w)));
 }
-const dayGroups=[['active','В работе'],['overdue','Просрочено'],['today','Вернуться сегодня'],['remaining','Предстоит связаться'],['done','Касание отмечено'],['deferred','Отложено / на паузе'],['excluded','Закрыто / исключено']];
-function dayRows(snap){return snap?.dayWorkspace?.schema===1?snap.dayWorkspace.rows:(snap?.plan||[]).map(r=>({...r,inPlan:true,group:r.status==='claimed'?'active':r.done?'done':['invalid','optout','closed'].includes(r.status)?'excluded':r.status==='waiting'?'deferred':'remaining'}));}
+const dayGroups=[['active','В работе'],['overdue','Просрочено'],['today','Вернуться сегодня'],['remaining','Предстоит связаться'],['done','Касание отмечено'],['waiting','Ждём ответа'],['deferred','Отложено / на паузе'],['excluded','Закрыто / исключено']];
+function dayRows(snap){return snap?.dayWorkspace?.schema===1?snap.dayWorkspace.rows:(snap?.plan||[]).map(r=>({...r,inPlan:true,group:r.status==='claimed'?'active':r.done?'done':['invalid','optout','closed'].includes(r.status)?'excluded':r.status==='waiting'?'waiting':'remaining'}));}
 function daySections(snap){const rows=dayRows(snap);return dayGroups.map(([key,label])=>({key,label,rows:rows.filter(r=>r.group===key)})).filter(g=>g.rows.length);}
+function continueTarget(snap){
+ if(!snap?.dayWorkspace)return snap?.card?{kind:'card'}:{kind:'next'};
+ const id=snap.dayWorkspace.activeId;
+ if(!id)return {kind:'next'};
+ if(snap.card?.id===id)return {kind:'card'};
+ const row=dayRows(snap).find(r=>r.id===id&&r.canOpen);
+ return row?{kind:'open',row}:{kind:'next'};
+}
 function tabFor(view,origin){return ['card','outcomes'].includes(view)?origin:view;}
 function fontSize(storage){try{const x=storage.getItem('masterskaya-font-v1');return sizes.includes(x)?x:'normal';}catch(_){return 'normal';}}
 function nextFont(size){return sizes[(sizes.indexOf(size)+1)%sizes.length];}
@@ -101,7 +109,7 @@ function mount(win){
   get('quick-search').disabled=s.busy||!!s.pending||!snap;get('card-back').disabled=s.busy||!!s.pending;
   if(lastView!==s.view){lastView=s.view;try{win.scrollTo(0,0);}catch(_){}}
   
-  get('start').disabled=disabled||!snap||(s.dirty&&!card);get('start').textContent=card?'Продолжить общение':'Начать общение';
+  const target=continueTarget(snap);get('start').disabled=disabled||!snap||(s.dirty&&!card);get('start').textContent=s.dirty?'Продолжить отметку':target.kind==='next'?(snap?.planCreated?'Следующий клиент':'Начать общение'):'Продолжить общение';
   get('retry').hidden=s.busy||!s.pending;get('refresh').hidden=!s.stale||s.busy||!!s.pending;get('refresh').textContent=s.dirty?'Обновить и сбросить черновик':'Обновить карточку';
   get('undo').hidden=!snap?.undoKey;get('undo').disabled=disabled||s.dirty;
   if(snap){
@@ -181,7 +189,7 @@ function mount(win){
  c=createController(send,id,render);
  get('prepare').addEventListener('click',()=>handle(c.act('plan')));get('resume').addEventListener('click',()=>handle(c.act('resume')));
  for(const key of ['channel-card','channel-outcome'])get(key).addEventListener('change',()=>c.setChannel(get(key).value));
- get('start').addEventListener('click',()=>{const s=c.read();if(s.snapshot?.card)c.navigate('card');else handle(c.act('next'));});
+ get('start').addEventListener('click',()=>{const s=c.read();if(s.dirty){c.navigate('outcomes');return;}const t=continueTarget(s.snapshot);if(t.kind==='card')c.navigate('card');else if(t.kind==='open')handle(c.act('open',t.row));else handle(c.act('next'));});
  get('next').addEventListener('click',()=>handle(c.act('next')));get('sent').addEventListener('click',()=>handle(c.act('sent')));get('skip').addEventListener('click',()=>handle(c.act('skip')));get('outcome').addEventListener('click',()=>c.navigate('outcomes'));
  get('note').addEventListener('input',()=>c.edit('note',get('note').value));get('stay').addEventListener('change',()=>c.edit('stay',get('stay').checked));get('save').addEventListener('click',()=>handle(c.act('outcome')));get('cancel').addEventListener('click',()=>c.back());get('reset').addEventListener('click',()=>c.reset());
  get('retry').addEventListener('click',()=>handle(c.retry()));get('refresh').addEventListener('click',()=>handle(c.act('home')));get('undo').addEventListener('click',()=>handle(c.act('undo')));
@@ -196,5 +204,5 @@ function mount(win){
  if(initData)handle(c.act('home'));else notice('Откройте CRM через кнопку Telegram.','bad');
  return c;
 }
-return {toggle,createController,mount,fontSize,nextFont,themePref,visibleClients,tabFor,dayRows,daySections};
+return {toggle,createController,mount,fontSize,nextFont,themePref,visibleClients,tabFor,dayRows,daySections,continueTarget};
 });

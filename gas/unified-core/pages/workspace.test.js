@@ -25,6 +25,12 @@ async function run(api){
  const rows=[{name:'Демо Анна',done:true},{name:'Демо Мария',done:false}];
  ck(api.visibleClients(rows,'АННА','all').length===1,'case insensitive search');ck(api.visibleClients(rows,'демо','open')[0].name==='Демо Мария','open filter');ck(api.visibleClients(rows,'демо','done')[0].name==='Демо Анна','done filter');ck(api.visibleClients(rows,'нет','all').length===0,'empty search');
  ck(api.themePref({getItem:()=> 'dark'})==='dark','theme restored');ck(api.themePref({getItem:()=> 'bad'})==='system','invalid theme');ck(api.themePref({getItem(){throw Error()}})==='system','blocked storage');
+ const ws={dayWorkspace:{schema:1,activeId:'demo-02',rows:[{id:'demo-02',rev:1,canOpen:true,group:'active'},{id:'demo-03',rev:1,canOpen:true,group:'overdue'}]},card:{id:'demo-03'}};
+ ck(api.continueTarget(ws).kind==='open'&&api.continueTarget(ws).row.id==='demo-02','resume active not viewed card');
+ ck(api.continueTarget({...ws,card:{id:'demo-02'}}).kind==='card','active already loaded');
+ ck(api.continueTarget({...ws,dayWorkspace:{...ws.dayWorkspace,activeId:null}}).kind==='next','no active next');
+ ck(api.daySections(ws).map(x=>x.key).join(',')==='active,overdue','group order');
+ ck(api.dayRows({plan:[{status:'waiting',done:false}]} )[0].group==='waiting','legacy safe fallback');
  ck(api.toggle(['talked'],'talked').length===0,'deselect');
  return n;
 }

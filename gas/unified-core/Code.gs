@@ -1823,21 +1823,21 @@ function webDigest_(command){
 // UX-02: authorized read-only day workspace. No task mutation or implicit allocation.
 function dayWorkspace_(s,a,now){
  const d=day_(now),p=roster_(s,a,d),ids=new Set(p?p.ids:[]),touched=touched_(s,a,d);
- const rows=[],summary={active:0,overdue:0,today:0,remaining:0,done:0,deferred:0,excluded:0};
+ const rows=[],summary={active:0,overdue:0,today:0,remaining:0,done:0,waiting:0,deferred:0,excluded:0};
  for(const c of mine_(s,a)){
   const inPlan=ids.has(c.id),done=touched.has(c.id),excluded=['invalid','optout'].includes(c.status),closed=c.status==='closed';
   const task=s.followups[c.id],due=task?.due||c.due||'',dueDay=due?day_(due):'';
   const actionable=!excluded&&!closed,paused=s.cfg.paused&&c.phase==='first';
-  const dueNow=actionable&&(c.status==='ready'||!!dueDay&&dueDay<=d);
+  const dueNow=actionable&&!paused&&(dueDay?dueDay<=d:c.status==='ready');
   if(!inPlan&&!done&&!(actionable&&(c.status==='claimed'||dueNow)))continue;
   // A contacted person can still have an open task today. Completion and workload are separate.
-  const group=excluded?'excluded':c.status==='claimed'?'active':dueNow&&dueDay&&dueDay<d?'overdue':
-    dueNow?'today':done?'done':closed?'excluded':paused||dueDay>d?'deferred':'remaining';
+  const group=excluded?'excluded':closed?(done?'done':'excluded'):paused?'deferred':c.status==='claimed'?'active':dueNow&&dueDay&&dueDay<d?'overdue':
+    dueNow?'today':done?'done':dueDay>d?'deferred':c.status==='waiting'?'waiting':'remaining';
   rows.push({id:c.id,rev:c.rev,name:c.fullName,stage:STAGES[stage_(s,c)].label,status:c.status,
     group,inPlan,done,canOpen:!excluded,dueDay,goal:task?FU_GOALS_[task.goal]:'',tracked:!!task,paused});
   summary[group]++;
  }
- const order=['active','overdue','today','remaining','done','deferred','excluded'];
+ const order=['active','overdue','today','remaining','done','waiting','deferred','excluded'];
  rows.sort((x,y)=>order.indexOf(x.group)-order.indexOf(y.group)||
    (x.dueDay||'9999').localeCompare(y.dueDay||'9999')||x.id.localeCompare(y.id));
  // Fixed upper bound for off-plan display; never truncate the assigned plan or contacted rows.
@@ -1845,7 +1845,7 @@ function dayWorkspace_(s,a,now){
  const shown=new Set([...priority,...extra.slice(0,100)].map(r=>r.id));
  return {schema:1,day:d,planCreated:!!p,planSize:priority.filter(r=>r.inPlan).length,
   planDone:priority.filter(r=>r.inPlan&&r.done).length,contacted:touched.size,
-  groups:summary,rows:rows.filter(r=>shown.has(r.id)),hiddenOffPlan:Math.max(0,extra.length-100)};
+  groups:summary,activeId:rows.find(r=>r.group==='active')?.id||null,rows:rows.filter(r=>shown.has(r.id)),hiddenOffPlan:Math.max(0,extra.length-100)};
 }
 
 function webSnapshot_(s,a,now,cardId){
