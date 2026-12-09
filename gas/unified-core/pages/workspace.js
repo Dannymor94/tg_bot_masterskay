@@ -53,7 +53,7 @@ function createController(send,id,notify){
     return r;
    }
    if(!r.snapshot||r.snapshot.mode!=='DEMO'||!r.snapshot.progress)throw Error('snapshot');
-   if(operation.action==='catalog'&&(!r.catalog||r.catalog.schema!==1||!Array.isArray(r.catalog.rows)))throw Error('catalog');
+   if(operation.action==='catalog'&&(!r.catalog||r.catalog.schema!==1||!Array.isArray(r.catalog.rows)||r.catalog.rows.length>20||r.catalog.query!==operation.query||r.catalog.scope!==operation.scope||r.catalog.stage!==operation.stage))throw Error('catalog');
    snapshot=r.snapshot;pending=null;stale=false;channel='';
    if(operation.action==='catalog'){catalog=r.catalog;view='clients';origin='clients';clear();return r;}
    if(operation.action!=='open')catalog=null;
@@ -71,7 +71,7 @@ function createController(send,id,notify){
   if(['next','plan'].includes(action))return execute({action});
   if(action==='catalog'&&entry&&snapshot?.capabilities?.catalog===1)return execute({action,query:entry.query,scope:entry.scope,stage:entry.stage,offset:entry.offset});
   if(action==='open'&&entry&&[...dayRows(snapshot),...(catalog?.rows||[])].some(x=>x.id===entry.id&&x.rev===entry.rev&&x.canOpen))return execute({action,contactId:entry.id,rev:entry.rev});
-  if(action==='take'&&entry&&catalog?.rows.some(x=>x.id===entry.id&&x.rev===entry.rev&&x.canTake))return execute({action,contactId:entry.id,rev:entry.rev});
+  if(action==='take'&&view==='clients'&&entry&&catalog?.rows.some(x=>x.id===entry.id&&x.rev===entry.rev&&x.canTake))return execute({action,contactId:entry.id,rev:entry.rev});
   if(action==='resume'&&c?.canResume)return execute({action,contactId:c.id,rev:c.rev});
   if(action==='undo'&&snapshot?.undoKey)return execute({action,undoKey:snapshot.undoKey});
   if(!c||!c.canRecord)return null;
@@ -193,7 +193,7 @@ function mount(win){
         stage.textContent=[x.stage,x.scope==='available'?'Свободный контакт': 'Мой контакт',x.dueDay?'Срок: '+x.dueDay:'',x.paused?'На паузе':'',x.canTake?'Взять в работу':''].filter(Boolean).join(' · ');
         b.append(name,stage);b.disabled=disabled||changed||(!x.canOpen&&!x.canTake);
         if(x.canOpen)b.addEventListener('click',()=>handle(c.act('open',x)));
-        else if(x.canTake)b.addEventListener('click',()=>{if(win.confirm('Взять в работу: '+x.name+'?'))handle(c.act('take',x));});
+        else if(x.canTake)b.addEventListener('click',()=>{const take=()=>{const current=c.read(),q=catalogParams();if(current.view==='clients'&&current.catalog===p&&q.query===p.query&&q.scope===p.scope&&q.stage===p.stage)handle(c.act('take',x));};if(typeof tg?.showConfirm==='function'){try{tg.showConfirm('Взять в работу: '+x.name+'?',ok=>{if(ok&&!b.disabled)take();});return;}catch(_){}}if(typeof win.confirm==='function'&&win.confirm('Взять в работу: '+x.name+'?')&&!b.disabled)take();});
         list.append(b);
       }
     }
