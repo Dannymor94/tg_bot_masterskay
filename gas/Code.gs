@@ -43,6 +43,28 @@ function demoLog_(cfg) {
   return sheet;
 }
 
+// Readable diagnostic only for synthetic widget requests; never log URL, token or payload.
+function wsErrorDetail_(cfg,status,body){
+  let description=String(body&&body.description||'No description');
+  for(const secret of [cfg.token,cfg.secret])if(secret)description=description.split(secret).join('[redacted]');
+  description=description.replace(/https?:\/\/[^\s]+/gi,'[url]').replace(/\b\d{5,}:[A-Za-z0-9_-]+\b/g,'[token]').replace(/\b[a-f0-9]{32,}\b/gi,'[redacted]').replace(/\b\d{6,}\b/g,'[id]').replace(/[\r\n\t]/g,' ').slice(0,240);
+  return {http:status,code:Number.isInteger(body&&body.error_code)?body.error_code:null,description};
+}
+function diagnoseWidgetSend(){
+  const cfg=config_();demoLog_(cfg);assertTestBot_(cfg);
+  if(cfg.admins.length!==1)throw Error('Require exactly one admin');
+  const start=Date.now();
+  const response=UrlFetchApp.fetch('https://api.telegram.org/bot'+cfg.token+'/sendWidget',{
+    method:'post',contentType:'application/json',payload:JSON.stringify({chat_id:Number(cfg.admins[0]),html:'<b>Widget test</b>'}),
+    muteHttpExceptions:true,followRedirects:false
+  });
+  let body;try{body=JSON.parse(response.getContentText());}catch(_){body={description:'Non-JSON response'};}
+  const result=response.getResponseCode()===200&&body.ok?
+    {ok:true,widgetPresent:!!(body.result&&body.result.widget),elapsedMs:Date.now()-start}:
+    Object.assign({ok:false,elapsedMs:Date.now()-start},wsErrorDetail_(cfg,response.getResponseCode(),body));
+  console.log(JSON.stringify(result));return result;
+}
+
 function telegram_(cfg, method, params) {
   let response;
   try {
@@ -60,6 +82,11 @@ function telegram_(cfg, method, params) {
   if (response.getResponseCode() !== 200 || !body.ok) {
     // Removing controls from an already cleared message is idempotent.
     if(['editMessageReplyMarkup','editMessageWidgetData'].includes(method)&&response.getResponseCode()===400&&/message is not modified/i.test(String(body.description||'')))return true;
+    if(['sendWidget','answerWidgetQuery','editMessageWidgetData'].includes(method)){
+      const detail=wsErrorDetail_(cfg,response.getResponseCode(),body);
+      console.log(JSON.stringify({method,...detail}));
+      throw new Error(method+' rejected: HTTP '+detail.http+' / '+detail.description);
+    }
     throw new Error('Telegram API rejected request.');
   }
   return body.result;
@@ -1429,5 +1456,7 @@ function selfTestWidgetSpike(){
   check(!wsAccept_({...q,data:'w8:'+('b'.repeat(32))+':21'},s,['101'],1000));
   check(!wsValidMask_(255));check(wsValidMask_(21));check(wsValidMask_(2));
   check(wsHtml_(nonce).length<12000);
+  const detail=wsErrorDetail_({token:'123456789:fakeToken',secret:'b'.repeat(64)},400,{error_code:400,description:'Bad Request: INPUT_MEDIA_WIDGET_TOO_LARGE 123456789:fakeToken '+ 'b'.repeat(64)+' https://example.com/secret'});
+  check(detail.http===400&&detail.code===400&&detail.description.includes('INPUT_MEDIA_WIDGET_TOO_LARGE')&&!detail.description.includes('fakeToken')&&!detail.description.includes('example.com')&&!detail.description.includes('b'.repeat(64)));
   console.log(JSON.stringify({passed,liveNetwork:false}));return {passed,liveNetwork:false};
 }
