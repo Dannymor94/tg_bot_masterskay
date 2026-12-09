@@ -31,6 +31,43 @@ function run(src){
  const replay=init();for(const r of rows){const v=JSON.parse(r[6]);v.ops.forEach(op=>api.apply(replay,op));replay.seen.add(r[0]);if(v.receipt)replay.webReceipts[r[0]]=v.receipt;}
  ck(JSON.stringify(replay.contacts)===JSON.stringify(s.contacts)&&JSON.stringify(replay.activities)===JSON.stringify(s.activities),'mixed journal replay');
  ck(api.snap(s,'202',now,c.id).card===null,'no foreign DTO');
+ ck(!req('sent',{contactId:['demo-01'],rev:1}),'strict id type');ck(!req(['next']),'strict action type');
+ // Full mocked doPost, real journal reader, auth route and shared lock. Synthetic values only.
+ const settingsRows=[['Ключ','Значение','Описание'],...Object.entries(settings).map(([k,v])=>[k,v,''])];
+ const data={'Настройки':settingsRows,'Клиенты':[['id','name','phone','status','owner','rev','due'],...contacts],'Скрипты':[['key','version','text'],...scripts],
+ 'История':[['Событие','Время UTC','Сотрудник','Клиент','Действие','Версия','Данные события JSON','Доставка']],
+ 'Проверка GAS':[['Update ID','Время UTC','Тип','Результат']]};
+ // Preserve exact existing schema ordering (mode is first).
+ const props={CRM_TEST_BOT_TOKEN:'test',CRM_TEST_BOT_USERNAME:'test_bot',CRM_DEMO_SHEET_ID:'demo',CRM_WEBHOOK_SECRET:'e'.repeat(64),CRM_STAFF_IDS:'101,202',CRM_ADMIN_IDS:'101'};
+ let locked=false,hold=false,failFlush=false,failAppend=false,appends=0,network=0;
+ const sheet=name=>{const a=data[name];return {getLastRow:()=>a.length,appendRow:r=>{if(failAppend)throw Error('append failed');if(!locked)throw Error('no lock');a.push([...r]);appends++},getRange:(r,c=1,h=1,w=1)=>{if(typeof r==='string'){c=r.charCodeAt(0)-64;r=Number(r.slice(1));}return {getValue:()=>a[r-1]?.[c-1],getValues:()=>Array.from({length:h},(_,i)=>Array.from({length:w},(_,j)=>a[r+i-1]?.[c+j-1]??'')),setValue:v=>{a[r-1][c-1]=v}}}}};
+ const prop={getProperty:k=>props[k]??null,setProperty:(k,v)=>props[k]=v,deleteProperty:k=>delete props[k]};
+ const util={newBlob:s=>({getBytes:()=>Array.from(String(s),x=>x.charCodeAt(0))}),computeHmacSha256Signature:()=>Array(32).fill(170),computeDigest:(_a,s)=>Array.from({length:32},(_,i)=>Array.from(s).reduce((n,c,j)=>(n+c.charCodeAt(0)*(j+i+1))&255,0)),DigestAlgorithm:{SHA_256:'sha'},Charset:{UTF_8:'utf8'}};
+ const transport=new Function('PropertiesService','SpreadsheetApp','LockService','Utilities','ContentService','HtmlService','UrlFetchApp','console',src+'\nreturn {post:doPost,load:loadCRM_,cfg:config_};')(
+  {getScriptProperties:()=>prop},{openById:()=>({getSheetByName:sheet}),flush:()=>{if(failFlush){failFlush=false;throw Error('uncertain flush')}}},
+  {getScriptLock:()=>({tryLock:()=>{if(hold||locked)return false;locked=true;return true},releaseLock:()=>locked=false})},util,
+  {createTextOutput:s=>({setMimeType:()=>s}),MimeType:{JSON:'json'}},{createHtmlOutput:s=>s},
+  {fetch:()=>{network++;return {getResponseCode:()=>200,getContentText:()=>JSON.stringify({ok:true,result:{message_id:500}})}}},{log:()=>{}});
+ const signed=actor=>'auth_date='+Math.floor(Date.now()/1000)+'&user='+encodeURIComponent(JSON.stringify({id:Number(actor)}))+'&hash='+'a'.repeat(64);
+ const call=(action,fields={},id='a'.repeat(32),actor='101')=>JSON.parse(transport.post({postData:{type:'text/plain',contents:JSON.stringify({protocol:'crm-demo-v1',initData:signed(actor),requestId:id,action,...fields})}}));
+ ck(call('home').code==='DISABLED'&&appends===0,'default off');
+ props.CRM_WEB_DEMO_ENABLED='yes';ck(call('home',{},'a'.repeat(32),'999').code==='AUTH','auth before data');
+ ck(call('home').ok&&appends===0,'read only transport');hold=true;ck(call('next').code==='BUSY'&&appends===0,'lock busy');hold=false;
+ const started=call('next',{},'1'.repeat(32));ck(started.ok&&appends===1&&!locked,'append under lock');const current=started.snapshot.card;
+ failAppend=true;const sentFields={contactId:current.id,rev:current.rev};ck(call('sent',sentFields,'2'.repeat(32)).code==='SERVER'&&appends===1,'append failure no success');failAppend=false;
+ failFlush=true;ck(call('sent',sentFields,'2'.repeat(32)).code==='SERVER'&&appends===2,'uncertain commit no false success');
+ const recovered=call('sent',sentFields,'2'.repeat(32));ck(recovered.ok&&recovered.replayed&&appends===2&&recovered.snapshot.progress.count===1,'recover committed request without second append');
+ const ready=recovered.snapshot.card,fields={contactId:ready.id,rev:ready.rev,selected:['talked','feedback'],note:'Test',stay:true};
+ const saved=call('outcome',fields,'3'.repeat(32));ck(saved.ok&&saved.snapshot.card.id===ready.id,'stay on ready card');
+ const duplicate=call('outcome',fields,'3'.repeat(32));ck(duplicate.replayed&&duplicate.snapshot.card.id===ready.id,'stay recovered after response lost');
+ ck(call('outcome',{...fields,note:'Changed'},'3'.repeat(32)).code==='CONFLICT','body conflict');
+ delete props.CRM_WEB_DEMO_ENABLED;ck(call('home').code==='DISABLED','disable web');
+ const loaded=transport.load(transport.cfg()).state;ck(loaded.seen.size===3&&loaded.activities.some(x=>x.note==='Test'),'mixed-compatible rollback state retained');
+ // Ordinary bot remains usable with web disabled; webhook authenticates separately.
+ const update={update_id:77,message:{from:{id:101},chat:{id:101,type:'private'},text:'Продолжить общение'}};
+ ck(transport.post({parameters:{key:[props.CRM_WEBHOOK_SECRET]},postData:{type:'application/json',contents:JSON.stringify(update)}})==='OK','legacy webhook');
+ ck(transport.load(transport.cfg()).state.seen.has('u:77')&&network>0,'mixed replay via actual loader');
+ ck(transport.post({postData:{type:'application/json',contents:JSON.stringify(update)}})==='OK'&&appends===4,'unauthenticated webhook no write');
  return {core:passed,crm:api.crm().passed,webhook:api.spike().passed};
 }
 if(require.main===module)console.log(JSON.stringify(run(src)));

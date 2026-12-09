@@ -1345,10 +1345,10 @@ function webParse_(raw){
    typeof v.requestId!=='string'||!/^[a-f0-9]{32}$/.test(v.requestId))return null;
  const fields={home:[],next:[],sent:['contactId','rev'],skip:['contactId','rev'],
    outcome:['contactId','rev','selected','note','stay'],undo:['undoKey']};
- if(!Object.prototype.hasOwnProperty.call(fields,v.action))return null;
+ if(typeof v.action!=='string'||!Object.prototype.hasOwnProperty.call(fields,v.action))return null;
  const keys=['protocol','initData','requestId','action'].concat(fields[v.action]);
  if(Object.keys(v).length!==keys.length||!keys.every(k=>Object.prototype.hasOwnProperty.call(v,k)))return null;
- if(fields[v.action].includes('contactId')&&(!/^demo-\d{2,6}$/.test(v.contactId)||!Number.isSafeInteger(v.rev)||v.rev<0))return null;
+ if(fields[v.action].includes('contactId')&&(typeof v.contactId!=='string'||!/^demo-\d{2,6}$/.test(v.contactId)||!Number.isSafeInteger(v.rev)||v.rev<0))return null;
  if(v.action==='undo'&&(typeof v.undoKey!=='string'||!/^[1-9]\d{0,15}:demo-\d{2,6}:\d+$/.test(v.undoKey)))return null;
  if(v.action==='outcome'){
    if(!Array.isArray(v.selected)||!v.selected.length||v.selected.length>8||new Set(v.selected).size!==v.selected.length||
@@ -1387,7 +1387,9 @@ function webPlan_(loaded,a,request,now,staff,admins,digest){
  if(s.seen.has(key)){
    const r=s.webReceipts[key];
    if(!r||r.digest!==digest)return {ok:false,code:'CONFLICT'};
-   return {ok:true,replayed:true,receipt:r,snapshot:webSnapshot_(s,a,now,null)};
+   const c=r.cardId&&s.contacts[r.cardId],active=mine_(s,a).find(x=>x.status==='claimed');
+   const retained=c&&c.owner===a&&c.rev===r.cardRev&&(!active||active.id===c.id)?c.id:null;
+   return {ok:true,replayed:true,receipt:r,snapshot:webSnapshot_(s,a,now,retained)};
  }
  if(w.action==='home')return {ok:true,snapshot:webSnapshot_(s,a,now,null)};
  const before=touched_(s,a,day_(now)).size;
@@ -1395,7 +1397,8 @@ function webPlan_(loaded,a,request,now,staff,admins,digest){
  if(plan.code)return {ok:false,code:plan.code,snapshot:webSnapshot_(s,a,now,null)};
  const after=touched_(s,a,day_(now)).size,p=roster_(s,a,day_(now));
  const receipt={actor:a,id:request.requestId,digest,action:w.action,before,after,quota:p?p.quota:s.cfg.quota,
-   outcomes:w.action==='outcome'?w.selected:[]};
+   outcomes:w.action==='outcome'?w.selected:[],cardId:plan.response?.cardId||null,
+   cardRev:plan.response?.cardId?s.contacts[plan.response.cardId].rev:null};
  const activity=plan.ops.find(x=>x.type==='activity'),change=plan.ops.find(x=>x.type==='contact');
  const payload=JSON.stringify({ops:plan.ops,receipt});
  require_(payload.length<45000,'Event too large');
