@@ -64,7 +64,7 @@ async function run(src,html){
  const sc2=calls;nodes['sync-home'].click();await settle();ck(calls===sc2+1&&lastRequest.action==='home','explicit clean refresh');ck(!api.safeRefresh({...c.read(),dirty:true})&&!api.safeRefresh({...c.read(),pending:{}})&&!api.safeRefresh({...c.read(),view:'card'}),'no automatic refresh while editing or pending');
  const helperCalls=calls;await c.act('open',plan[0]);ck(!nodes['help-box'].hidden&&nodes['help-goal'].value==='feedback'&&nodes['help-text'].value==='Спасибо!','default goal');
  nodes['help-variant'].value='1';nodes['help-variant'].change();ck(nodes['help-text'].value==='Другой вариант','variant selected');
- nodes['help-text'].value='Адаптированный ответ';nodes['help-text'].input();await nodes['help-copy'].click();ck(copied==='Адаптированный ответ'&&calls===helperCalls+1&&!c.read().dirty&&effects===1,'copy no request or credit');
+ nodes['help-text'].value='Адаптированный ответ';nodes['help-text'].input();await nodes['help-copy'].click();ck(copied==='Адаптированный ответ'&&calls===helperCalls+1&&!c.read().dirty&&effects===1,'copy no request or credit');ck(nodes['help-copy'].textContent.includes('Скопировано')&&nodes['help-copy'].dataset.copied==='yes','helper button acknowledgement');
  c.navigate('home');c.navigate('card');ck(nodes['help-text'].value==='Адаптированный ответ','local text retained for same card');
  await c.act('open',outside);ck(nodes['help-text'].value==='Спасибо!','different client resets local text');
  c.navigate('home');nodes['nav-admin'].click();nodes['admin-field'].value='help_first';nodes['admin-field'].change();
