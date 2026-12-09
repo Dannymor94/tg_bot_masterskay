@@ -23,7 +23,7 @@
 | ADM-01 | candidate | Versioned campaign, quota, goal and script editor, staff overview; owner-only access changes. |
 | AN-01 | candidate | Personal overview, actions/quality signals, daily trend, top needs/reasons. |
 | AN-02 | candidate | Team overview with existing administrator filters, cohort conversion and drilldowns. |
-| AN-03 | pending |  |
+| AN-03 | candidate | Expanded time and practice categories, taxonomy V2; old events replay, separate denominator for expanded fields. |
 | AN-04 | partial | Equal-length previous period comparison of activity counts, CSV, partial-day disclosure; existing channel/script cohort details. |
 | AN-05 | partial | Data-quality signals, explicit completed cohort denominator and manual booking warning; audit pending. |
 | QA-01 | pending |  |
@@ -48,3 +48,5 @@ R4 (ADM-01 extension / UX-05): shared optional reply guidance per 8 communicatio
 R4 UI tests: default task goal, variant selection, local adaptation, copy without activity/network, same card retains text, other card resets, TXT parsing into draft, invalid file preserves draft, cancel restores library. Actual browser file chooser and clipboard require device acceptance.
 
 R5: comparison uses identical filters, previous equal disjoint MSK calendar window; current day partial, differences descriptive only. No causal inference or verified delivery claim. Dashboard uses completed 7-day cohort rates, not period activity ratios. Detailed existing reports retained. Browser/real GAS latency and exact-head CI pending.
+
+R5 taxonomy: preserve historical V1 codes and validate against their original vocabulary; V2 adds optional time/direction tags; expanded rates use V2 clients with known needs, not historical clients. Zero denominator produces null. Export carries the correct per-category denominator. No inference from old general schedule tags. Old deployment must not read V2 rows; rollback must use compatible reader. Synthetic mixed-history tests passed; actual GAS replay and rollback gate remain.

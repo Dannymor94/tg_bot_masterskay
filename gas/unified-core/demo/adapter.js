@@ -25,7 +25,7 @@
  }
  for(const a of staff){
    const c=Object.values(state.contacts).find(c=>c.owner===a&&c.status==='waiting');
-   if(c){const r=dispatch(a,'outcome',{contactId:c.id,rev:c.rev,channel:'tg',selected:['reply','interest','feedback'],reasons:[],needs:['schedule'],note:'Синтетический отзыв: удобнее вечерние занятия.',stay:true},'2026-12-06T09:00:00.000Z');if(!r.ok)throw Error('seed outcome '+r.code);}
+   if(c){const r=dispatch(a,'outcome',{contactId:c.id,rev:c.rev,channel:'tg',selected:['reply','interest','feedback'],reasons:[],needs:['schedule','evening','yoga'],note:'Синтетический отзыв: удобнее вечерние занятия.',stay:true},'2026-12-06T09:00:00.000Z');if(!r.ok)throw Error('seed outcome '+r.code);}
    if(!dispatch(a,'next').ok)throw Error('seed next');
  }
  if(typeof window==='undefined')return {dispatch,getState:()=>state};

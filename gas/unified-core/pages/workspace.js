@@ -26,7 +26,7 @@ function tabFor(view,origin){return ['card','outcomes','schedule'].includes(view
 function fontSize(storage){try{const x=storage.getItem('masterskaya-font-v1');return sizes.includes(x)?x:'normal';}catch(_){return 'normal';}}
 function nextFont(size){return sizes[(sizes.indexOf(size)+1)%sizes.length];}
 const items=[['talked','Разговор состоялся'],['call_missed','Нет ответа'],['interest','Есть интерес'],['booked','Запись оформлена'],['feedback','Получен отзыв'],['objection','Сомнения'],['not_now','Не сейчас'],['referral','Рекомендация'],['reply','Получен ответ']];
-const tags={reasons:{time:'Не хватает времени',schedule:'Неудобное расписание',price:'Стоимость',location:'Расположение',format:'Формат занятий',not_relevant:'Сейчас не актуально',other:'Другое'},needs:{schedule:'Удобное время',format:'Другой формат занятий',beginner:'Начальный уровень',group:'Групповые занятия',individual:'Индивидуальные занятия',online:'Онлайн',other:'Другое'}};
+const tags={reasons:{time:'Не хватает времени',schedule:'Неудобное расписание',price:'Стоимость',location:'Расположение',format:'Формат занятий',not_relevant:'Сейчас не актуально',other:'Другое'},needs:{schedule:'Удобное время',format:'Другой формат занятий',beginner:'Начальный уровень',group:'Групповые занятия',individual:'Индивидуальные занятия',online:'Онлайн',other:'Другое',...{"morning":"Утро","daytime":"День","evening":"Вечер","weekdays":"Будни","weekends":"Выходные","yoga":"Йога","meditation":"Медитация","breathwork":"Дыхательные практики","relaxation":"Расслабление / восстановление"}}};
 function tagAllowed(k,selected){return !selected.includes('call_missed')&&selected.some(x=>(k==='reasons'?['objection','not_now']:['talked','reply','interest','feedback','objection','not_now']).includes(x));}
 const followGoals={follow:'Вернуться к разговору',reply:'Уточнить ответ',schedule:'Подобрать занятие',feedback:'Получить обратную связь',other:'Другое'};
 function addDay(d,n){if(typeof d!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(d)||!Number.isFinite(Date.parse(d))||new Date(d).toISOString().slice(0,10)!==d)return '';return new Date(Date.parse(d)+n*86400000).toISOString().slice(0,10);}
@@ -486,7 +486,7 @@ function mount(win){
   const feedback=get('insight-feedback');feedback.replaceChildren();
   for(const [k,l] of [['feedbackClients','Получен отзыв'],['referralClients','Рекомендация'],['objectionClients','Сомнения'],['notNowClients','Не сейчас'],['optoutClients','Не беспокоить'],['invalidClients','Неверный контакт'],['missedCallAttempts','Не дозвонились (попытки)']])add(feedback,l,v.feedback[k]);
   function taxonomy(id,note,t){const parent=get(id);parent.replaceChildren();get(note).textContent='Из '+t.eligibleClients+' клиентов отмечено: '+t.knownClients+'; не указано: '+t.unknownClients+'. Покрытие '+pct(t.coverage)+'. Можно отметить несколько вариантов.';
-    for(const a of Object.values(t.byCode))add(parent,a.label,a.clients+' / '+t.knownClients+' · '+pct(a.rate));}
+    for(const a of Object.values(t.byCode))add(parent,a.label,a.clients+' / '+(a.denominator??t.knownClients)+' · '+pct(a.rate)+(a.version===2?' (расширенный учёт)':''));}
   taxonomy('insight-reasons','insight-reason-note',v.reasons);taxonomy('insight-needs','insight-need-note',v.needs);
  }
 
@@ -516,7 +516,7 @@ function mount(win){
   }
  }
  items.forEach(([k,label])=>{const b=doc.createElement('button');b.type='button';b.textContent=label;b.addEventListener('click',()=>{c.select(k);effect(d=>d.selection());});buttons.push(b);get('choices').append(b);});
- for(const [k,values] of Object.entries(tags))for(const [v,label] of Object.entries(values)){const b=doc.createElement('button');b.type='button';b.textContent=label;b.addEventListener('click',()=>c.tag(k,v));tagButtons.push([k,v,b]);get('tag-list-'+k).append(b);}
+ for(const [k,values] of Object.entries(tags))for(const [v,label] of Object.entries(values)){const b=doc.createElement('button');b.type='button';b.textContent=label;b.addEventListener('click',()=>c.tag(k,v));tagButtons.push([k,v,b]);get(k==='needs'&&['morning','daytime','evening','weekdays','weekends','yoga','meditation','breathwork','relaxation'].includes(v)?'tag-list-needs-detail':'tag-list-'+k).append(b);}
  get('report-scope').value='mine';get('report-period').value='today';for(const k of ['report-campaign','report-channel','report-employee'])get(k).value='';
  c=createController(send,id,render);
  get('admin-field').value='goal';get('admin-field').addEventListener('change',()=>renderAdmin(c.read()));get('admin-value').addEventListener('input',()=>c.editAdmin(get('admin-field').value,get('admin-value').value));get('admin-save').addEventListener('click',()=>handle(c.act('admin_config')));get('admin-cancel').addEventListener('click',()=>c.cancelAdmin());get('nav-admin').addEventListener('click',()=>c.navigate('admin'));

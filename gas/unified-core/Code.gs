@@ -277,10 +277,12 @@ function analyticsCheckRow_(s,ops,key,actor,receipt){
 
 // AN-01 increment 2. Controlled non-sensitive vocabulary; no inference from notes.
 const AN_REASONS_=Object.freeze({time:'Не хватает времени',schedule:'Неудобное расписание',price:'Стоимость',location:'Расположение',format:'Формат занятий',not_relevant:'Сейчас не актуально',other:'Другое'});
-const AN_NEEDS_=Object.freeze({schedule:'Удобное время',format:'Другой формат занятий',beginner:'Начальный уровень',group:'Групповые занятия',individual:'Индивидуальные занятия',online:'Онлайн',other:'Другое'});
-function analyticsTags_(selected,reasons,needs){
+const AN_NEEDS_V1_=Object.freeze({schedule:'Удобное время',format:'Другой формат занятий',beginner:'Начальный уровень',group:'Групповые занятия',individual:'Индивидуальные занятия',online:'Онлайн',other:'Другое'});
+const AN_NEEDS_EXTRA_=Object.freeze({"morning":"Утро","daytime":"День","evening":"Вечер","weekdays":"Будни","weekends":"Выходные","yoga":"Йога","meditation":"Медитация","breathwork":"Дыхательные практики","relaxation":"Расслабление / восстановление"});
+const AN_NEEDS_=Object.freeze({...AN_NEEDS_V1_,...AN_NEEDS_EXTRA_});
+function analyticsTags_(selected,reasons,needs,version=2){
   const valid=(xs,v)=>Array.isArray(xs)&&xs.length<=Object.keys(v).length&&new Set(xs).size===xs.length&&xs.every(x=>typeof x==='string'&&Object.prototype.hasOwnProperty.call(v,x));
-  return valid(reasons,AN_REASONS_)&&valid(needs,AN_NEEDS_)&&
+  return valid(reasons,AN_REASONS_)&&valid(needs,version===1?AN_NEEDS_V1_:AN_NEEDS_)&&
     (!reasons.length||selected.some(x=>x==='objection'||x==='not_now'))&&
     (!needs.length||selected.some(x=>['talked','reply','interest','feedback','objection','not_now'].includes(x)))&&
     (!selected.includes('call_missed')||!reasons.length&&!needs.length);
@@ -290,15 +292,17 @@ function analyticsTaxonomy_(rows){
   function project(eligible,key,v){
     const population=new Set(eligible.map(r=>r.clientId));
     const knownRows=eligible.filter(r=>r.schema===2&&r[key].length);
-    const known=new Set(knownRows.map(r=>r.clientId));
+    const known=new Set(knownRows.map(r=>r.clientId)),detailed=new Set(knownRows.filter(r=>r.taxonomyVersion===2).map(r=>r.clientId));
     return {eligibleClients:population.size,knownClients:known.size,unknownClients:population.size-known.size,
       coverage:population.size?known.size/population.size:null,
       byCode:Object.fromEntries(Object.keys(v).map(k=>{
-        const clients=new Set(knownRows.filter(r=>r[key].includes(k)).map(r=>r.clientId)).size;
-        return [k,{clients,rate:known.size?clients/known.size:null}];
+        const expanded=key==='needs'&&Object.prototype.hasOwnProperty.call(AN_NEEDS_EXTRA_,k);
+        const clients=new Set(knownRows.filter(r=>r[key].includes(k)&&(!expanded||r.taxonomyVersion===2)).map(r=>r.clientId)).size;
+        const denominator=expanded?detailed.size:known.size;
+        return [k,{clients,rate:denominator?clients/denominator:null,...(expanded?{denominator,version:2}:{})}];
       }))};
   }
-  return {version:1,reasons:project(rows.filter(r=>r.facts.objection||r.facts.notNow),'reasons',AN_REASONS_),
+  return {version:2,reasons:project(rows.filter(r=>r.facts.objection||r.facts.notNow),'reasons',AN_REASONS_),
     needs:project(rows.filter(r=>r.facts.dialogue||r.facts.reply||r.facts.interest||r.facts.feedback||r.facts.objection||r.facts.notNow),'needs',AN_NEEDS_)};
 }
 function analyticsConfig_(s,values,mode){
@@ -319,7 +323,7 @@ function analyticsValidateConfig_(s,next){
 }
 function analyticsRecordTags_(r){
   if(r.schema===1)return Array.isArray(r.reasons)&&r.reasons.length===0&&!Object.prototype.hasOwnProperty.call(r,'needs')&&!Object.prototype.hasOwnProperty.call(r,'taxonomyVersion');
-  return r.taxonomyVersion===1&&analyticsTags_(r.selected,r.reasons,r.needs)&&
+  return [1,2].includes(r.taxonomyVersion)&&analyticsTags_(r.selected,r.reasons,r.needs,r.taxonomyVersion)&&
     JSON.stringify(r.reasons)===JSON.stringify(analyticsOrderedTags_(r.reasons,AN_REASONS_))&&
     JSON.stringify(r.needs)===JSON.stringify(analyticsOrderedTags_(r.needs,AN_NEEDS_))&&
     (r.source==='miniapp'&&r.action==='multi'||!r.reasons.length&&!r.needs.length);
@@ -358,7 +362,7 @@ function analyticsMake_(s,event,before,after,action,selected,records,now,key){
     campaignLabel:campaign.label,configVersion:v,scriptPhase:before.phase,channel,action,selected:flags,
     facts:analyticsFacts_(action,flags),note:records.find(r=>r.kind==='note')?.note||'',
     reasons:event.kind==='web'&&action==='multi'?(event.web.reasons||[]):[],needs:event.kind==='web'&&action==='multi'?(event.web.needs||[]):[],
-    taxonomyVersion:1,nextDue:after.due||'',statusAfter:after.status};
+    taxonomyVersion:2,nextDue:after.due||'',statusAfter:after.status};
 }
 function analyticsApply_(s,op){
   if(['interaction_v1','interaction_v2'].includes(op.type)){
@@ -1294,7 +1298,7 @@ function plan_(s,event,now,staff,admins){
     const reversible=['multi','sent','skip','call_missed','reply','interest','feedback','referral','objection','talked','booked','not_now','closed'];
     const before=copy_(c),start=ops.length;
     actionKey=a+':'+c.id+':'+c.rev;
-    if(event.analyticsEnabled===true&&AN_ACTIONS_.includes(k))analyticsIntent={action:k,source:event.kind==='web'?'miniapp':'chat',phase:before.phase,selected:k==='multi'?AN_OUTCOMES_.filter(x=>draft.selected.includes(x)):[],taxonomyVersion:1,
+    if(event.analyticsEnabled===true&&AN_ACTIONS_.includes(k))analyticsIntent={action:k,source:event.kind==='web'?'miniapp':'chat',phase:before.phase,selected:k==='multi'?AN_OUTCOMES_.filter(x=>draft.selected.includes(x)):[],taxonomyVersion:2,
       reasons:event.kind==='web'&&k==='multi'?(event.web.reasons||[]):[],needs:event.kind==='web'&&k==='multi'?(event.web.needs||[]):[]};
     let result=actionCore(c,k,draft);
     const count=ops.slice(start).filter(op=>op.type==='activity'&&op.record.actionKey===actionKey).length;
@@ -2284,7 +2288,7 @@ function reportCsv_(r){
  for(const [k,v] of Object.entries(r.insights.feedback))rows.push(['feedback',k,v,'']);
  for(const kind of ['reasons','needs']){
    const t=r.insights[kind];rows.push([kind,'known',t.knownClients,t.eligibleClients],[kind,'unknown',t.unknownClients,t.eligibleClients]);
-   for(const [k,v] of Object.entries(t.byCode))rows.push([kind,k,v.clients,t.knownClients]);
+   for(const [k,v] of Object.entries(t.byCode))rows.push([kind,k,v.clients,v.denominator??t.knownClients]);
  }
  if(r.followup){for(const [k,v] of Object.entries(r.followup.backlog))rows.push(['followup_backlog',k,v,'']);for(const [k,v] of Object.entries(r.followup.cohort))rows.push(['followup_cohort',k,v,k==='rate'?r.followup.cohort.finalizedDenominator:'']);}
  const escape=v=>{let s=v==null?'':String(v);if(typeof v==='string'&&/^[\s]*[=+\-@\t\r\n]/.test(s))s="'"+s;return '"'+s.replace(/"/g,'""')+'"';};
