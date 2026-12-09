@@ -44,3 +44,5 @@ R3 additional controller regression: prevent switching from unsaved client resul
 
 
 R4 (ADM-01 extension / UX-05): shared optional reply guidance per 8 communication goals (includes all 5 existing follow-up goals); up to 3 variants of 400 characters per goal. TXT UTF-8 upload or paste with --- separator, explicit save, admin-only, existing config lock/version/replay. Shared latest library visible to already assigned owned nonterminal cards, separate from pinned recommended script/version; no outbound sends, no activity or script-use evidence. Staff can adapt locally and copy. Clearing a group intentionally removes variants; old versions preserved. No new storage or service. Browser and live GAS verification pending.
+
+R4 UI tests: default task goal, variant selection, local adaptation, copy without activity/network, same card retains text, other card resets, TXT parsing into draft, invalid file preserves draft, cancel restores library. Actual browser file chooser and clipboard require device acceptance.
