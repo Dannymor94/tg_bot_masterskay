@@ -25,18 +25,23 @@ function continueTarget(snap){
 function tabFor(view,origin){return ['card','outcomes'].includes(view)?origin:view;}
 function fontSize(storage){try{const x=storage.getItem('masterskaya-font-v1');return sizes.includes(x)?x:'normal';}catch(_){return 'normal';}}
 function nextFont(size){return sizes[(sizes.indexOf(size)+1)%sizes.length];}
-const items=[['talked','Разговор состоялся'],['call_missed','Нет ответа'],['interest','Есть интерес'],['booked','Запись оформлена'],['feedback','Получен отзыв'],['objection','Сомнения'],['not_now','Не сейчас'],['referral','Рекомендация']];
+const items=[['talked','Разговор состоялся'],['call_missed','Нет ответа'],['interest','Есть интерес'],['booked','Запись оформлена'],['feedback','Получен отзыв'],['objection','Сомнения'],['not_now','Не сейчас'],['referral','Рекомендация'],['reply','Получен ответ']];
+const tags={reasons:{time:'Не хватает времени',schedule:'Неудобное расписание',price:'Стоимость',location:'Расположение',format:'Формат занятий',not_relevant:'Сейчас не актуально',other:'Другое'},needs:{schedule:'Удобное время',format:'Другой формат занятий',beginner:'Начальный уровень',group:'Групповые занятия',individual:'Индивидуальные занятия',online:'Онлайн',other:'Другое'}};
+function tagAllowed(k,selected){return !selected.includes('call_missed')&&selected.some(x=>(k==='reasons'?['objection','not_now']:['talked','reply','interest','feedback','objection','not_now']).includes(x));}
+function blankDraft(){return {selected:[],reasons:[],needs:[],note:'',stay:false};}
+function pruneDraft(d){return {...d,reasons:tagAllowed('reasons',d.selected)?d.reasons:[],needs:tagAllowed('needs',d.selected)?d.needs:[]};}
 function toggle(a,k){if(a.includes(k))return a.filter(x=>x!==k);if(k==='call_missed')return [k];return a.filter(x=>x!=='call_missed'&&!(k==='booked'&&x==='not_now')&&!(k==='not_now'&&x==='booked')).concat(k);}
 function createController(send,id,notify){
- let snapshot=null,catalog=null,pending=null,busy=false,view='home',draft={selected:[],note:'',stay:false},stale=false,channel='',origin='home';
- const dirty=()=>!!(draft.selected.length||draft.note||draft.stay);
+ let snapshot=null,catalog=null,pending=null,busy=false,view='home',draft=blankDraft(),stale=false,channel='',origin='home';
+ const dirty=()=>!!(draft.selected.length||draft.reasons.length||draft.needs.length||draft.note||draft.stay);
  const read=()=>({snapshot,catalog,pending,busy,view,draft,stale,channel,origin,dirty:dirty()});
  const changed=()=>notify(read());
- const clear=()=>{draft={selected:[],note:'',stay:false};};
+ const clear=()=>{draft=blankDraft();};
  function navigate(v){if(busy||pending||!['home','clients','card','outcomes','report'].includes(v))return;if((v==='card'||v==='outcomes')&&!snapshot?.card)return;if(v==='card'&&['home','clients'].includes(view))origin=view;view=v;changed();}
- function select(k){if(busy||pending||stale||view!=='outcomes'||!items.some(x=>x[0]===k)||(k==='call_missed'&&channel!=='call'))return;draft={...draft,selected:toggle(draft.selected,k)};changed();}
+ function select(k){if(busy||pending||stale||view!=='outcomes'||!items.some(x=>x[0]===k)||(k==='call_missed'&&channel!=='call')||(k==='reply'&&snapshot?.capabilities?.structuredOutcomes!==1))return;draft=pruneDraft({...draft,selected:toggle(draft.selected,k)});changed();}
+ function tag(k,v){if(busy||pending||stale||view!=='outcomes'||snapshot?.capabilities?.structuredOutcomes!==1||!Object.prototype.hasOwnProperty.call(tags,k)||!Object.prototype.hasOwnProperty.call(tags[k],v)||!tagAllowed(k,draft.selected))return;draft={...draft,[k]:draft[k].includes(v)?draft[k].filter(x=>x!==v):[...draft[k],v]};changed();}
  function edit(k,v){if(busy||pending||stale||view!=='outcomes')return;if(k==='note'&&typeof v==='string'&&v.length<=240)draft={...draft,note:v};if(k==='stay'&&typeof v==='boolean')draft={...draft,stay:v};changed();}
- function setChannel(v){if(busy||pending||stale||!['card','outcomes'].includes(view)||!Object.prototype.hasOwnProperty.call(channels,v)&&v!=='')return;channel=v;if(v!=='call')draft={...draft,selected:draft.selected.filter(k=>k!=='call_missed')};changed();}
+ function setChannel(v){if(busy||pending||stale||!['card','outcomes'].includes(view)||!Object.prototype.hasOwnProperty.call(channels,v)&&v!=='')return;channel=v;if(v!=='call')draft=pruneDraft({...draft,selected:draft.selected.filter(k=>k!=='call_missed')});changed();}
  async function execute(command){
   if(busy||pending)return null;
   if(stale&&command.action!=='home')return null;
@@ -82,16 +87,16 @@ function createController(send,id,notify){
   if(action==='resume'&&c?.canResume)return execute({action,contactId:c.id,rev:c.rev});
   if(action==='undo'&&snapshot?.undoKey)return execute({action,undoKey:snapshot.undoKey});
   if(!c||!c.canRecord)return null;
-  if(action==='outcome'&&draft.selected.length&&channel)return execute({action,contactId:c.id,rev:c.rev,selected:[...draft.selected],note:draft.note,stay:draft.stay,channel});
-  if(action==='sent'&&channel&&channel!=='call')return execute({action,contactId:c.id,rev:c.rev,channel});
-  if(action==='skip')return execute({action,contactId:c.id,rev:c.rev});
+  if(action==='outcome'&&draft.selected.length&&channel)return execute({action,contactId:c.id,rev:c.rev,selected:[...draft.selected],note:draft.note,stay:draft.stay,channel,...(draft.reasons.length?{reasons:[...draft.reasons]}:{}),...(draft.needs.length?{needs:[...draft.needs]}:{})});
+  if(action==='sent'&&c.canSend!==false&&channel&&channel!=='call')return execute({action,contactId:c.id,rev:c.rev,channel});
+  if(action==='skip'&&c.status!=='waiting')return execute({action,contactId:c.id,rev:c.rev});
   return null;
  }
- return {read,navigate,select,edit,setChannel,act,retry,back(){if(!busy&&!pending){view='card';changed();}},backToList(){if(!busy&&!pending){view=origin;changed();}},reset(){if(!busy&&!pending&&!stale){clear();changed();}}};
+ return {read,navigate,select,tag,edit,setChannel,act,retry,back(){if(!busy&&!pending){view='card';changed();}},backToList(){if(!busy&&!pending){view=origin;changed();}},reset(){if(!busy&&!pending&&!stale){clear();changed();}}};
 }
 function mount(win){
  const doc=win.document,get=x=>doc.getElementById(x),tg=win.Telegram?.WebApp,initData=tg?.initData||'';
- const status=get('status'),buttons=[];
+ const status=get('status'),buttons=[],tagButtons=[];
  let theme='system',query='',filter='all',lastView=null;try{theme=themePref(win.localStorage);}catch(_){}
  function showTheme(){doc.documentElement.dataset.theme=theme;get('theme').value=theme;}
  showTheme();get('theme').addEventListener('change',()=>{const v=get('theme').value;if(!themes.includes(v))return;theme=v;try{win.localStorage.setItem('masterskaya-theme-v1',theme);}catch(_){}showTheme();});
@@ -138,11 +143,14 @@ function mount(win){
   if(card){
    get('card-next').textContent=card.nextDueDay?[card.nextGoal||'Следующее общение',card.nextDueDay.split('-').reverse().join('.')].join(' · '):'';get('card-note').textContent=card.lastNote||'';get('card-context').hidden=!card.nextDueDay&&!card.lastNote;get('script-version').textContent=card.scriptVersion?'Версия '+card.scriptVersion:'';
    get('name').textContent=card.name;get('phone').textContent=card.phone;get('stage').textContent=card.stage;get('script').textContent=card.script;get('script-box').hidden=!card.script;get('outcome-name').textContent=card.name;
-   get('resume').hidden=!card.canResume||card.canRecord;get('resume').disabled=disabled||s.dirty;get('card-actions').hidden=!card.canRecord;get('outcome').disabled=disabled;get('sent').disabled=disabled||s.dirty||!s.channel||s.channel==='call';get('skip').disabled=disabled||s.dirty;get('outcome').textContent=s.dirty?'Продолжить отметку':'Итог общения';
+   get('resume').hidden=!card.canResume||card.canSend;get('resume').disabled=disabled||s.dirty;get('card-actions').hidden=!card.canRecord;get('outcome').disabled=disabled;get('sent').disabled=disabled||s.dirty||!s.channel||s.channel==='call';get('skip').hidden=card.status==='waiting';get('skip').disabled=disabled||s.dirty;get('outcome').textContent=s.dirty?'Продолжить отметку':'Итог общения';
    get('sent').hidden=!card.canSend||s.channel==='call';get('sent').textContent=s.channel&&s.channel!=='call'?'Отметить отправку · '+channels[s.channel]:'Отметить отправку';get('next').hidden=card.status==='claimed';get('next').disabled=disabled||s.dirty;
    get('history').replaceChildren();for(const h of card.history){const p=doc.createElement('div'),label=doc.createElement('strong'),meta=doc.createElement('small');p.className='history-entry'+(h.corrected?' corrected':'');label.textContent=h.label;meta.textContent=[h.day,h.channel,h.corrected?'Отменено':h.basis==='legacy'||!h.basis?'Прежний учёт':h.confirmedContact?'Касание подтверждено':'Отметка сотрудника'].filter(Boolean).join(' · ');p.append(label,meta);for(const v of [h.note,(h.reasons||[]).join(', '),(h.needs||[]).join(', ')].filter(Boolean)){const t=doc.createElement('p');t.textContent=v;p.append(t);}get('history').append(p);}if(!card.history.length)get('history').textContent='Пока нет записей.';get('history-more').hidden=!card.historyPage?.hasNext;get('history-more').disabled=disabled||s.dirty;get('history-count').textContent=card.historyPage?card.history.length+' из '+card.historyPage.total:'';
   }
-  for(const [i,b] of buttons.entries()){const on=s.draft.selected.includes(items[i][0]);b.className=on?'on':'';b.textContent=(on?'✓ ':'')+items[i][1];b.setAttribute('aria-pressed',String(on));b.disabled=disabled||(items[i][0]==='call_missed'&&s.channel!=='call');}
+  for(const [i,b] of buttons.entries()){const on=s.draft.selected.includes(items[i][0]);b.className=on?'on':'';b.textContent=(on?'✓ ':'')+items[i][1];b.setAttribute('aria-pressed',String(on));b.hidden=items[i][0]==='reply'&&snap?.capabilities?.structuredOutcomes!==1;b.disabled=disabled||(items[i][0]==='call_missed'&&s.channel!=='call');}
+  for(const k of Object.keys(tags))get('tags-'+k).hidden=snap?.capabilities?.structuredOutcomes!==1||!tagAllowed(k,s.draft.selected);
+  for(const [k,v,b] of tagButtons){const on=s.draft[k].includes(v);b.className=on?'on':'';b.setAttribute('aria-pressed',String(on));b.disabled=disabled||!tagAllowed(k,s.draft.selected);}
+  get('outcome-summary').textContent=s.draft.selected.length?'Выбрано результатов: '+s.draft.selected.length+(s.draft.selected.some(k=>k==='talked'||k==='reply')?' · касание учитывается один раз':' · без подтверждения общения касание не засчитывается в новой методике'):'Выберите то, что действительно произошло.';
   for(const key of ['channel-card','channel-outcome']){get(key).value=s.channel;get(key).disabled=disabled;}for(const k of Object.keys(channels)){const b=get('pick-'+k);b.className='small'+(s.channel===k?' on':'');b.setAttribute('aria-pressed',String(s.channel===k));b.disabled=disabled;}
   if(get('note').value!==s.draft.note)get('note').value=s.draft.note;get('stay').checked=s.draft.stay;
   get('note').readOnly=disabled;get('stay').disabled=get('reset').disabled=disabled;get('cancel').disabled=s.busy||!!s.pending;get('reset').hidden=!s.dirty;get('save').disabled=disabled||!s.channel||!s.draft.selected.length;
@@ -173,7 +181,7 @@ function mount(win){
     list.append(section);
   }
  }
- const catalogStages=[["all","Все этапы"],["due","Пора связаться"],["write","Нужно написать"],["waiting","Ждём ответа"],["replied","Есть ответ"],["interest","Есть интерес"],["feedback","Отзыв"],["objection","Сомнения"],["deferred","Не сейчас"],["result","Результат"],["blocked","Исключён"]];
+ const catalogStages=[["all","Все этапы"],["due","Пора связаться"],["write","Нужно написать"],["waiting","Ждём ответа"],["replied","Есть ответ"],["interest","Есть интерес"],["feedback","Отзыв"],["referral","Рекомендация"],["objection","Сомнения"],["deferred","Не сейчас"],["result","Результат"],["blocked","Исключён"]];
  function catalogParams(offset=0){return {query:get('client-search').value.trim(),scope:get('catalog-scope').value||'all',stage:get('catalog-stage').value||'all',offset};}
  function loadCatalog(offset=0){return handle(c.act('catalog',catalogParams(offset)));}
  function enterClients(focus=false){
@@ -192,7 +200,7 @@ function mount(win){
     get('catalog-prev').disabled=disabled||changed||!p?.hasPrevious;get('catalog-next').disabled=disabled||changed||!p?.hasNext;
     get('catalog-range').textContent=p&&p.total?(p.offset+1)+'–'+(p.offset+p.rows.length)+' из '+p.total:'0';
     if(p){
-      for(const [k,label] of catalogStages.filter(([k])=>k!=='all'&&k!=='due')){
+      for(const [k,label] of catalogStages.filter(([k])=>k!=='all'&&k!=='due'&&Object.prototype.hasOwnProperty.call(p.counts,k))){
         const b=doc.createElement('button');b.className='small stage-chip stage-'+k;b.textContent=label+' · '+p.counts[k];b.disabled=disabled||changed;b.setAttribute('aria-pressed',String(p.stage===k));b.addEventListener('click',()=>{get('catalog-stage').value=k;loadCatalog();});get('catalog-counts').append(b);
       }
       for(const x of p.rows){
@@ -232,6 +240,7 @@ function mount(win){
   }
  }
  items.forEach(([k,label])=>{const b=doc.createElement('button');b.type='button';b.textContent=label;b.addEventListener('click',()=>{c.select(k);effect(d=>d.selection());});buttons.push(b);get('choices').append(b);});
+ for(const [k,values] of Object.entries(tags))for(const [v,label] of Object.entries(values)){const b=doc.createElement('button');b.type='button';b.textContent=label;b.addEventListener('click',()=>c.tag(k,v));tagButtons.push([k,v,b]);get('tag-list-'+k).append(b);}
  c=createController(send,id,render);
  get('history-more').addEventListener('click',()=>handle(c.act('history')));for(const k of Object.keys(channels))get('pick-'+k).addEventListener('click',()=>c.setChannel(k));
  get('prepare').addEventListener('click',()=>handle(c.act('plan')));get('resume').addEventListener('click',()=>handle(c.act('resume')));

@@ -40,6 +40,25 @@ async function run(api){
  lost=false;await hc.retry();ck(JSON.stringify(log.at(-1))===frozenHistory&&hc.read().snapshot.card.history.length===2,'history appended once');
  ck(hc.read().channel==='wa'&&hc.read().view==='card'&&hc.read().snapshot.progress.count===0,'read preserves channel and progress');
  const hCount=log.length;await hc.act('history');ck(log.length===hCount,'no extra history request after last page');
+
+ const flow=[],scard={...card,canRecord:true,canSend:false,status:'waiting'},scap={structuredOutcomes:1};
+ let seq=0,fail=false,enabled=true;
+ const structured=api.createController(async q=>{flow.push(JSON.parse(JSON.stringify(q)));if(fail)throw Error('offline');return {ok:true,requestId:q.requestId,snapshot:{...snap(scard,0),capabilities:{structuredOutcomes:enabled?1:0}}}},()=>String(++seq).padStart(32,'0'),()=>{});
+ await structured.act('home');structured.navigate('card');structured.setChannel('tg');
+ await structured.act('sent');await structured.act('skip');ck(flow.length===1,'waiting cannot send or skip');
+ structured.navigate('outcomes');structured.tag('reasons','price');ck(!structured.read().draft.reasons.length,'ineligible reasons blocked');
+ structured.select('reply');structured.select('objection');structured.tag('reasons','price');structured.tag('needs','schedule');
+ ck(structured.read().draft.reasons[0]==='price'&&structured.read().draft.needs[0]==='schedule'&&flow.length===1,'tags local');
+ structured.select('objection');ck(!structured.read().draft.reasons.length&&structured.read().draft.needs.length===1,'prune only incompatible');
+ structured.setChannel('call');structured.select('call_missed');ck(!structured.read().draft.needs.length&&structured.read().draft.selected.join(',')==='call_missed','missed clears tags');
+ structured.setChannel('tg');structured.select('reply');structured.select('objection');structured.tag('reasons','schedule');structured.tag('needs','online');structured.edit('note','Synthetic');
+ structured.navigate('report');structured.navigate('outcomes');ck(structured.read().draft.reasons[0]==='schedule'&&structured.read().draft.note==='Synthetic','draft across tabs');
+ fail=true;await structured.act('outcome');const payload=JSON.stringify(flow.at(-1));structured.tag('needs','group');ck(structured.read().draft.needs.join(',')==='online'&&structured.read().pending,'frozen tags');
+ fail=false;await structured.retry();ck(JSON.stringify(flow.at(-1))===payload&&flow.at(-1).reasons[0]==='schedule'&&flow.at(-1).needs[0]==='online','single command exact retry');
+ ck(!structured.read().dirty&&!structured.read().draft.reasons.length,'cleared after success');
+ enabled=false;await structured.act('home');structured.navigate('outcomes');structured.select('reply');structured.select('objection');structured.tag('reasons','price');
+ ck(!structured.read().draft.selected.includes('reply')&&!structured.read().draft.reasons.length,'legacy capability guard');
+
  ck(api.toggle(['talked'],'talked').length===0,'deselect');
  return n;
 }
