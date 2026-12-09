@@ -1,6 +1,6 @@
 # CRM V1.2 — approved package
 
-26 tasks; GAS + Sheets + Pages; no production changes. Release 1.2.0-r3. Candidate does not imply live readiness.
+26 tasks; GAS + Sheets + Pages; no production changes. Release 1.2.0-r4. Candidate does not imply live readiness.
 
 | Task | Status | Scope |
 |---|---|---|
@@ -41,3 +41,6 @@ R2 synthetic UI regression: append 10, preserve list/scroll on return, reset aft
 R3 UX source audit: fixed redundant CTA when target reached and no work remains; lower nav already fixed, added role layout and moved toast above it; simplified chat defaults, context links contain no client data. Admin edits use existing config event, optimistic version and current admin check, same lock and receipt; owner role grants remain GAS-only. No production deploy. Real browser and Telegram validation pending.
 
 R3 additional controller regression: prevent switching from unsaved client result into administration, reject invalid settings locally, freeze lost-response config draft, exact retry, revoke admin access and reject unsafe hash routes. The source audit confirmed bottom nav was already fixed; adjusted role layout rather than moving it. No browser claim.
+
+
+R4 (ADM-01 extension / UX-05): shared optional reply guidance per 8 communication goals (includes all 5 existing follow-up goals); up to 3 variants of 400 characters per goal. TXT UTF-8 upload or paste with --- separator, explicit save, admin-only, existing config lock/version/replay. Shared latest library visible to already assigned owned nonterminal cards, separate from pinned recommended script/version; no outbound sends, no activity or script-use evidence. Staff can adapt locally and copy. Clearing a group intentionally removes variants; old versions preserved. No new storage or service. Browser and live GAS verification pending.

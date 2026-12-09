@@ -57,3 +57,5 @@ button.primary,button.on{background:var(--accent);color:var(--accent-text)}:focu
 
 /* R3: role-aware bottom bar and non-overlapping feedback. */
 #main-nav[data-admin=yes]{grid-template-columns:repeat(4,minmax(0,1fr))}#main-nav button span{max-width:100%;overflow-wrap:anywhere}#admin select{width:100%;min-height:48px;font:inherit;background:var(--secondary);color:var(--text);border:1px solid var(--control-line);border-radius:10px;padding:8px;margin:6px 0 12px}.admin-staff{white-space:pre-wrap;overflow-wrap:anywhere}.action-toast{bottom:calc(6rem + env(safe-area-inset-bottom,0px))}#release-status{font-size:.75rem}
+
+#help-box select,#admin-import{display:block;width:100%;min-width:0;font:inherit;min-height:44px;background:var(--secondary);color:var(--text);border:1px solid var(--control-line);border-radius:8px;padding:8px;margin:6px 0 12px}#help-box summary{min-height:44px}#help-box textarea{white-space:pre-wrap}#admin-import-box{padding:10px;border:1px solid var(--line);border-radius:8px;margin:8px 0}

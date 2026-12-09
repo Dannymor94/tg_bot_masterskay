@@ -5,7 +5,7 @@ function run(src){
  const api=new Function(src+'\nreturn {parse:webParse_,release:CRM_RELEASE_};')();
  const base={protocol:'crm-demo-v1',initData:'fixture',requestId:'a'.repeat(32),action:'home'};
  const ck=(x,m)=>{if(!x)throw Error(m);};
- ck(api.release==='1.2.0-r3','release');ck(api.parse(JSON.stringify(base)),'legacy clients');
+ ck(api.release==='1.2.0-r4','release');ck(api.parse(JSON.stringify(base)),'legacy clients');
  ck(api.parse(JSON.stringify({...base,release:api.release})),'matched');
  ck(!api.parse(JSON.stringify({...base,release:'wrong'})),'mismatch rejected');
  ck(!api.parse(JSON.stringify({...base,release:null})),'null rejected');

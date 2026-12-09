@@ -15,6 +15,10 @@
    if(r.receipt){const x=r.receipt;r.receipt={id:x.id,action:x.action,before:x.before,after:x.after,quota:x.quota,outcomes:x.outcomes,channel:x.channel||null};}
    return {protocol,release:CRM_RELEASE_,requestId:id,...r};
  }
+ // Fictional guidance only; seed through the same admin API.
+ for(const [field,value] of [['help_first','Здравствуйте, {name}! Как у Вас дела?\n---\n{name}, добрый день! Получается ли сейчас заниматься?'],['help_feedback','Спасибо, {name}, за Ваш ответ. Что было бы удобно изменить?'],['help_schedule','Подскажите, пожалуйста, в какое время Вам удобнее заниматься?']]){
+   const r=dispatch('101','admin_config',{version:state.cfg.version,field,value});if(!r.ok)throw Error('seed helper '+r.code);
+ }
  for(const [a,day,ch] of [['101','2026-11-25','wa'],['202','2026-11-26','tg'],['101','2026-12-04','tg'],['202','2026-12-05','max']]){
    const at=day+'T09:00:00.000Z',r=dispatch(a,'next',{},at),c=r.snapshot.card;
    const result=dispatch(a,'sent',{contactId:c.id,rev:c.rev,channel:ch},at);if(!result.ok)throw Error('seed send '+a+' '+ch+' '+result.code);
