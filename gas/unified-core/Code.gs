@@ -605,6 +605,33 @@ function adminMenu_(){
     [btn_('🔧 Диагностика','admin:diag')],[btn_('↩ К общению','home')]
   ]);
 }
+// Optional compact chat hub. Never launches a reply-keyboard Web App:
+ // signed initData is available from the inline web_app button and menu button.
+const CRM_PAGES_URL_='https://dannymor94.github.io/tg_bot_masterskay/';
+function chatCompactEnabled_(){
+ const p=PropertiesService.getScriptProperties();
+ return p.getProperty('CRM_WEB_DEMO_ENABLED')==='yes'&&p.getProperty('CRM_CHAT_HUB_ENABLED')==='yes';
+}
+function chatOpen_(){return {text:'Открыть CRM',web_app:{url:CRM_PAGES_URL_}};}
+function chatDueContacts_(s,a,now){
+ return mine_(s,a).filter(c=>c.status==='ready'||c.status==='waiting'&&c.due&&c.due<=now)
+  .sort((x,y)=>String(x.due||now).localeCompare(String(y.due||now))||x.id.localeCompare(y.id));
+}
+function chatHub_(s,a,now,reset){
+ const d=day_(now),q=chatDueContacts_(s,a,now).length,v=stats_(s,d,a);
+ const text='Мастерская · Сегодня\n'+progress_(s,a,d)+'\n\nПора связаться: '+q+' · Ответы: '+v.answers+
+  '\n'+(q?'Есть разговоры, к которым пора вернуться.':'Один разговор за раз.')+
+  '\n\nВ приложении — карточки, заметки и быстрый выбор результатов.';
+ const r=inline_(text,[[chatOpen_()],[btn_('Пора связаться · '+q,'chat:due'),btn_('Отчёт','report')],[btn_('Резервный режим','legacy')]]);
+ if(reset)r.resetKeyboard=true;
+ return r;
+}
+function chatDue_(s,a,now){
+ const list=chatDueContacts_(s,a,now),rows=list.slice(0,5).map(c=>[btn_(c.firstName+' · '+STAGES[stage_(s,c)].label,'o:'+c.id+':'+c.rev)]);
+ rows.push([chatOpen_()],[btn_('Назад','home')]);
+ return inline_('Пора связаться · '+list.length+'\n'+(list.length?'Выберите клиента для быстрого просмотра.'+(list.length>5?' Показаны первые 5.':''):'Пока нет запланированных разговоров.'),rows);
+}
+
 function plan_(s,event,now,staff,admins){
   const a=event.actor,d=day_(now),ops=[],raw=event.input,alias=event.kind==='message'?menuCommand_(raw):null,input=alias||raw,p=input.split(':');
   const admin=(admins||[]).includes(a);
@@ -836,7 +863,11 @@ function plan_(s,event,now,staff,admins){
     }else{clear();r=stale();}
   }else{
     clear();
-    if(input==='/start'||input==='home'||input==='/menu'){r=menu_('🌿 Мастерская\n'+progress_(s,a,d)+'\nСегодня — возможности для хорошего разговора.');r.resetKeyboard=input==='/start'||input==='/menu';}
+    if(input==='/start'||input==='home'||input==='/menu'){
+      if(event.compact===true)r=chatHub_(s,a,now,input==='/start'||input==='/menu');
+      else{r=menu_('🌿 Мастерская\n'+progress_(s,a,d)+'\nСегодня — возможности для хорошего разговора.');r.resetKeyboard=input==='/start'||input==='/menu';}
+    }else if(input==='/legacy'||input==='legacy'){r=menu_('Резервный режим CRM. Чтобы вернуться к главному экрану, отправьте /menu.');}
+    else if(input==='chat:due'&&event.compact===true)r=chatDue_(s,a,now);
     else if(input==='/ping')r=menu_('CRM-LITE GAS · связь работает');
     else if(input==='startday'){ensureDay();r=dayList_(s,a,d);}
     else if(event.kind==='callback'&&p[0]==='dp'){const off=Number(p[1]);ensureDay();r=Number.isInteger(off)&&off>=0&&off<roster_(s,a,d).ids.length?dayList_(s,a,d,off):dayList_(s,a,d);}
@@ -852,7 +883,7 @@ function plan_(s,event,now,staff,admins){
       r=(filter==='all'||filter==='due'||Object.prototype.hasOwnProperty.call(STAGES,filter))&&Number.isInteger(offset)&&offset>=0?
         list_(s,a,'',false,now,offset,filter):stale();
     }else if(input==='search'){pending({kind:'search'});r=prompt_('Введите ФИО, имя, номер телефона (от 3 цифр) или ID.');}
-    else if(input==='report')r=report_(s,d,staff);
+    else if(input==='report'){r=report_(s,d,staff);if(event.compact===true)r.markup.inline_keyboard.push([chatOpen_()],[btn_('Назад','home')]);}
     else if(input==='/admin'||input==='admin')r=adminMenu_();
     else if(input==='admin:scripts')r=settings_(s,true);
     else if(input==='admin:goals')r=settings_(s,false);
@@ -983,6 +1014,7 @@ function doPost(e){
     e.postData.contents.length>65536)return ack_();
   let u;try{u=JSON.parse(e.postData.contents);}catch(_){return ack_();}
   const event=parseCRM_(u,cfg.staff);if(!event)return ack_();
+  event.compact=chatCompactEnabled_();
   if(event.kind==='message'&&event.input==='/mini')return miniIssue_(cfg,event);
   const lock=LockService.getScriptLock();
   if(!lock.tryLock(5000))throw new Error('CRM busy');
