@@ -5,17 +5,24 @@ const API='https://script.google.com/macros/s/AKfycbxsNrbLKPw8nfgli-ZpqDexGPO7sc
 const protocol='crm-demo-v1';
 const channels={wa:'WhatsApp',tg:'Telegram',max:'MAX',call:'Звонок',other:'Другой'};
 const sizes=['compact','normal','large','xlarge'];
+const themes=['system','light','dark'];
+function themePref(storage){try{const x=storage.getItem('masterskaya-theme-v1');return themes.includes(x)?x:'system';}catch(_){return 'system';}}
+function visibleClients(plan,query,filter){
+ const words=String(query||'').trim().toLocaleLowerCase('ru').split(/\s+/).filter(Boolean);
+ return (plan||[]).filter(x=>(filter==='all'||filter==='done'&&x.done||filter==='open'&&!x.done)&&words.every(w=>String(x.name).toLocaleLowerCase('ru').includes(w)));
+}
+function tabFor(view,origin){return ['card','outcomes'].includes(view)?origin:view;}
 function fontSize(storage){try{const x=storage.getItem('masterskaya-font-v1');return sizes.includes(x)?x:'normal';}catch(_){return 'normal';}}
 function nextFont(size){return sizes[(sizes.indexOf(size)+1)%sizes.length];}
 const items=[['talked','Разговор состоялся'],['call_missed','Нет ответа'],['interest','Есть интерес'],['booked','Запись оформлена'],['feedback','Получен отзыв'],['objection','Сомнения'],['not_now','Не сейчас'],['referral','Рекомендация']];
 function toggle(a,k){if(a.includes(k))return a.filter(x=>x!==k);if(k==='call_missed')return [k];return a.filter(x=>x!=='call_missed'&&!(k==='booked'&&x==='not_now')&&!(k==='not_now'&&x==='booked')).concat(k);}
 function createController(send,id,notify){
- let snapshot=null,pending=null,busy=false,view='home',draft={selected:[],note:'',stay:false},stale=false,channel='';
+ let snapshot=null,pending=null,busy=false,view='home',draft={selected:[],note:'',stay:false},stale=false,channel='',origin='home';
  const dirty=()=>!!(draft.selected.length||draft.note||draft.stay);
- const read=()=>({snapshot,pending,busy,view,draft,stale,channel,dirty:dirty()});
+ const read=()=>({snapshot,pending,busy,view,draft,stale,channel,origin,dirty:dirty()});
  const changed=()=>notify(read());
  const clear=()=>{draft={selected:[],note:'',stay:false};};
- function navigate(v){if(busy||pending||!['home','card','outcomes','report'].includes(v))return;if((v==='card'||v==='outcomes')&&!snapshot?.card)return;view=v;changed();}
+ function navigate(v){if(busy||pending||!['home','clients','card','outcomes','report'].includes(v))return;if((v==='card'||v==='outcomes')&&!snapshot?.card)return;if(v==='card'&&['home','clients'].includes(view))origin=view;view=v;changed();}
  function select(k){if(busy||pending||stale||view!=='outcomes'||!items.some(x=>x[0]===k)||(k==='call_missed'&&channel!=='call'))return;draft={...draft,selected:toggle(draft.selected,k)};changed();}
  function edit(k,v){if(busy||pending||stale||view!=='outcomes')return;if(k==='note'&&typeof v==='string'&&v.length<=240)draft={...draft,note:v};if(k==='stay'&&typeof v==='boolean')draft={...draft,stay:v};changed();}
  function setChannel(v){if(busy||pending||stale||!['card','outcomes'].includes(view)||!Object.prototype.hasOwnProperty.call(channels,v)&&v!=='')return;channel=v;if(v!=='call')draft={...draft,selected:draft.selected.filter(k=>k!=='call_missed')};changed();}
@@ -36,7 +43,8 @@ function createController(send,id,notify){
    }
    if(!r.snapshot||r.snapshot.mode!=='DEMO'||!r.snapshot.progress)throw Error('snapshot');
    snapshot=r.snapshot;pending=null;stale=false;channel='';
-   if(['home','plan'].includes(operation.action)){view='home';clear();}
+   if(['home','plan'].includes(operation.action)){origin='home';view='home';clear();}
+   else if(operation.action==='open'){if(['home','clients'].includes(view))origin=view;view=snapshot.card?'card':origin;clear();}
    else {view=snapshot.card?'card':'home';clear();}
    return r;
   }catch(_){return {ok:false,code:'UNKNOWN'};}
@@ -56,11 +64,14 @@ function createController(send,id,notify){
   if(action==='skip')return execute({action,contactId:c.id,rev:c.rev});
   return null;
  }
- return {read,navigate,select,edit,setChannel,act,retry,back(){if(!busy&&!pending){view='card';changed();}},reset(){if(!busy&&!pending&&!stale){clear();changed();}}};
+ return {read,navigate,select,edit,setChannel,act,retry,back(){if(!busy&&!pending){view='card';changed();}},backToList(){if(!busy&&!pending){view=origin;changed();}},reset(){if(!busy&&!pending&&!stale){clear();changed();}}};
 }
 function mount(win){
  const doc=win.document,get=x=>doc.getElementById(x),tg=win.Telegram?.WebApp,initData=tg?.initData||'';
  const status=get('status'),buttons=[];
+ let theme='system',query='',filter='all',lastView=null;try{theme=themePref(win.localStorage);}catch(_){}
+ function showTheme(){doc.documentElement.dataset.theme=theme;get('theme').value=theme;}
+ showTheme();get('theme').addEventListener('change',()=>{const v=get('theme').value;if(!themes.includes(v))return;theme=v;try{win.localStorage.setItem('masterskaya-theme-v1',theme);}catch(_){}showTheme();});
  let size='normal';try{size=fontSize(win.localStorage);}catch(_){}
  function showFont(){doc.documentElement.dataset.font=size;const names={compact:'Компактный',normal:'Обычный',large:'Крупный',xlarge:'Очень крупный'};get('font').textContent='Аа · '+names[size];get('font').setAttribute('aria-label','Размер текста: '+names[size]+'. Нажмите для изменения');}
  showFont();get('font').addEventListener('click',()=>{size=nextFont(size);try{win.localStorage.setItem('masterskaya-font-v1',size);}catch(_){}showFont();});
@@ -78,18 +89,26 @@ function mount(win){
  const id=()=>Array.from(win.crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,'0')).join('');
  function render(s){
   const snap=s.snapshot,card=snap?.card,disabled=s.busy||!!s.pending||s.stale;
-  for(const name of ['home','card','outcomes','report'])get(name).hidden=s.view!==name;
-  get('delight').hidden=!snap;
-  get('nav-home').className=s.view==='home'?'active':'';get('nav-report').className=s.view==='report'?'active':'';
-  get('nav-home').disabled=get('nav-report').disabled=s.busy||!!s.pending;
+  for(const name of ['home','clients','card','outcomes','report'])get(name).hidden=s.view!==name;
+  get('delight').hidden=!snap||s.view!=='home';
+  get('compact-progress').hidden=!snap||!['card','outcomes'].includes(s.view);
+  get('draft-banner').hidden=!s.dirty||s.view==='outcomes';get('return-draft').disabled=s.busy||!!s.pending;
+  const tab=tabFor(s.view,s.origin);
+  for(const name of ['home','clients','report']){const b=get('nav-'+name);b.className=tab===name?'active':'';b.setAttribute('aria-current',tab===name?'page':'false');b.disabled=s.busy||!!s.pending||!snap;}
+  get('quick-search').disabled=s.busy||!!s.pending||!snap;get('card-back').disabled=s.busy||!!s.pending;
+  if(lastView!==s.view){lastView=s.view;try{win.scrollTo(0,0);}catch(_){}}
+  
   get('start').disabled=disabled||!snap||(s.dirty&&!card);get('start').textContent=card?'Продолжить общение':'Начать общение';
   get('retry').hidden=s.busy||!s.pending;get('refresh').hidden=!s.stale||s.busy||!!s.pending;get('refresh').textContent=s.dirty?'Обновить и сбросить черновик':'Обновить карточку';
   get('undo').hidden=!snap?.undoKey;get('undo').disabled=disabled||s.dirty;
   if(snap){
-   effect(d=>d.show(snap.progress.count,snap.progress.quota));get('goal').textContent=snap.goal;get('due').textContent='Пора связаться: '+snap.due+(snap.paused?' · Новые клиенты на паузе':'');
+   effect(d=>d.show(snap.progress.count,snap.progress.quota));
+   get('compact-count').textContent=snap.progress.count+' / '+snap.progress.quota;get('compact-bar').max=snap.progress.quota;get('compact-bar').value=Math.min(snap.progress.count,snap.progress.quota);
+   get('report-basis').textContent=snap.progress.basis==='confirmed'?'Подтверждённые касания. '+(snap.progress.legacyActivityRows?'Часть старых отметок не входит в подтверждённый счёт.':''):'Прежняя методика учёта. Не сравнивайте напрямую с новой аналитикой.';get('goal').textContent=snap.goal;get('due').textContent='Пора связаться: '+snap.due+(snap.paused?' · Новые клиенты на паузе':'');
    get('prepare').hidden=!!snap.planCreated;get('prepare').disabled=disabled||s.dirty;
    const plan=snap.plan||[];get('plan-count').textContent=plan.length?plan.filter(x=>x.done).length+' из '+plan.length:'';
    get('day-plan').replaceChildren();for(const x of plan){const b=doc.createElement('button'),a=doc.createElement('span'),z=doc.createElement('small');b.className='plan-row'+(x.done?' done':'')+(x.status==='claimed'?' current':'');a.textContent=(x.done?'✓ ':x.status==='claimed'?'• ':'')+x.name;z.textContent=(x.done?'Касание отмечено · ':x.status==='claimed'?'В работе · ':'')+x.stage+(x.due?' · '+String(x.due).slice(0,10):'');b.append(a,z);b.disabled=disabled||s.dirty||!x.canOpen;b.addEventListener('click',()=>handle(c.act('open',x)));get('day-plan').append(b);}
+   renderClients(s);
    get('plan-empty').textContent=plan.length?'':snap.planCreated?'Нет доступных клиентов.':'Сформируйте список, чтобы увидеть всех клиентов на сегодня.';
    get('channel-metrics').replaceChildren();for(const [k,label] of [...Object.entries(channels),['unknown','Не указан']]){const r=doc.createElement('div'),l=doc.createElement('span'),v=doc.createElement('strong');r.className='metric';l.textContent=label;v.textContent=String(snap.report.channels?.[k]??0);r.append(l,v);get('channel-metrics').append(r);}
    get('metrics').replaceChildren();for(const [k,label] of [['sent','Первичные касания'],['follow','Продолжения'],['answers','Ответы'],['interest','Есть интерес'],['feedback','Отзывы'],['booked','Записи'],['missed','Нет ответа на звонок']]){const r=doc.createElement('div'),l=doc.createElement('span'),v=doc.createElement('strong');r.className='metric';l.textContent=label;v.textContent=String(snap.report[k]);r.append(l,v);get('metrics').append(r);}
@@ -107,12 +126,24 @@ function mount(win){
   get('save').textContent=s.busy?'Сохраняем…':'Подтвердить';
   try{if(s.pending||s.dirty)tg?.enableClosingConfirmation?.();else tg?.disableClosingConfirmation?.();}catch(_){}
  }
+ function renderClients(s){
+  const list=get('client-list');list.replaceChildren();
+  const matches=visibleClients(s.snapshot?.plan,query,filter);
+  for(const x of matches){
+    const b=doc.createElement('button'),name=doc.createElement('span'),stage=doc.createElement('small');
+    b.className='plan-row'+(x.done?' done':'');name.textContent=x.name;stage.textContent=(x.done?'Выполнено · ':'')+x.stage;
+    b.append(name,stage);b.disabled=s.busy||!!s.pending||s.stale||s.dirty||!x.canOpen;
+    b.addEventListener('click',()=>handle(c.act('open',x)));list.append(b);
+  }
+  for(const k of ['all','open','done']){const b=get('filter-'+k);b.className='small'+(filter===k?' on':'');b.setAttribute('aria-pressed',String(filter===k));}
+  get('client-empty').textContent=matches.length?'':s.snapshot?.plan?.length?'Нет совпадений. Измените поиск или фильтр.':'Сформируйте план в разделе «Сегодня».';
+ }
  async function handle(p){
   if(!p)return;notice('Выполняем…');const r=await p;if(!r)return;
   if(r.ok){
    const receipt=r.receipt;
-   if(receipt&& !['next','plan','resume'].includes(receipt.action)){
-    if(!r.replayed&&receipt.action!=='skip')effect(d=>d.confirmed({confirmed:true,eventId:receipt.id,before:receipt.before,after:receipt.after,quota:receipt.quota,outcomes:receipt.outcomes,undo:receipt.action==='undo'}));
+   if(receipt&& !['next','plan','resume','schedule'].includes(receipt.action)){
+    if(!r.replayed&&receipt.action!=='skip'&&r.snapshot.progress.basis==='confirmed')effect(d=>d.confirmed({confirmed:true,eventId:receipt.id,before:receipt.before,after:receipt.after,quota:receipt.quota,outcomes:receipt.outcomes,undo:receipt.action==='undo'}));
     notice(receipt.action==='undo'?'Отметка отменена':receipt.action==='skip'?'Отложено до завтра':'Результат сохранён'+(receipt.channel?' · '+channels[receipt.channel]:''),'good');
    }else notice(r.snapshot.card?'Готово':'Можно начать общение','good');
   }else{
@@ -128,12 +159,16 @@ function mount(win){
  get('next').addEventListener('click',()=>handle(c.act('next')));get('sent').addEventListener('click',()=>handle(c.act('sent')));get('skip').addEventListener('click',()=>handle(c.act('skip')));get('outcome').addEventListener('click',()=>c.navigate('outcomes'));
  get('note').addEventListener('input',()=>c.edit('note',get('note').value));get('stay').addEventListener('change',()=>c.edit('stay',get('stay').checked));get('save').addEventListener('click',()=>handle(c.act('outcome')));get('cancel').addEventListener('click',()=>c.back());get('reset').addEventListener('click',()=>c.reset());
  get('retry').addEventListener('click',()=>handle(c.retry()));get('refresh').addEventListener('click',()=>handle(c.act('home')));get('undo').addEventListener('click',()=>handle(c.act('undo')));
- get('nav-home').addEventListener('click',()=>c.navigate('home'));get('nav-report').addEventListener('click',()=>c.navigate('report'));
+ get('nav-home').addEventListener('click',()=>c.navigate('home'));get('nav-clients').addEventListener('click',()=>c.navigate('clients'));get('nav-report').addEventListener('click',()=>c.navigate('report'));
+ get('quick-search').addEventListener('click',()=>{c.navigate('clients');if(c.read().view==='clients')get('client-search').focus();});
+ get('client-search').addEventListener('input',()=>{query=get('client-search').value;renderClients(c.read());});
+ for(const k of ['all','open','done'])get('filter-'+k).addEventListener('click',()=>{filter=k;renderClients(c.read());});
+ get('return-draft').addEventListener('click',()=>c.navigate('outcomes'));get('card-back').addEventListener('click',()=>c.backToList());
  for(const [button,key] of [['copy-name','name'],['copy-phone','phone'],['copy-script','script']])get(button).addEventListener('click',async()=>{const value=c.read().snapshot?.card?.[key];if(!value)return;try{await win.navigator.clipboard.writeText(value);notice('Скопировано','good');}catch(_){notice('Копирование недоступно. Выделите текст вручную.');}});
  try{tg?.ready();tg?.expand();}catch(_){}
  render(c.read());
  if(initData)handle(c.act('home'));else notice('Откройте CRM через кнопку Telegram.','bad');
  return c;
 }
-return {toggle,createController,mount,fontSize,nextFont};
+return {toggle,createController,mount,fontSize,nextFont,themePref,visibleClients,tabFor};
 });
