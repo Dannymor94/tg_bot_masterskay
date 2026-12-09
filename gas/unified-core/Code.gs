@@ -689,11 +689,11 @@ const STAGES={
   result:{label:'Результат',icon:'✅',rank:5},
   blocked:{label:'Исключён',icon:'⛔',rank:6}
 };
-function stage_(s,c){
+function stage_(s,c,index){
   if(['optout','invalid'].includes(c.status))return 'blocked';
   if(c.status==='closed')return 'result';
   if(c.phase==='first')return 'write';
-  const recent=s.activities.slice().reverse().find(x=>x.id===c.id&&
+  const recent=index?index.get(c.id):s.activities.slice().reverse().find(x=>x.id===c.id&&
     ['reply','interest','feedback','objection','referral','talked','booked','not_now'].includes(x.kind));
   if(recent)return {reply:'replied',interest:'interest',feedback:'feedback',
     objection:'objection',referral:'result',talked:'replied',booked:'result',not_now:'deferred'}[recent.kind];
@@ -1221,6 +1221,16 @@ function plan_(s,event,now,staff,admins){
       if(!c||!['claimed','ready','waiting','queued'].includes(c.status))code='STALE';
       else if(!due||!followGoal_(w.goal))code='REQUEST';
       else{clear();r=scheduleFollow(c,due,w.goal);}
+    }
+    else if(w.action==='take'){
+      const c=s.contacts[w.contactId];
+      if(!c||c.rev!==w.rev||c.owner||c.status!=='new'||isPaused(c))code='STALE';
+      else{
+        clear();const active=current();
+        if(active)patch(active,{status:active.phase==='first'?'queued':'ready',due:active.phase==='first'?'':now});
+        // Reserve explicitly chosen client before day formation to avoid claiming an extra free seed.
+        patch(c,{owner:a,status:'queued',version:s.cfg.version,due:''});extendPlan(c);r=claim(c);
+      }
     }
     else if(w.action==='resume'){
       const c=own(w.contactId,w.rev);
@@ -1794,7 +1804,7 @@ function webParse_(raw){
  if(!v||typeof v!=='object'||Array.isArray(v)||v.protocol!==WEB_PROTOCOL_||
    typeof v.initData!=='string'||!v.initData||v.initData.length>8192||
    typeof v.requestId!=='string'||!/^[a-f0-9]{32}$/.test(v.requestId))return null;
- const fields={home:[],next:[],plan:[],open:['contactId','rev'],resume:['contactId','rev'],schedule:['contactId','rev','dueDay','goal'],sent:['contactId','rev','channel'],skip:['contactId','rev'],
+ const fields={home:[],next:[],plan:[],catalog:['query','scope','stage','offset'],take:['contactId','rev'],open:['contactId','rev'],resume:['contactId','rev'],schedule:['contactId','rev','dueDay','goal'],sent:['contactId','rev','channel'],skip:['contactId','rev'],
    outcome:['contactId','rev','selected','note','stay','channel'],undo:['undoKey']};
  if(typeof v.action!=='string'||!Object.prototype.hasOwnProperty.call(fields,v.action))return null;
  const extras=v.action==='outcome'?['reasons','needs'].filter(k=>Object.prototype.hasOwnProperty.call(v,k)):[];
@@ -1804,6 +1814,7 @@ function webParse_(raw){
  if(v.action==='undo'&&(typeof v.undoKey!=='string'||!/^[1-9]\d{0,15}:demo-\d{2,6}:\d+$/.test(v.undoKey)))return null;
  if(['sent','outcome'].includes(v.action)&&(typeof v.channel!=='string'||!Object.prototype.hasOwnProperty.call(CHANNELS,v.channel)))return null;
  if(v.action==='sent'&&v.channel==='call')return null;
+ if(v.action==='catalog'&&!catalogQuery_(v))return null;
  if(v.action==='schedule'&&(!followDay_(v.dueDay)||!followGoal_(v.goal)))return null;
  if(v.action==='outcome'){
    if(!Array.isArray(v.selected)||!v.selected.length||v.selected.length>8||new Set(v.selected).size!==v.selected.length||
@@ -1848,6 +1859,41 @@ function dayWorkspace_(s,a,now){
   groups:summary,activeId:rows.find(r=>r.group==='active')?.id||null,rows:rows.filter(r=>shown.has(r.id)),hiddenOffPlan:Math.max(0,extra.length-100)};
 }
 
+// UX-03: current relationship-stage distribution, not historical conversion.
+const CATALOG_PAGE_=20;
+const CATALOG_SCOPES_=['all','mine','available'];
+function catalogScope_(c,a){return c.owner===a||(!c.owner&&c.status==='new');}
+function catalogQuery_(w){
+ return typeof w.query==='string'&&w.query.length<=80&&w.query.trim()===w.query&&
+   !/[\u0000-\u001f\u007f]/.test(w.query)&&CATALOG_SCOPES_.includes(w.scope)&&
+   (['all','due'].includes(w.stage)||Object.prototype.hasOwnProperty.call(STAGES,w.stage))&&
+   Number.isSafeInteger(w.offset)&&w.offset>=0&&w.offset<=10000&&w.offset%CATALOG_PAGE_===0;
+}
+function clientCatalog_(s,a,now,w){
+ require_(catalogQuery_(w),'Invalid catalog query');
+ const d=day_(now),recent=new Map();
+ for(const r of s.activities)if(['reply','interest','feedback','objection','referral','talked','booked','not_now'].includes(r.kind))recent.set(r.id,r);
+ const all=Object.values(s.contacts).filter(c=>catalogScope_(c,a)&&
+   (w.scope==='all'||w.scope==='mine'&&c.owner===a||w.scope==='available'&&!c.owner)&&matches_(c,w.query));
+ const counts=Object.fromEntries(['all','due',...Object.keys(STAGES)].map(k=>[k,0])),rows=[];
+ for(const c of all){
+   const stage=stage_(s,c,recent),own=c.owner===a,blocked=['invalid','optout'].includes(c.status),closed=c.status==='closed';
+   const due=s.followups[c.id]?.due||c.due||'',dueDay=due?day_(due):'';
+   const paused=s.cfg.paused&&c.phase==='first';
+   const isDue=own&&!blocked&&!closed&&!paused&&(dueDay?dueDay<=d:c.status==='ready');
+   counts.all++;counts[stage]++;if(isDue)counts.due++;
+   if(w.stage!=='all'&&(w.stage==='due'?!isDue:stage!==w.stage))continue;
+   rows.push({id:c.id,rev:c.rev,name:c.fullName,stage:STAGES[stage].label,stageKey:stage,status:c.status,
+     scope:own?'mine':'available',dueDay:own?dueDay:'',isDue,paused,
+     canOpen:own&&!blocked,canTake:!own&&!paused&&c.status==='new'&&!c.owner});
+ }
+ rows.sort((x,y)=>Number(y.isDue)-Number(x.isDue)||STAGES[x.stageKey].rank-STAGES[y.stageKey].rank||
+   x.name.localeCompare(y.name,'ru')||x.id.localeCompare(y.id));
+ const offset=Math.min(w.offset,Math.max(0,Math.floor((rows.length-1)/CATALOG_PAGE_)*CATALOG_PAGE_));
+ return {schema:1,query:w.query,scope:w.scope,stage:w.stage,offset,pageSize:CATALOG_PAGE_,total:rows.length,
+   counts,rows:rows.slice(offset,offset+CATALOG_PAGE_),hasPrevious:offset>0,hasNext:offset+CATALOG_PAGE_<rows.length};
+}
+
 function webSnapshot_(s,a,now,cardId){
  const d=day_(now),p=roster_(s,a,d),mine=mine_(s,a),active=mine.find(c=>c.status==='claimed'),v=stats_(s,d,a);
  const c=cardId?s.contacts[cardId]:active;
@@ -1861,7 +1907,7 @@ function webSnapshot_(s,a,now,cardId){
        .map(x=>({day:x.day,label:ACTION[x.kind]||x.kind,note:x.note||'',channel:x.actualChannel?CHANNELS[x.actualChannel]||'Не указан':''}))};
  }
  const u=s.undo[a],uc=u&&s.contacts[u.id];
- return {mode:'DEMO',day:d,goal:s.cfg.goal,paused:s.cfg.paused,
+ return {mode:'DEMO',day:d,goal:s.cfg.goal,paused:s.cfg.paused,capabilities:{catalog:1},
    progress:{count:touched_(s,a,d).size,quota:p?p.quota:s.cfg.quota,basis:creditQuality_(s,a,d).basis,legacyActivityRows:creditQuality_(s,a,d).legacyActivityRows,planCreated:!!p,
      creditedSlots:p?Math.min(p.quota,touched_(s,a,d).size):null,
      quotaRate:p&&creditPlan_(s,a,d)&&!creditQuality_(s,a,d).legacyActivityRows?Math.min(p.quota,touched_(s,a,d).size)/p.quota:null},
@@ -1883,6 +1929,7 @@ function webPlan_(loaded,a,request,now,staff,admins,digest,analyticsEnabled=fals
  }
  if((w.reasons?.length||w.needs?.length||w.action==='schedule')&&analyticsEnabled!==true)return {ok:false,code:'DISABLED'};
  if(w.action==='home')return {ok:true,snapshot:webSnapshot_(s,a,now,null)};
+ if(w.action==='catalog')return {ok:true,snapshot:webSnapshot_(s,a,now,null),catalog:clientCatalog_(s,a,now,w)};
  if(w.action==='open'){
    const c=s.contacts[w.contactId];if(!c||c.owner!==a||c.rev!==w.rev||['optout','invalid'].includes(c.status))return {ok:false,code:'STALE'};
    return {ok:true,snapshot:webSnapshot_(s,a,now,c.id)};
