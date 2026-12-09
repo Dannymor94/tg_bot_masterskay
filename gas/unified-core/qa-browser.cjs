@@ -21,8 +21,9 @@ const makeState=()=>{
 async function main(){
  const allowed={'/index.html':'text/html','/style.css':'text/css','/workspace.js':'application/javascript','/delight.js':'application/javascript'};
  const server=http.createServer((req,res)=>{
-   const type=allowed[req.url];if(!type){res.writeHead(404);res.end();return;}
-   res.writeHead(200,{'Content-Type':type+'; charset=utf-8'});res.end(fs.readFileSync(path.join(__dirname,'pages',req.url.slice(1))));
+   const pathname=new URL(req.url,'http://127.0.0.1').pathname;
+   const type=allowed[pathname];if(!type){res.writeHead(404);res.end();return;}
+   res.writeHead(200,{'Content-Type':type+'; charset=utf-8'});res.end(fs.readFileSync(path.join(__dirname,'pages',pathname.slice(1))));
  });
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
  const origin='http://127.0.0.1:'+server.address().port;
