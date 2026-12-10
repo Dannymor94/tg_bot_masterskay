@@ -16,6 +16,7 @@ function dayRows(snap){return snap?.dayWorkspace?.schema===1?snap.dayWorkspace.r
 function daySections(snap){const rows=dayRows(snap);return dayGroups.map(([key,label])=>({key,label,rows:rows.filter(r=>r.group===key)})).filter(g=>g.rows.length);}
 function continueTarget(snap){
  if(!snap?.dayWorkspace)return snap?.card?{kind:'card'}:{kind:'next'};
+ if(snap.capabilities?.internalWork===1&&(!snap.planCreated||snap.plan.length<snap.progress.quota&&snap.extra?.available>0&&!snap.paused))return {kind:'next'};
  const id=snap.dayWorkspace.activeId;
  if(!id)return {kind:'next'};
  if(snap.card?.id===id)return {kind:'card'};
@@ -326,7 +327,7 @@ function mount(win){
   for(const name of ['home','clients','report','admin']){const b=get('nav-'+name);b.className=tab===name?'active':'';b.setAttribute('aria-current',tab===name?'page':'false');b.disabled=s.busy||!!s.pending||!snap||!!s.workNote||!!s.adminDraft&&name!=='admin'||name==='admin'&&s.dirty&&!s.adminDraft;}
   get('quick-search').disabled=s.busy||!!s.pending||!snap||!!s.adminDraft;get('card-back').disabled=s.busy||!!s.pending||!!s.workNote;
   
-  const target=continueTarget(snap);get('start').hidden=!s.dirty&&workFinished(snap);get('start').disabled=disabled||!snap||(s.dirty&&!card);get('goal-complete').hidden=!workFinished(snap);get('start').textContent=s.dirty?(s.schedule?'Продолжить планирование':'Продолжить отметку'):target.kind==='next'?(snap?.planCreated?'Следующий клиент':'Начать общение'):'Продолжить общение';
+  const target=continueTarget(snap);get('start').hidden=!s.dirty&&workFinished(snap);get('start').disabled=disabled||!snap||(s.dirty&&!card);get('goal-complete').hidden=!workFinished(snap);get('start').textContent=s.dirty?(s.workNote?'Продолжить заметку':s.schedule?'Продолжить планирование':'Продолжить отметку'):target.kind==='next'?(snap?.planCreated?'Следующий клиент':snap?.capabilities?.internalWork===1?'Начать работу':'Начать общение'):snap?.card?.communicationUnverified?'Продолжить работу':'Продолжить общение';
   get('retry').hidden=s.busy||!s.pending;get('refresh').hidden=!s.stale||s.busy||!!s.pending;get('refresh').textContent=s.dirty?'Обновить и сбросить черновик':'Обновить карточку';
   get('sync-home').disabled=!safeRefresh(s);get('release-status').textContent=s.stale?'Требуется обновление':snap?'Версия интерфейса и API совпадает':'Ожидаем подключение API';
   get('undo').hidden=!snap?.undoKey;get('undo').disabled=disabled||s.dirty;
@@ -342,7 +343,7 @@ function mount(win){
    get('metrics').replaceChildren();for(const [k,label] of [['sent','Первичные касания'],['follow','Продолжения'],['answers','Ответы'],['interest','Есть интерес'],['feedback','Отзывы'],['booked','Записи'],['missed','Нет ответа на звонок']]){const r=doc.createElement('div'),l=doc.createElement('span'),v=doc.createElement('strong');r.className='metric';l.textContent=label;v.textContent=String(snap.report[k]);r.append(l,v);get('metrics').append(r);}
   }
   renderPeriodReport(s);renderAdmin(s);renderHelp(s);
-  get('schedule-open').hidden=!card?.canSchedule||snap?.capabilities?.scheduling!==1;get('schedule-open').disabled=disabled||s.dirty;get('schedule-open').textContent=card?.nextDueDay?'Изменить срок / цель':'Назначить следующее общение';
+  get('schedule-open').hidden=!card?.canSchedule||snap?.capabilities?.scheduling!==1;get('schedule-open').disabled=disabled||s.dirty;get('schedule-open').textContent=card?.nextDueDay?'Изменить срок / цель':card?.communicationUnverified?'Назначить задачу':'Назначить следующее общение';
   if(card){
    get('card-next').textContent=card.nextDueDay?[card.nextGoal||'Следующее общение',card.nextDueDay.split('-').reverse().join('.')].join(' · '):'';get('card-note').textContent=card.lastNote||'';get('card-visit').textContent=visitLabel(card);get('card-context').hidden=!card.nextDueDay&&!card.lastNote&&!visitLabel(card);get('script-version').textContent=card.scriptVersion?'Версия '+card.scriptVersion:'';
    get('name').textContent=card.name;get('phone').textContent=card.phone;get('stage').textContent=card.stage;get('script').textContent=card.script;get('outcome-name').textContent=card.name;
@@ -414,7 +415,7 @@ function mount(win){
   for(const n of [1,5,10])get('extra-'+n).disabled=!extra||!snap.extra?.available||s.busy||!!s.pending||s.dirty||s.stale;
   get('day-date').textContent=snap.day?snap.day.split('-').reverse().join('.')+' · МСК':'';
   get('plan-count').textContent=snap.planCreated?(w?.planDone??plan.filter(r=>r.done).length)+' из '+(w?.planSize??plan.length)+' в списке':'План не сформирован';
-  get('day-basis').textContent=snap.progress.basis==='confirmed'?'Подтверждённые касания'+(snap.progress.legacyActivityRows?' · часть старых отметок не учтена':''):'Прежняя методика учёта';
+  get('day-basis').textContent=(snap.progress.basis==='confirmed'?'Подтверждённые касания'+(snap.progress.legacyActivityRows?' · часть старых отметок не учтена':''):snap.planCreated||snap.progress.legacyActivityRows?'Прежняя методика учёта':'План ещё не сформирован')+(w?.internalOnly?' · Внутренних задач без подтверждённого основания исходящей связи: '+w.internalOnly:'');
   get('day-summary').replaceChildren();
   if(w?.schema===1)for(const [k,label] of [['overdue','Просрочено'],['today','Вернуться сегодня'],['remaining','Предстоит']]){
     const cell=doc.createElement('div'),num=doc.createElement('strong'),caption=doc.createElement('small');num.textContent=String(w.groups[k]);caption.textContent=label;cell.append(num,caption);get('day-summary').append(cell);
