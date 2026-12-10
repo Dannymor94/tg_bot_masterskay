@@ -32,6 +32,12 @@ function run(src,ui){
  const x=a.web({state:short},'101',req('plan'),now,['101'],['101'],'a'.repeat(64),true,true);ck(x.ok&&x.snapshot.plan.length===10&&x.snapshot.progress.basis==='confirmed','refill same-day empty plan');
  const old=a.init(settings,rows,scripts);a.apply(old,{type:'plan',key:'101:2026-12-10',plan:{quota:10,ids:[]}});ck(a.progress(old,'101','2026-12-10').includes('Прежняя методика'),'historical legacy retained');
  const paused=a.init(settings,rows,scripts);paused.cfg.paused=true;const pp=a.web({state:paused},'101',req('plan'),now,['101'],['101'],'a'.repeat(64),true,true);ck(pp.snapshot.plan.length===0,'paused plan stays empty');
+ const skipState=a.init(settings,rows.slice(0,40),scripts);const skipGo=(action,fields={})=>a.web({state:skipState},'101',req(action,fields),now,['101'],['101'],'b'.repeat(64),true,true);let step=skipGo('next');let count=0;while(step.snapshot.card&&count<15){const c=step.snapshot.card;step=skipGo('skip',{contactId:c.id,rev:c.rev});ck(step.ok,'skip accepted');count++;}
+ ck(count===10&&step.snapshot.plan.length===10&&step.snapshot.progress.count===0&&step.snapshot.dayWorkspace.internalAutoLimitReached===true,'internal replacements bounded at daily quota');
+ ck(m.exports.internalLimit(step.snapshot),'UI stops automatic next when internal plan exhausted');
+ ck(m.exports.transportResponse({protocol:'crm-demo-v1',release:'1.2.0-r7',ok:false,code:'REQUEST',requestId:null},{requestId:'a'}).code==='VERSION','old strict parser response classified as VERSION');
+ ck(m.exports.transportResponse({protocol:'crm-demo-v1',release:'1.2.0-r7',ok:true,requestId:'a',build:'1.2.0-r7.4.1',snapshot:{mode:'PILOT'}},{requestId:'a'}).code==='VERSION','live build mismatch');
+ ck(m.exports.transportResponse({protocol:'crm-demo-v1',release:'1.2.0-r7',ok:true,requestId:'a',build:'1.2.0-r7.4.2',snapshot:{mode:'PILOT'}},{requestId:'a'}).ok,'exact live build accepted');
  return passed;
 }
 if(require.main===module)console.log(JSON.stringify({passed:run(src,ui)}));module.exports=run;
