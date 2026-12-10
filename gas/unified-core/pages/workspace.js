@@ -295,7 +295,7 @@ function mount(win){
  const id=()=>Array.from(win.crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,'0')).join('');
  function renderSessionStatus(){const el=get('session-status'),v=sessionNotice(sessionExpires),warning=sessionExpires>0&&sessionExpires-Math.floor(Date.now()/1000)<=900;get('session-detail').textContent=v;if(el.textContent!==(warning?v:''))el.textContent=warning?v:'';}
  function render(s){
-  const switched=lastView!==s.view;if(switched){if(lastView==='home'||lastView==='clients')scrollPositions[lastView]=win.scrollY||0;lastView=s.view;}
+  const switched=lastView!==s.view;if(switched){if(lastView==='clients')cancelCatalogTimer();if(lastView==='home'||lastView==='clients')scrollPositions[lastView]=win.scrollY||0;lastView=s.view;}
   const snap=s.snapshot,card=snap?.card,disabled=s.busy||!!s.pending||s.stale;
   // Reparent the existing local controls; keep listeners and preferences intact.
   const adminAppearance=snap?.capabilities?.adminSettings===1;
@@ -422,7 +422,14 @@ function mount(win){
  }
  const catalogStages=[["all","Все этапы"],["due","Пора связаться"],["write","Нужно написать"],["waiting","Ждём ответа"],["replied","Есть ответ"],["interest","Есть интерес"],["feedback","Отзыв"],["referral","Рекомендация"],["objection","Сомнения"],["deferred","Не сейчас"],["result","Результат"],["blocked","Исключён"]];
  function catalogParams(offset=0){return {query:get('client-search').value.trim(),scope:get('catalog-scope').value||'all',stage:get('catalog-stage').value||'all',offset};}
- function loadCatalog(offset=0){return handle(c.act('catalog',catalogParams(offset)));}
+ let catalogTimer=null;
+ function cancelCatalogTimer(){if(catalogTimer!==null){clearTimeout(catalogTimer);catalogTimer=null;}}
+ function loadCatalog(offset=0){cancelCatalogTimer();return handle(c.act('catalog',catalogParams(offset)));}
+ function scheduleCatalog(){
+  cancelCatalogTimer();const s=c.read();if(s.view!=='clients'||s.snapshot?.capabilities?.catalog!==1||s.busy||s.pending||s.stale||s.dirty)return;
+  const q=catalogParams(),p=s.catalog;if(p&&p.query===q.query&&p.scope===q.scope&&p.stage===q.stage)return;
+  catalogTimer=setTimeout(()=>{catalogTimer=null;const current=c.read(),now=catalogParams();if(current.view!=='clients'||current.busy||current.pending||current.stale||current.dirty||current.snapshot?.capabilities?.catalog!==1||JSON.stringify(q)!==JSON.stringify(now))return;loadCatalog();},500);
+ }
  function enterClients(focus=false){
   c.navigate('clients');const s=c.read();if(s.view!=='clients')return;
   if(focus)get('client-search').focus();
@@ -452,7 +459,7 @@ function mount(win){
         list.append(b);
       }
     }
-    get('client-empty').textContent=p?.reset&&!changed?'База обновилась. Показаны первые 10 актуальных клиентов.':changed?'Параметры изменены. Нажмите «Показать».':!p?'Нажмите «Показать», чтобы обновить список.':p.total?'':'Нет подходящих клиентов.';
+    get('client-empty').textContent=p?.reset&&!changed?'База обновилась. Показаны первые 10 актуальных клиентов.':changed?'Поиск обновится автоматически. Если нужно, нажмите «Показать».':!p?'Нажмите «Показать», чтобы обновить список.':p.total?'':'Нет подходящих клиентов.';
     return;
   }
   const matches=visibleClients(s.snapshot?.plan,query,filter);
@@ -661,9 +668,9 @@ function mount(win){
  get('funnel-horizon').value='7';get('funnel-mature').checked=false;for(const k of ['funnel-horizon','funnel-mature'])get(k).addEventListener('change',()=>renderPeriodReport(c.read()));
  get('report-load').addEventListener('click',loadReport);get('report-export').addEventListener('click',()=>handle(c.act('report_export',readReportFields())));for(const k of ['report-scope','report-period','report-from','report-to','report-channel','report-campaign','report-employee'])get(k).addEventListener('change',()=>{get('report-export-text').value='';get('report-export-text').hidden=true;renderPeriodReport(c.read());});
  get('quick-search').addEventListener('click',()=>enterClients(true));
- get('client-search').addEventListener('input',()=>{query=get('client-search').value;renderClients(c.read());});
+ get('client-search').addEventListener('input',()=>{query=get('client-search').value;renderClients(c.read());scheduleCatalog();});
  get('client-search').addEventListener('keydown',e=>{if(e.key==='Enter'&&c.read().snapshot?.capabilities?.catalog===1){e.preventDefault();loadCatalog();}});
- for(const k of ['catalog-scope','catalog-stage'])get(k).addEventListener('change',()=>renderClients(c.read()));
+ for(const k of ['catalog-scope','catalog-stage'])get(k).addEventListener('change',()=>{renderClients(c.read());scheduleCatalog();});
  get('catalog-load').addEventListener('click',()=>loadCatalog());
  get('catalog-prev').addEventListener('click',()=>{const p=c.read().catalog;if(p?.hasPrevious)loadCatalog(p.offset-p.pageSize);});
  get('catalog-next').addEventListener('click',()=>{const p=c.read().catalog;if(p?.hasNext)loadCatalog(p.offset+p.pageSize);});

@@ -139,7 +139,7 @@ async function main(){
       const r=api.web({state:working},'101',q,now,staff,admins,digest,true,true);
       if(r.row){const payload=JSON.parse(r.row[6]);working.seen.add(r.row[0]);working.webReceipts[r.row[0]]=payload.receipt;state=working;journal.push(r.row);}
       delete r.row;
-      if(drop&&input.action==='outcome'){drop=false;return route.abort();}
+      if(drop&&['outcome','sent'].includes(input.action)){drop=false;return route.abort();}
       return route.fulfill({status:200,contentType:'application/json',headers:{'Access-Control-Allow-Origin':'*'},body:JSON.stringify({protocol,release:'1.2.0-r7',session:token,sessionExpires:1796846400,requestId:input.requestId,...r})});
     }
     return route.abort();
@@ -203,6 +203,25 @@ async function main(){
    await page.waitForFunction(()=>document.getElementById('status').textContent.includes('сохран'));
    ck(calls.at(-1).dictionaryVersion===2&&calls.at(-1).needs.includes('pilates')&&journal.length===last+1,'dynamic option committed on explicit resave');
    ck(!errors.length,'dynamic demand no JS errors');
+   // Fresh one-contact pilot: debounced search, manual send, lost receipt, no next.
+   state=api.init({...settings,mode:'PILOT',daily_goal:'1'},[pilotRows[0]],scripts);journal.length=0;calls.length=0;
+   await page.reload();await page.waitForFunction(()=>!document.getElementById('start').disabled);
+   await page.locator('#nav-clients').click();
+   await page.waitForFunction(()=>!document.getElementById('catalog-load').disabled&&document.getElementById('client-list').children.length===1);
+   const searchBefore=calls.length,journalBefore=journal.length;
+   await page.locator('#client-search').fill('А');await page.locator('#client-search').fill('Ан');await page.locator('#client-search').fill('Анна');
+   await page.waitForFunction(()=>document.getElementById('status').textContent.includes('показано')&&!document.getElementById('catalog-load').disabled);
+   await page.waitForFunction(()=>document.getElementById('client-list').children.length===1&&document.getElementById('client-list').querySelector('button')&&!document.getElementById('client-list').querySelector('button').disabled);
+   ck(calls.length===searchBefore+1&&calls.at(-1).action==='catalog'&&calls.at(-1).query==='Анна'&&journal.length===journalBefore,'debounced final query, one read and no mutation');
+   await page.locator('#nav-home').click();await page.locator('#start').click();await page.locator('#card').waitFor({state:'visible'});
+   await page.locator('#pick-tg').click();await page.locator('#outcome').click();
+   await page.getByRole('button',{name:'Написал, жду ответа',exact:true}).click();
+   const sendBefore=journal.length;drop=true;await page.locator('#save').click();await page.locator('#retry').waitFor({state:'visible'});
+   const frozen=calls.at(-1),interaction=Object.values(state.interactions).at(-1);
+   ck(frozen.action==='sent'&&frozen.channel==='tg'&&!('selected' in frozen)&&journal.length===sendBefore+1&&interaction.action==='sent','manual sent records actual send exactly once');
+   await page.locator('#retry').click();await page.locator('#retry').waitFor({state:'hidden'});await page.locator('#home').waitFor({state:'visible'});
+   ck(JSON.stringify(calls.at(-1))===JSON.stringify(frozen)&&journal.length===sendBefore+1,'sent replay no duplicate and returns home with no next');
+   ck(!errors.length,'one-contact send workflow no JS errors');
    await ctx.close();
   }
 
