@@ -66,6 +66,9 @@ function run(src){
  p=x.api.preview();x.approve(p);x.onBotCheck(()=>{x.data['Клиенты'][1][1]='Тест Изменён';});
  fail(()=>x.api.apply(),/Workbook changed after preview/,'detect external edit during bot check');
  ck(x.stats().valueWrites===0,'no write after concurrent edit');
+ x=setup();p=x.api.preview();x.approve(p);x.onBotCheck(()=>{x.data['Импорт клиентов'][2][6]='2026-12-08';});
+ fail(()=>x.api.apply(),/Import source changed/,'source recheck immediately before write');ck(x.stats().valueWrites===0,'source race no write');
+ x=setup();x.data['Выгрузка']=x.data['Импорт клиентов'];delete x.data['Импорт клиентов'];x.properties.CRM_IMPORT_SOURCE_TAB='Выгрузка';ck(x.api.preview().ready,'existing non-operational source tab accepted');
  x=setup();p=x.api.preview();x.approve(p);const before=x.api.load(x.cfg).state;
  const protectedBefore=Object.keys(x.data).filter(k=>k!=='Клиенты').map(k=>[k,json(x.data[k])]);
  const applied=x.api.apply(),after=x.api.load(x.cfg).state;
