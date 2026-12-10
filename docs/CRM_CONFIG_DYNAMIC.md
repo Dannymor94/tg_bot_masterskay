@@ -17,3 +17,6 @@ Historical analytics: preserve V1/V2 event semantics; implement additive taxonom
 | CFG-08 | partial | pure validation now; real formula/range/permissions and concurrent apply tests pending |
 | CFG-09 | partial | unit tests now; mixed history, real planner/transport, Chromium and isolated sheet acceptance pending |
 Phase 1 functions are deliberately not called by current GAS routes. Do not send this partial candidate for manual GAS install. After phase 2/3 exact-head CI and independent review, supply one complete Code.gs and safe manual DEMO instructions. No customer data or real worksheet access in this phase.
+
+## Phase 1b — read and replay candidate
+Added formula-aware rectangular draft read (strict header, bounded ranges, no extra columns), plus additive d:<version> journal replay with owner:config provenance and single canonical dynamic_config_v1 snapshot. Old u:/m: rows unchanged. No writer exposed; configuration not yet consumed by planner/UI. Pure tests cover missing sheet, formulas, extra columns, duplicate/foreign/invalid revisions and preservation of accepted state. CFG-02/06 partial; owner setup, atomic apply, real workbook and full replay tests pending. Once new d: events exist, legacy reader cannot replay; gate rollout and rollback before enabling. No GAS install/deploy yet.

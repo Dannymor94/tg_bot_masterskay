@@ -2,7 +2,7 @@
 const fs=require('node:fs'),path=require('node:path');
 const src=fs.readFileSync(path.join(__dirname,'Code.gs'),'utf8');
 function run(src){
- const api=new Function(src+'\nreturn {seed:dynConfigSeed_,tables:dynConfigTables_,draft:dynDraft_,project:dynConfigProjection_};')();
+ const api=new Function(src+'\nreturn {seed:dynConfigSeed_,tables:dynConfigTables_,draft:dynDraft_,project:dynConfigProjection_,read:dynReadDraft_,replay:dynReplay_,apply:dynJournalApply_};')();
  let n=0;const ck=(x,m)=>{if(!x)throw Error(m);n++;};
  const denied=fn=>{try{fn();return false;}catch(_){return true;}};
  const seed=api.seed(),t=api.tables(seed),draft=(d=t.dictionaries,m=t.menu,p=seed)=>api.draft(d,m,p);
@@ -30,6 +30,25 @@ function run(src){
  const vm=draft(menu.dictionaries,menu.menu);ck(api.project(vm,false).menu.some(x=>x.label==='Клиентская база')&&!api.project(vm,false).menu.some(x=>x.id==='web.report'),'editable label/visibility');
  ck(denied(()=>draft([['wrong'],...t.dictionaries.slice(1)])),'exact header');
  ck(denied(()=>draft([...t.dictionaries,['need.__proto__','direction','Test',1,true]])),'invalid unsafe ID');
+ const fake=(dictRows,menuRows,formula=false,extra=false)=>({getSheetByName:name=>{
+  const rows=name==='Справочники'?dictRows:name==='Меню'?menuRows:null;if(!rows)return null;
+  return {getLastRow:()=>rows.length,getLastColumn:()=>rows[0].length+(extra?1:0),getRange:()=>({getValues:()=>rows,getFormulas:()=>rows.map((r,i)=>r.map((_,j)=>formula&&i===1&&j===2?'=1+1':''))})};
+ }});
+ ck(api.read(fake(added,t.menu),seed).version===2,'bounded sheet read');
+ ck(denied(()=>api.read(fake(added,t.menu,true),seed)),'reject actual formulas');
+ ck(denied(()=>api.read(fake(added,t.menu,false,true),seed)),'reject extra columns');
+ ck(denied(()=>api.read({getSheetByName:()=>null},seed)),'missing sheet rejected');
+ ck(denied(()=>draft([...t.dictionaries,'broken'])),'malformed rows rejected');
+ const state={};api.apply(state,'d:2','owner:config',{ops:[{type:'dynamic_config_v1',config:v2}]});
+ ck(state.dynamicConfig.version===2&&state.dynamicConfig.dictionaries.some(x=>x.id==='need.pilates'),'journal accepted revision');
+ api.apply(state,'d:3','owner:config',{ops:[{type:'dynamic_config_v1',config:v3}]});
+ ck(state.dynamicConfig.version===3&&state.dynamicConfig.dictionaries.find(x=>x.id==='need.yoga').label==='Хатха-йога','journal replay renamed label');
+ ck(denied(()=>api.apply(state,'d:3','owner:config',{ops:[{type:'dynamic_config_v1',config:v3}]})),'duplicate revision rejected');
+ ck(denied(()=>api.apply(state,'d:4','tg:101',{ops:[{type:'dynamic_config_v1',config:v4}]})),'non-owner provenance denied');
+ ck(denied(()=>api.apply(state,'d:5','owner:config',{ops:[{type:'dynamic_config_v1',config:v4}]})),'key/version mismatch');
+ ck(denied(()=>api.apply(state,'d:4','owner:config',{ops:[{type:'dynamic_config_v1',config:v4}],receipt:{}})),'cannot mix web receipt');
+ ck(denied(()=>api.replay(v3,{...v4,extra:true})),'canonical snapshot only');
+ ck(state.dynamicConfig.version===3,'invalid draft leaves accepted state intact');
  return n;
 }
 if(require.main===module)console.log(JSON.stringify({passed:run(src)}));module.exports=run;

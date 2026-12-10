@@ -314,7 +314,8 @@ function dynOrder_(v){return Number.isSafeInteger(v)&&v>=1&&v<=9999;}
 function dynActive_(v){return v===true||v==='да'?true:v===false||v==='нет'?false:null;}
 function dynRows_(rows,header,max){
   require_(Array.isArray(rows)&&rows.length>=1&&rows.length<=max+1&&Array.isArray(rows[0])&&rows[0].length===header.length&&rows[0].every((v,i)=>v===header[i]),'Некорректные заголовки или размер справочника');
-  return rows.slice(1).filter(r=>Array.isArray(r)&&r.some(v=>v!==''&&v!==null));
+  require_(rows.slice(1).every(r=>Array.isArray(r)&&r.length===header.length),'Некорректная строка справочника');
+  return rows.slice(1).filter(r=>r.some(v=>v!==''&&v!==null));
 }
 function dynDraft_(dictRows,menuRows,previous){
   const prev=previous||dynConfigSeed_(),dict=[],menu=[],ids=new Set(),labels=new Set();
@@ -353,6 +354,37 @@ function dynConfigProjection_(config,isAdmin){
   const sort=(a,b)=>a.order-b.order||(a.id<b.id?-1:a.id>b.id?1:0);
   return {version:config.version,dictionaries:config.dictionaries.filter(x=>x.active).slice().sort(sort).map(copy_),
     menu:config.menu.filter(x=>x.active&&(DYN_MENU_[x.id].role!=='admin'||isAdmin===true)).slice().sort(sort).map(copy_)};
+}
+
+// Read only the bounded rectangular draft, reject formulas and extra columns.
+function dynReadTable_(book,name,header,max){
+  const sheet=book.getSheetByName(name);
+  require_(!!sheet,'Отсутствует лист '+name);
+  const height=sheet.getLastRow(),width=sheet.getLastColumn();
+  require_(height>=1&&height<=max+1&&width===header.length,'Некорректный диапазон '+name);
+  const range=sheet.getRange(1,1,height,width);
+  require_(range.getFormulas().every(r=>r.every(v=>v==='')),'Формулы в настройках запрещены: '+name);
+  const values=range.getValues();
+  dynRows_(values,header,max);
+  return values;
+}
+function dynReadDraft_(book,previous){
+  return dynDraft_(dynReadTable_(book,'Справочники',DYN_DICT_HEADER_,160),dynReadTable_(book,'Меню',DYN_MENU_HEADER_,Object.keys(DYN_MENU_).length),previous);
+}
+// Validate before an accepted snapshot can enter the state. The journal, not the
+// editable sheet, is authoritative. Old journal rows do not depend on these sheets.
+function dynReplay_(previous,next){
+  const prev=previous||dynConfigSeed_();
+  require_(next&&next.schema===1&&next.version===prev.version+1&&Array.isArray(next.dictionaries)&&Array.isArray(next.menu),'Неверная ревизия справочников');
+  const tables=dynConfigTables_(next),canonical=dynDraft_(tables.dictionaries,tables.menu,prev);
+  require_(canonical.version===next.version&&JSON.stringify(canonical)===JSON.stringify(next),'Некорректная или неизменённая ревизия');
+  return copy_(canonical);
+}
+function dynJournalApply_(s,key,actor,payload){
+  require_(payload&&Object.keys(payload).length===1&&Array.isArray(payload.ops)&&payload.ops.length===1&&actor==='owner:config','Invalid configuration provenance');
+  const op=payload.ops[0];
+  require_(op&&Object.keys(op).length===2&&op.type==='dynamic_config_v1'&&key==='d:'+op.config?.version,'Invalid configuration event');
+  s.dynamicConfig=dynReplay_(s.dynamicConfig,op.config);
 }
 
 function analyticsTags_(selected,reasons,needs,version=2){
@@ -749,7 +781,8 @@ function loadCRM_(cfg){
   require_(history&&history.getRange(1,1,1,8).getValues()[0].join('|')===HISTORY_HEADER.join('|'),'Invalid journal header');
   rows_(history,8).forEach(r=>{
     const key=String(r[0]),payload=JSON.parse(String(r[6]));
-    require_(/^(u:[0-9]+|m:[1-9]\d{0,15}:[a-f0-9]{32})$/.test(key)&&!state.seen.has(key)&&Array.isArray(payload.ops),'Invalid event');
+    require_(/^(u:[0-9]+|m:[1-9]\d{0,15}:[a-f0-9]{32}|d:[1-9]\d{0,8})$/.test(key)&&!state.seen.has(key)&&Array.isArray(payload.ops),'Invalid event');
+    if(key.startsWith('d:')){dynJournalApply_(state,key,String(r[2]),payload);state.seen.add(key);return;}
     if(key.startsWith('m:')){
       const parts=key.split(':'),receipt=payload.receipt;
       require_(receipt&&receipt.actor===parts[1]&&receipt.id===parts[2]&&/^[a-f0-9]{64}$/.test(receipt.digest)&&typeof receipt.action==='string','Invalid web receipt');
