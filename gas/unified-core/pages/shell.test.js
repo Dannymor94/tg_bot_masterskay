@@ -26,6 +26,7 @@ async function run(src,html){
  const settle=async()=>{for(let i=0;i<30;i++)await Promise.resolve();};
  const c=api.mount(win);await settle();
  ck(calls===1&&!nodes.home.hidden&&!nodes.delight.hidden,'authenticated home');
+ ck(nodes['mode-footer'].textContent.includes('Демонстрационная')&&!nodes.sent,'demo footer and no separate sent action');
  ck(nodes['appearance-fallback'].hidden&&nodes['appearance-admin'].children.includes(nodes.settings),'appearance relocated to admin settings');
  ck(nodes['day-summary'].children.length===3&&nodes['day-plan'].children.length===3,'day groups rendered');
  const nBefore=calls;await c.act('open',outside);ck(c.read().snapshot.card.id===outside.id&&calls===nBefore+1,'off-plan card');c.navigate('home');nodes.start.click();await settle();ck(c.read().snapshot.card.id==='demo-01'&&calls===nBefore+2,'continue actual active');c.navigate('home');
@@ -38,7 +39,7 @@ async function run(src,html){
  nodes.font.click();ck(doc.documentElement.dataset.font==='large','font local');
  await c.act('open',plan[0]);ck(!nodes.card.hidden&&!nodes['compact-progress'].hidden&&nodes.delight.hidden,'compact card');
  nodes['card-back'].click();ck(!nodes.clients.hidden,'back to list');
- c.navigate('card');const beforeChoose=calls;nodes['pick-tg'].click();ck(c.read().channel==='tg'&&calls===beforeChoose&&nodes['selected-channel'].textContent.includes('Telegram'),'demo chooses without network');nodes.outcome.click();ck(!nodes['outcome-channel'].open&&nodes['outcome-channel-title'].textContent.includes('Telegram'),'selected channel collapsed in outcome');c.setChannel('');nodes.choices.children[0].click();ck(nodes.save.disabled&&nodes['save-hint'].textContent.includes('канал'),'missing channel explained');nodes['outcome-pick-wa'].click();ck(!nodes.save.disabled&&nodes['save-hint'].textContent==='','quick channel enables save');nodes.note.value='Synthetic';nodes.note.input();
+ c.navigate('card');const beforeChoose=calls;nodes['pick-tg'].click();ck(c.read().channel==='tg'&&calls===beforeChoose&&nodes['selected-channel'].textContent.includes('Telegram'),'demo chooses without network');nodes.outcome.click();ck(!nodes['outcome-channel'].open&&nodes['outcome-channel-title'].textContent.includes('Telegram'),'selected channel collapsed in outcome');c.setChannel('');nodes.choices.children[0].click();ck(nodes.save.disabled&&nodes['save-hint'].textContent.includes('канал'),'missing channel explained');nodes['outcome-pick-wa'].click();ck(!nodes.save.disabled&&nodes['save-hint'].textContent===''&&!nodes['save-stay'].hidden,'quick channel enables save and stay');nodes.note.value='Synthetic';nodes.note.input();
  const before=calls;nodes['nav-report'].click();ck(!nodes['draft-banner'].hidden&&closing&&calls===before,'draft retained across tab');
  nodes['return-draft'].click();ck(!nodes.outcomes.hidden&&nodes.note.value==='Synthetic','return to draft');
  mode='lost';nodes.save.click();await settle();ck(effects===0&&!nodes.retry.hidden&&nodes['nav-home'].disabled&&nodes['action-toast'].className.includes('bad'),'failed save no effect, retry offered');
@@ -63,11 +64,11 @@ async function run(src,html){
  ck(nodes['period-trend'].children.length===7&&nodes['period-members'].children.length===1&&!nodes['period-members-wrap'].hidden,'team detail and trend rendered');
  nodes['nav-home'].click();ck(!c.read().periodReport&&nodes['period-result'].hidden,'leave report clears data');
  const sc2=calls;nodes['sync-home'].click();await settle();ck(calls===sc2+1&&lastRequest.action==='home','explicit clean refresh');ck(!api.safeRefresh({...c.read(),dirty:true})&&!api.safeRefresh({...c.read(),pending:{}})&&!api.safeRefresh({...c.read(),view:'card'}),'no automatic refresh while editing or pending');
- const helperCalls=calls;await c.act('open',plan[0]);ck(!nodes['help-box'].hidden&&nodes['help-goal'].value==='feedback'&&nodes['help-text'].value==='Спасибо!','default goal');
- nodes['help-variant'].value='1';nodes['help-variant'].change();ck(nodes['help-text'].value==='Другой вариант','variant selected');
- nodes['help-text'].value='Адаптированный ответ';nodes['help-text'].input();await nodes['help-copy'].click();ck(copied==='Адаптированный ответ'&&calls===helperCalls+1&&!c.read().dirty&&effects===1,'copy no request or credit');ck(nodes['help-copy'].textContent.includes('Скопировано')&&nodes['help-copy'].dataset.copied==='yes','helper button acknowledgement');
+ const helperCalls=calls;await c.act('open',plan[0]);ck(!nodes['help-box'].hidden&&nodes['help-goal'].value===''&&nodes['help-text'].value==='Test','default current script');
+ nodes['help-goal'].value='feedback';nodes['help-goal'].change();ck(nodes['help-text'].value==='Спасибо!','select alternate goal');nodes['help-variant'].value='1';nodes['help-variant'].change();ck(nodes['help-text'].value==='Другой вариант','variant selected');
+ nodes['help-text'].value='Адаптированный ответ';nodes['help-text'].input();await nodes['copy-script'].click();ck(copied==='Адаптированный ответ'&&calls===helperCalls+1&&!c.read().dirty&&effects===1,'copy no request or credit');ck(nodes['copy-script'].textContent.includes('Скопировано')&&nodes['copy-script'].dataset.copied==='yes','helper button acknowledgement');
  c.navigate('home');c.navigate('card');ck(nodes['help-text'].value==='Адаптированный ответ','local text retained for same card');
- await c.act('open',outside);ck(nodes['help-text'].value==='Спасибо!','different client resets local text');
+ await c.act('open',outside);ck(nodes['help-text'].value==='Test','different client resets local text');
  c.navigate('home');nodes['nav-admin'].click();nodes['admin-field'].value='help_first';nodes['admin-field'].change();
  ck(!nodes['admin-import-box'].hidden&&nodes['admin-value'].value==='Первый'&&nodes['admin-value'].maxLength===1250,'library editor');
  const imports=calls;nodes['admin-import'].files=[{name:'variants.txt',size:40,text:async()=>'\uFEFFПривет\r\n\r\nКак дела?\r\n---\r\nДобрый день'}];await nodes['admin-import'].change();

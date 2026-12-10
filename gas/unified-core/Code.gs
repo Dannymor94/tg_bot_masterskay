@@ -1500,7 +1500,9 @@ function plan_(s,event,now,staff,admins){
   function own(id,rev){
     const c=s.contacts[id];return c&&c.owner===a&&c.rev===Number(rev)&&!['optout','invalid'].includes(c.status)?c:null;
   }
-  function afterActionView(kind,c){return credit?{deferredView:kind,text:''}:kind==='next'?next():card_(s,c,a,d,false);}
+  function afterActionView(kind,c){return credit||event.kind==='web'&&event.web.nextDueDay?{deferredView:kind,text:''}:kind==='next'?next():card_(s,c,a,d,false);}
+  // Custom scheduling is part of the same business transition, not a second write.
+  function outcomePatch(c,changes){const w=event.kind==='web'?event.web:null;if(w?.nextDueDay)changes={...changes,status:'waiting',due:followDate_(w.nextDueDay,now)};patch(c,changes);}
   function actionCore(c,k,draft){
     if(k==='multi'){
       const selected=draft.selected;
@@ -1510,7 +1512,7 @@ function plan_(s,event,now,staff,admins){
       if(selected.includes('call_missed')){
         if(c.status==='closed')return stale();
         activity(c,'call_missed');if(draft.note)activity(c,'note',draft.note);
-        patch(c,{status:'waiting',due:due_(now,1)});
+        outcomePatch(c,{status:'waiting',due:due_(now,1)});
       }else{
         if(c.phase==='first'){
           if(!['claimed','ready'].includes(c.status))return stale();
@@ -1520,9 +1522,9 @@ function plan_(s,event,now,staff,admins){
         const primary=['booked','not_now','objection','interest','feedback','referral','talked','reply'].find(x=>selected.includes(x));
         selected.filter(x=>x!==primary).forEach(x=>activity(c,x));activity(c,primary);
         if(draft.note)activity(c,'note',draft.note);
-        if(primary==='booked')patch(c,{status:'closed',phase:'reply',due:''});
-        else if(primary==='not_now')patch(c,{status:'waiting',phase:'follow',due:due_(now,30)});
-        else patch(c,{status:'ready',phase:primary==='feedback'?'referral':primary==='objection'?'clarify':'reply',due:now});
+        if(primary==='booked')outcomePatch(c,{status:'closed',phase:'reply',due:''});
+        else if(primary==='not_now')outcomePatch(c,{status:'waiting',phase:'follow',due:due_(now,30)});
+        else outcomePatch(c,{status:'ready',phase:primary==='feedback'?'referral':primary==='objection'?'clarify':'reply',due:now});
       }
       const result=c.status==='ready'&&(event.kind!=='web'||event.web.stay)?afterActionView('card',c):afterActionView('next',c);
       result.text='✅ '+c.firstName+' · результаты сохранены: '+selected.map(outcomeLabel_).join(', ')+'.\n\n'+result.text;
@@ -1533,8 +1535,10 @@ function plan_(s,event,now,staff,admins){
       // Record an already completed action even if admin paused subsequent outreach.
       if(c.phase==='first'){
         extendPlan(c);
-        activity(c,'first_sent');patch(c,{status:'waiting',phase:'follow',due:due_(now,s.versions[c.version].followDays)});
-      }else{activity(c,'follow_sent');patch(c,{status:'waiting',phase:'follow',due:due_(now,s.versions[c.version].followDays)});}
+        activity(c,'first_sent');
+      }else activity(c,'follow_sent');
+      if(event.kind==='web'&&event.web.note)activity(c,'note',event.web.note);
+      outcomePatch(c,{status:'waiting',phase:'follow',due:due_(now,s.versions[c.version].followDays)});
       const result=afterActionView('next',c);
       result.text='✅ '+c.firstName+' · касание сохранено.\n\n'+result.text;
       result.callbackNotice='Касание сохранено';
@@ -1590,7 +1594,7 @@ function plan_(s,event,now,staff,admins){
       if(business){
         const outcome=Object.assign({},c,business.patch,{rev:c.rev});
         const r=followMake_(s,outcome,k,k==='multi'?AN_OUTCOMES_.filter(x=>draft.selected.includes(x)):[],
-          business.patch.due||'',outcome.phase==='reply'?'reply':outcome.phase==='referral'?'feedback':'follow',now,event.analyticsEnabled===true,actionKey);
+          business.patch.due||'',event.kind==='web'&&event.web.nextGoal?event.web.nextGoal:outcome.phase==='reply'?'reply':outcome.phase==='referral'?'feedback':'follow',now,event.analyticsEnabled===true,actionKey);
         if(r){business.followupExpected=r.id;emit({type:'followup_v1',record:r});}
       }
     }
@@ -2378,7 +2382,7 @@ function sessionAuth_(req,now,cfg,sign){
 }
 
 // Shared-core API. Disabled by default. No doGet or public HTML RPC.
-const WEB_PROTOCOL_='crm-demo-v1',CRM_RELEASE_='1.2.0-r7',CRM_BUILD_='1.2.0-r7.3.1';
+const WEB_PROTOCOL_='crm-demo-v1',CRM_RELEASE_='1.2.0-r7',CRM_BUILD_='1.2.0-r7.3.3';
 function webParse_(raw){
  if(typeof raw!=='string'||raw.length>14000)return null;
  let v;try{v=JSON.parse(raw);}catch(_){return null;}
@@ -2388,7 +2392,7 @@ function webParse_(raw){
  const fields={home:[],next:[],plan:[],admin_config:['version','field','value'],extra:['count'],report:['scope','period'],report_export:['scope','period'],catalog:['query','scope','stage','offset'],history:['contactId','rev','offset'],take:['contactId','rev'],open:['contactId','rev'],resume:['contactId','rev'],schedule:['contactId','rev','dueDay','goal'],optout:['contactId','rev'],invalid:['contactId','rev'],sent:['contactId','rev','channel'],skip:['contactId','rev'],
    outcome:['contactId','rev','selected','note','stay','channel'],undo:['undoKey']};
  if(typeof v.action!=='string'||!Object.prototype.hasOwnProperty.call(fields,v.action))return null;
- const extras=(v.action==='catalog'?['pageSize','generation']:v.action==='outcome'?['reasons','needs','dictionaryVersion']:['report','report_export'].includes(v.action)?['from','to','campaignKey','channel','employee']:[]).filter(k=>Object.prototype.hasOwnProperty.call(v,k));
+ const extras=(v.action==='catalog'?['pageSize','generation']:v.action==='outcome'?['reasons','needs','dictionaryVersion','nextDueDay','nextGoal']:v.action==='sent'?['note','nextDueDay','nextGoal']:['report','report_export'].includes(v.action)?['from','to','campaignKey','channel','employee']:[]).filter(k=>Object.prototype.hasOwnProperty.call(v,k));
  const hasRelease=Object.prototype.hasOwnProperty.call(v,'release');
  if(hasRelease&&v.release!==CRM_RELEASE_)return null;
  const hasSession=Object.prototype.hasOwnProperty.call(v,'session');
@@ -2398,7 +2402,9 @@ function webParse_(raw){
  if(fields[v.action].includes('contactId')&&(typeof v.contactId!=='string'||!clientIdValid_(v.contactId)||!Number.isSafeInteger(v.rev)||v.rev<0))return null;
  if(v.action==='undo'&&(typeof v.undoKey!=='string'||!actionKeyValid_(v.undoKey)))return null;
  if(['sent','outcome'].includes(v.action)&&(typeof v.channel!=='string'||!Object.prototype.hasOwnProperty.call(CHANNELS,v.channel)))return null;
- if(v.action==='sent'&&v.channel==='call')return null;
+ if(v.action==='sent'&&(v.channel==='call'||extras.includes('note')&&(typeof v.note!=='string'||v.note.length>240)))return null;
+ const custom=extras.includes('nextDueDay')||extras.includes('nextGoal');
+ if(custom&&(!followDay_(v.nextDueDay)||!followGoal_(v.nextGoal)))return null;
  if(v.action==='catalog'&&!catalogQuery_(v))return null;
  if(v.action==='extra'&&![1,5,10].includes(v.count))return null;
  if(v.action==='admin_config'&&!adminEdit_(v))return null;
@@ -2408,12 +2414,14 @@ function webParse_(raw){
  if(v.action==='outcome'){
    if(!Array.isArray(v.selected)||!v.selected.length||v.selected.length>WEB_OUTCOME_KEYS_.length||new Set(v.selected).size!==v.selected.length||
      v.selected.some(x=>!WEB_OUTCOME_KEYS_.includes(x))||(v.selected.includes('call_missed')&&(v.selected.length!==1||v.channel!=='call'))||
-     (v.selected.includes('booked')&&v.selected.includes('not_now'))||typeof v.note!=='string'||v.note.length>240||typeof v.stay!=='boolean'||
+     (v.selected.includes('booked')&&v.selected.includes('not_now'))||custom&&(v.selected.includes('booked')||v.stay)||typeof v.note!=='string'||v.note.length>240||typeof v.stay!=='boolean'||
      !(extras.includes('dictionaryVersion')?Number.isSafeInteger(v.dictionaryVersion)&&v.dictionaryVersion>=2&&v.dictionaryVersion<=999999999&&dynTagShape_(v.selected,extras.includes('reasons')?v.reasons:[],extras.includes('needs')?v.needs:[]):analyticsTags_(v.selected,extras.includes('reasons')?v.reasons:[],extras.includes('needs')?v.needs:[])))return null;
  }
  // Canonical operation identity excludes short-lived authentication; selected order is semantically irrelevant.
  const command={action:v.action};fields[v.action].forEach(k=>command[k]=k==='selected'?WEB_OUTCOME_KEYS_.filter(x=>v.selected.includes(x)):v[k]);
  if(v.action==='outcome'){if(v.dictionaryVersion)command.dictionaryVersion=v.dictionaryVersion;if(v.reasons?.length)command.reasons=v.dictionaryVersion?v.reasons.slice().sort():analyticsOrderedTags_(v.reasons,AN_REASONS_);if(v.needs?.length)command.needs=v.dictionaryVersion?v.needs.slice().sort():analyticsOrderedTags_(v.needs,AN_NEEDS_);}
+ if(v.action==='sent'&&v.note)command.note=v.note;
+ if(custom){command.nextDueDay=v.nextDueDay;command.nextGoal=v.nextGoal;}
  if(['catalog','report','report_export'].includes(v.action))extras.forEach(k=>command[k]=v[k]);
  return {requestId:v.requestId,initData:v.initData,command,release:v.release||'',session:v.session||''};
 }
@@ -2733,7 +2741,7 @@ function webPlan_(loaded,a,request,now,staff,admins,digest,analyticsEnabled=fals
  if(w.action==='admin_config'&&!admins.includes(a))return {ok:false,code:'FORBIDDEN'};
  if(w.action==='admin_config'&&!analyticsEnabled)return {ok:false,code:'DISABLED'};
  if(['report','report_export'].includes(w.action)){if(s.seen.has(key))return {ok:false,code:'CONFLICT'};if(w.action==='report_export'&&!admins.includes(a))return {ok:false,code:'FORBIDDEN'};const r=reportRead_(s,a,w,now,staff,admins,analyticsEnabled);return w.action==='report_export'&&r.ok?{ok:true,reportExport:reportCsv_(r.report)}:r;}
- const snap=(id,offset=0)=>{const x=webSnapshot_(s,a,now,id,offset);if(s.dynamicConfig)x.dynamicConfig=dynConfigProjection_(s.dynamicConfig,admins.includes(a));x.capabilities.adminSettings=analyticsEnabled===true&&admins.includes(a)?1:0;if(x.capabilities.adminSettings)x.admin=adminProjection_(s,staff,admins);x.capabilities.catalogMore=1;x.capabilities.extraClients=creditEnabled===true&&creditPlan_(s,a,day_(now))?1:0;x.extra={available:s.cfg.paused?0:Object.values(s.contacts).filter(c=>c.status==='new'&&!c.owner).length,aboveGoal:Math.max(0,x.progress.count-x.progress.quota)};x.capabilities.structuredOutcomes=analyticsEnabled===true?1:0;x.capabilities.scheduling=analyticsEnabled===true?1:0;x.capabilities.reports=analyticsEnabled===true?1:0;x.capabilities.teamReports=analyticsEnabled===true&&admins.includes(a)?1:0;x.capabilities.reportFilters=analyticsEnabled===true?1:0;x.capabilities.reportExport=analyticsEnabled===true&&admins.includes(a)?1:0;if(analyticsEnabled===true)x.reportOptions=reportOptions_(s,a,staff,admins);if(x.card)x.card.canExclude=true;if(x.card)x.card.canSchedule=analyticsEnabled===true&&['claimed','ready','waiting','queued'].includes(x.card.status);if(analyticsEnabled===true&&x.card?.status==='waiting'&&x.card.phase!=='first')x.card.canRecord=true;return x;};
+ const snap=(id,offset=0)=>{const x=webSnapshot_(s,a,now,id,offset);if(s.dynamicConfig)x.dynamicConfig=dynConfigProjection_(s.dynamicConfig,admins.includes(a));x.capabilities.adminSettings=analyticsEnabled===true&&admins.includes(a)?1:0;if(x.capabilities.adminSettings)x.admin=adminProjection_(s,staff,admins);x.capabilities.catalogMore=1;x.capabilities.extraClients=creditEnabled===true&&creditPlan_(s,a,day_(now))?1:0;x.extra={available:s.cfg.paused?0:Object.values(s.contacts).filter(c=>c.status==='new'&&!c.owner).length,aboveGoal:Math.max(0,x.progress.count-x.progress.quota)};x.capabilities.structuredOutcomes=analyticsEnabled===true?1:0;x.capabilities.scheduling=analyticsEnabled===true?1:0;x.capabilities.atomicOutcome=analyticsEnabled===true?1:0;x.capabilities.reports=analyticsEnabled===true?1:0;x.capabilities.teamReports=analyticsEnabled===true&&admins.includes(a)?1:0;x.capabilities.reportFilters=analyticsEnabled===true?1:0;x.capabilities.reportExport=analyticsEnabled===true&&admins.includes(a)?1:0;if(analyticsEnabled===true)x.reportOptions=reportOptions_(s,a,staff,admins);if(x.card)x.card.canExclude=true;if(x.card)x.card.canSchedule=analyticsEnabled===true&&['claimed','ready','waiting','queued'].includes(x.card.status);if(analyticsEnabled===true&&x.card?.status==='waiting'&&x.card.phase!=='first')x.card.canRecord=true;return x;};
  if(s.seen.has(key)){
    const r=s.webReceipts[key];
    if(!r||r.digest!==digest)return {ok:false,code:'CONFLICT'};
@@ -2742,7 +2750,8 @@ function webPlan_(loaded,a,request,now,staff,admins,digest,analyticsEnabled=fals
    return {ok:true,replayed:true,receipt:r,snapshot:snap(retained)};
  }
  if(w.action==='extra'&&(!creditEnabled||!creditPlan_(s,a,day_(now))))return {ok:false,code:'DISABLED'};
- if((w.dictionaryVersion||w.reasons?.length||w.needs?.length||w.selected?.includes('reply')||w.action==='schedule')&&analyticsEnabled!==true)return {ok:false,code:'DISABLED'};
+ if((w.dictionaryVersion||w.reasons?.length||w.needs?.length||w.selected?.includes('reply')||w.action==='schedule'||w.nextDueDay||w.action==='sent'&&w.note)&&analyticsEnabled!==true)return {ok:false,code:'DISABLED'};
+ if(w.nextDueDay&&!followDate_(w.nextDueDay,now))return {ok:false,code:'REQUEST'};
  if(w.action==='outcome'){
    if(w.dictionaryVersion){if(w.dictionaryVersion!==s.dynamicConfig?.version)return {ok:false,code:'CONFIG_STALE',snapshot:snap(w.contactId)};if(!dynTagAllowed_(s.dynamicConfig,w.selected,w.reasons||[],w.needs||[]))return {ok:false,code:'REQUEST'};}
    else if(s.dynamicConfig&&(w.reasons?.length||w.needs?.length))return {ok:false,code:'CONFIG_STALE',snapshot:snap(w.contactId)};

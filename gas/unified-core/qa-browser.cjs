@@ -62,10 +62,9 @@ async function main(){
      await page.locator('#font').click();await page.locator('#font').click();await page.locator('#font').click();
      ck(await page.locator('html').getAttribute('data-font')==='normal','font cycle preserved');
    }else{
-     ck(await page.locator('#appearance-fallback #settings').isVisible(),'staff appearance fallback');
-     await page.locator('#settings summary').click();
-     ck(await page.locator('#appearance-fallback #font').isVisible(),'staff font accessible');
-     await page.locator('#settings summary').click();
+     ck(!await page.locator('#appearance-fallback').isVisible(),'staff home free of appearance controls');
+     await page.locator('#nav-admin').click();
+     ck(await page.locator('#appearance-admin #font').isVisible()&&await page.locator('#admin-body').isHidden(),'staff preferences only, no admin data');
    }
    ck(calls.length===1,'appearance does not write or read server');
    await page.locator('#nav-report').click();
@@ -102,16 +101,16 @@ async function main(){
     ck(await page.locator('#report-export').isHidden(),'staff export hidden');
     ck(await page.locator('#report-team-option').getAttribute('hidden')!==null,'team option hidden');
    }
-   if(actor==='101')await page.locator('#nav-admin').click();
+   await page.locator('#nav-admin').click();
    if(await page.locator('#settings').getAttribute('open')===null)await page.locator('#settings summary').click();
    for(const theme of ['light','dark']){
-    if(actor==='101')await page.locator('#nav-admin').click();
+    await page.locator('#nav-admin').click();
     await page.locator('#theme').selectOption(theme);
     for(let i=0;i<4;i++){
-     if(actor==='101')await page.locator('#nav-admin').click();
+     await page.locator('#nav-admin').click();
      await page.locator('#font').click();
      ck(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth),'no settings horizontal overflow');
-     if(actor==='101'){await page.locator('#nav-report').click();await page.locator('#period-result').waitFor({state:'visible'});}
+     await page.locator('#nav-report').click();await page.locator('#period-result').waitFor({state:'visible'});
      ck(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth),'no report horizontal overflow');
      ck(await page.locator('#report-period').evaluate(e=>e.getBoundingClientRect().height>=44),'large report control');
     }
@@ -139,7 +138,7 @@ async function main(){
       const r=api.web({state:working},'101',q,now,staff,admins,digest,true,true);
       if(r.row){const payload=JSON.parse(r.row[6]);working.seen.add(r.row[0]);working.webReceipts[r.row[0]]=payload.receipt;state=working;journal.push(r.row);}
       delete r.row;
-      if(drop&&input.action==='outcome'){drop=false;return route.abort();}
+      if(drop&&['outcome','sent'].includes(input.action)){drop=false;return route.abort();}
       return route.fulfill({status:200,contentType:'application/json',headers:{'Access-Control-Allow-Origin':'*'},body:JSON.stringify({protocol,release:'1.2.0-r7',session:token,sessionExpires:1796846400,requestId:input.requestId,...r})});
     }
     return route.abort();
@@ -147,11 +146,16 @@ async function main(){
    await page.goto(origin+'/index.html');await page.waitForFunction(()=>!document.getElementById('start').disabled);
    await page.locator('#start').click();await page.locator('#card').waitFor({state:'visible'});
    const first=await page.locator('#name').textContent(),before=journal.length;
+   ck(await page.locator('#copy-script').count()===1&&await page.locator('#help-copy').count()===0,'one message copy action');
+   ck(await page.locator('#sent').count()===0&&!(await page.locator('#mode-footer').textContent()).includes('Демонстрационная'),'single outcome action and correct pilot mode');
    await page.locator('#pick-tg').click();
    ck((await page.evaluate(()=>window.opened)).length===1&&journal.length===before,'Telegram opening not a write');
    ck(await page.locator('#pick-tg').getAttribute('aria-pressed')==='true','channel selected');
    await page.locator('#outcome').click();
    ck(await page.locator('#outcome-channel').getAttribute('open')===null,'already selected channel collapsed');
+   await page.getByRole('button',{name:'Написал, жду ответа',exact:true}).click();
+   ck(await page.locator('#save-stay').isHidden()&&await page.locator('#note-box').isVisible()&&await page.locator('#outcome-followup').isVisible()&&journal.length===before,'send-only draft has no fabricated response or write');
+   await page.locator('#choices button').filter({hasText:'Написал, жду ответа'}).click();
    await page.locator('#outcome-channel-title').click();await page.locator('#outcome-pick-call').click();
    await page.locator('#choices button').filter({hasText:'Нет ответа'}).click();
    await page.locator('#outcome-channel-title').click();await page.locator('#outcome-pick-tg').click();
@@ -159,20 +163,25 @@ async function main(){
    await page.locator('#choices button').filter({hasText:'Нет ответа'}).click();
    await page.locator('#outcome-pick-tg').click();
    await page.locator('#choices button').filter({hasText:'Разговор состоялся'}).click();
-   ck(await page.locator('#tags-needs').isVisible(),'demand visible after conversation');
+   ck(await page.locator('#tags-needs').isVisible()&&await page.locator('#save-stay').isVisible(),'demand and explicit stay visible after conversation');
+   ck(await page.locator('#extra-choices').isHidden()&&await page.locator('#tag-list-needs-detail').isHidden(),'optional fields initially folded');
+   await page.locator('#extra-outcomes summary').click();await page.locator('#extra-choices button').filter({hasText:'Получен отзыв'}).click();await page.locator('#extra-outcomes summary').click();ck((await page.locator('#extra-outcomes-label').textContent()).includes('1'),'collapsed result still counted');
+   await page.setViewportSize({width:320,height:800});
+   for(const font of ['compact','normal','large','xlarge']){await page.evaluate(v=>document.documentElement.dataset.font=v,font);ck(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth&&['save','save-stay','outcome-due-mode','note'].every(id=>{const r=document.getElementById(id).getBoundingClientRect();return r.left>=0&&r.right<=innerWidth&&r.height>=44;})),'320px outcome controls accessible '+font);}
+   await page.evaluate(()=>document.documentElement.dataset.font='normal');await page.setViewportSize({width:390,height:800});
    await page.locator('#tag-list-needs button').filter({hasText:'Йога'}).click();
-   await page.locator('#tag-list-needs-detail button').filter({hasText:'Вечер'}).click();
+   await page.locator('#needs-more summary').click();await page.locator('#tag-list-needs-detail button').filter({hasText:'Вечер'}).click();
    ck(await page.locator('#tag-list-needs button').filter({hasText:'Йога'}).getAttribute('aria-pressed')==='true','explicit direction selected');
    await page.locator('#note').fill('Синтетический тест');
    drop=true;await page.locator('#save').click();await page.locator('#retry').waitFor({state:'visible'});
    const failed=calls.at(-1),rows=journal.length;
    ck(rows===before+1&&failed.session===token,'committed once before lost response');
    ck(failed.needs?.includes('yoga')&&failed.needs?.includes('evening'),'demand saved in existing command');
-   ck(failed.stay===false,'unchecked stay sent explicitly');
+   ck(failed.stay===false,'save and next sent explicitly');
    await page.locator('#retry').click();await page.locator('#retry').waitFor({state:'hidden'});
    await page.waitForFunction(()=>document.getElementById('status').textContent.includes('подтверждено'));
    ck(JSON.stringify(calls.at(-1))===JSON.stringify(failed)&&journal.length===rows,'exact replay no duplicate');
-   ck(await page.locator('#name').textContent()!==first,'unchecked stay advances to a distinct client');
+   ck(await page.locator('#name').textContent()!==first,'save and next advances to a distinct client');
    ck(!errors.length,'workflow JS errors: '+errors.join(';'));
    // Server plan now has the first contact recorded; test an existing waiting card through UI.
    await page.locator('#nav-home').click();await page.locator('#day-plan button').filter({hasText:first}).click();
@@ -193,12 +202,35 @@ async function main(){
    await page.locator('#save').click();
    await page.waitForFunction(()=>document.getElementById('status').textContent.includes('Справочник изменился'));
    ck(await page.locator('#note').inputValue()==='Черновик до смены справочника'&&await page.locator('#save').isDisabled()&&journal.length===last,'stale dictionary retains draft and blocks save');
-   await page.getByRole('button',{name:'Недоступно: yoga · снять отметку'}).click();
+   ck(await page.locator('#unavailable-tags').isVisible()&&await page.getByRole('button',{name:'Недоступно: yoga · снять отметку'}).isVisible(),'retired tag visible outside collapsed details');
+   await page.getByRole('button',{name:'Недоступно: yoga · снять отметку'}).click();ck(await page.locator('#unavailable-tags').isHidden(),'retired-tag warning clears after removal');
    await page.locator('#tag-list-needs button').filter({hasText:'Пилатес'}).click();
    await page.locator('#save').click();
    await page.waitForFunction(()=>document.getElementById('status').textContent.includes('сохран'));
    ck(calls.at(-1).dictionaryVersion===2&&calls.at(-1).needs.includes('pilates')&&journal.length===last+1,'dynamic option committed on explicit resave');
    ck(!errors.length,'dynamic demand no JS errors');
+   // Fresh one-contact pilot: debounced search, manual send, lost receipt, no next.
+   state=api.init({...settings,mode:'PILOT',daily_goal:'1'},[pilotRows[0]],scripts);journal.length=0;calls.length=0;
+   await page.reload();await page.waitForFunction(()=>!document.getElementById('start').disabled);
+   await page.locator('#nav-clients').click();
+   await page.waitForFunction(()=>!document.getElementById('catalog-load').disabled&&document.getElementById('client-list').children.length===1);
+   const searchBefore=calls.length,journalBefore=journal.length;
+   await page.locator('#client-search').fill('А');await page.locator('#client-search').fill('Ан');await page.locator('#client-search').fill('Анна');
+   await page.waitForFunction(()=>document.getElementById('status').textContent.includes('показано')&&!document.getElementById('catalog-load').disabled);
+   await page.waitForFunction(()=>document.getElementById('client-list').children.length===1&&document.getElementById('client-list').querySelector('button')&&!document.getElementById('client-list').querySelector('button').disabled);
+   ck(calls.length===searchBefore+1&&calls.at(-1).action==='catalog'&&calls.at(-1).query==='Анна'&&journal.length===journalBefore,'debounced final query, one read and no mutation');
+   await page.locator('#nav-home').click();await page.locator('#start').click();await page.locator('#card').waitFor({state:'visible'});
+   await page.evaluate(()=>{window.flowClicks=[];document.addEventListener('click',e=>{const b=e.target.closest('button');if(b)window.flowClicks.push(b.id||b.textContent.trim());},true);});
+   await page.locator('#pick-tg').click();await page.locator('#outcome').click();
+   await page.getByRole('button',{name:'Написал, жду ответа',exact:true}).click();
+   await page.locator('#note').fill('Синтетическая заметка к отправке');await page.locator('#outcome-due-mode').selectOption('7');await page.locator('#outcome-next-goal').selectOption('feedback');
+   const sendBefore=journal.length;drop=true;await page.locator('#save').click();await page.locator('#retry').waitFor({state:'visible'});
+   ck((await page.evaluate(()=>window.flowClicks)).join('|')==='pick-tg|outcome|Написал, жду ответа|save','four explicit button clicks from card through send and save; note/date/goal are input events');
+   const frozen=calls.at(-1),interaction=Object.values(state.interactions).at(-1);
+   ck(frozen.action==='sent'&&frozen.channel==='tg'&&!('selected' in frozen)&&journal.length===sendBefore+1&&interaction.action==='sent'&&interaction.note==='Синтетическая заметка к отправке'&&frozen.nextDueDay==='2026-12-16'&&state.followups[interaction.clientId].goal==='feedback'&&state.followups[interaction.clientId].due==='2026-12-15T21:00:00.000Z','manual sent and deadline recorded exactly once');
+   await page.locator('#retry').click();await page.locator('#retry').waitFor({state:'hidden'});await page.locator('#home').waitFor({state:'visible'});
+   ck(JSON.stringify(calls.at(-1))===JSON.stringify(frozen)&&journal.length===sendBefore+1,'sent replay no duplicate and returns home with no next');
+   ck(!errors.length,'one-contact send workflow no JS errors');
    await ctx.close();
   }
 
