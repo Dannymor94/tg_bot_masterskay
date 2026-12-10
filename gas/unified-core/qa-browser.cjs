@@ -2,7 +2,7 @@
 const fs=require('node:fs'),path=require('node:path'),http=require('node:http'),assert=require('node:assert/strict');
 const {chromium}=require('playwright');
 const src=fs.readFileSync(path.join(__dirname,'Code.gs'),'utf8');
-const api=new Function(src+'\nreturn {init:initial_,parse:webParse_,web:webPlan_};')();
+const api=new Function(src+'\nreturn {init:initial_,parse:webParse_,web:webPlan_,seed:dynConfigSeed_,tables:dynConfigTables_,draft:dynDraft_,applyConfig:dynJournalApply_};')();
 const settings={mode:'DEMO',storage:'event_log_v1',daily_goal:'2',follow_days:'3',campaign:'Test campaign',goal:'Feedback'};
 const contacts=Array.from({length:8},(_,i)=>['demo-'+String(i+1).padStart(2,'0'),'Демо '+(i+1),'','new','',0,'']);
 const scripts=['first','reply','follow','referral','clarify'].map(k=>[k,1,k+' {name}']);
@@ -158,6 +158,24 @@ async function main(){
    const last=journal.length;await page.locator('#pick-wa').click();
    ck((await page.evaluate(()=>window.opened)).at(-1).startsWith('https://wa.me/')&&journal.length===last,'existing conversation opens without journal mutation');
    ck(!errors.length,'reopen no JS errors');
+   await page.locator('#outcome').click();
+   await page.locator('#choices button').filter({hasText:'Разговор состоялся'}).click();
+   await page.locator('#tag-list-needs button').filter({hasText:'Йога'}).click();
+   await page.locator('#note').fill('Черновик до смены справочника');
+   const seed=api.seed(),tables=api.tables(seed);
+   tables.dictionaries.find(r=>r[0]==='need.yoga')[4]=false;
+   tables.dictionaries.push(['need.pilates','direction','Пилатес',1,true]);
+   const next=api.draft(tables.dictionaries,tables.menu,seed);
+   api.applyConfig(state,'d:2','owner:config',{ops:[{type:'dynamic_config_v1',config:next}]});state.seen.add('d:2');
+   await page.locator('#save').click();
+   await page.waitForFunction(()=>document.getElementById('status').textContent.includes('Справочник изменился'));
+   ck(await page.locator('#note').inputValue()==='Черновик до смены справочника'&&await page.locator('#save').isDisabled()&&journal.length===last,'stale dictionary retains draft and blocks save');
+   await page.getByRole('button',{name:'Недоступно: yoga · снять отметку'}).click();
+   await page.locator('#tag-list-needs button').filter({hasText:'Пилатес'}).click();
+   await page.locator('#save').click();
+   await page.waitForFunction(()=>document.getElementById('status').textContent.includes('сохран'));
+   ck(calls.at(-1).dictionaryVersion===2&&calls.at(-1).needs.includes('pilates')&&journal.length===last+1,'dynamic option committed on explicit resave');
+   ck(!errors.length,'dynamic demand no JS errors');
    await ctx.close();
   }
 

@@ -13,6 +13,9 @@ async function run(api){
  ck(api.navModel({dynamicConfig:navCfg,capabilities:{adminSettings:1}}).at(-1).id==='admin','admin retains required menu');
  ck(api.navModel({dynamicConfig:{...navCfg,menu:navCfg.menu.filter(x=>x.id!=='web.home')}})[0].label==='Сегодня','invalid menu defaults');
  ck(api.navModel({dynamicConfig:{...navCfg,menu:[...navCfg.menu,{id:'web.inject',label:'Unsafe',order:1,active:true}]}}).length===3,'unknown route defaults');
+ const dynamic={version:2,dictionaries:[{id:'need.pilates',group:'direction',label:'Пилатес',active:true},{id:'reason.parking',group:'reason',label:'Парковка',active:true}]};
+ ck(api.tagModel({dynamicConfig:dynamic}).rows.map(x=>x.code).join(',')==='pilates,parking','only active server dictionary rows');
+ ck(!api.tagModel({dynamicConfig:{...dynamic,dictionaries:[...dynamic.dictionaries,dynamic.dictionaries[0]]}}).valid,'duplicate dictionary fails closed');
  let calls=[],id=0,mode='ok',nextCard={id:'demo-02',rev:2,name:'Демо Анна',canRecord:true};
  const card={id:'demo-01',rev:1,name:'Демо Мария',canRecord:true};
  const snap=(c,count)=>({mode:'DEMO',card:c,progress:{count,quota:10},undoKey:'101:demo-01:1'});

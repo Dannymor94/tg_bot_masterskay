@@ -2703,8 +2703,8 @@ function webPlan_(loaded,a,request,now,staff,admins,digest,analyticsEnabled=fals
  if(w.action==='extra'&&(!creditEnabled||!creditPlan_(s,a,day_(now))))return {ok:false,code:'DISABLED'};
  if((w.dictionaryVersion||w.reasons?.length||w.needs?.length||w.selected?.includes('reply')||w.action==='schedule')&&analyticsEnabled!==true)return {ok:false,code:'DISABLED'};
  if(w.action==='outcome'){
-   if(w.dictionaryVersion){if(w.dictionaryVersion!==s.dynamicConfig?.version)return {ok:false,code:'CONFIG_STALE'};if(!dynTagAllowed_(s.dynamicConfig,w.selected,w.reasons||[],w.needs||[]))return {ok:false,code:'REQUEST'};}
-   else if(s.dynamicConfig&&(w.reasons?.length||w.needs?.length))return {ok:false,code:'CONFIG_STALE'};
+   if(w.dictionaryVersion){if(w.dictionaryVersion!==s.dynamicConfig?.version)return {ok:false,code:'CONFIG_STALE',snapshot:snap(w.contactId)};if(!dynTagAllowed_(s.dynamicConfig,w.selected,w.reasons||[],w.needs||[]))return {ok:false,code:'REQUEST'};}
+   else if(s.dynamicConfig&&(w.reasons?.length||w.needs?.length))return {ok:false,code:'CONFIG_STALE',snapshot:snap(w.contactId)};
  }
  if(w.action==='home')return {ok:true,snapshot:snap(null)};
  if(w.action==='catalog')return {ok:true,snapshot:snap(null),catalog:clientCatalog_(s,a,now,w)};
