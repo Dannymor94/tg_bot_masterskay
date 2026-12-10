@@ -93,6 +93,10 @@ function run(src){
  ck(x.data['Клиенты'][2].slice(8,10).join('|')==='unknown|unknown'&&protectedCatalog.every(([k,v])=>json(x.data[k])===v),'existing data and source untouched');
  ck(!x.properties.CRM_PILOT_STORAGE_CONFIRMED&&!x.properties.CRM_PILOT_EXTEND_APPROVED_DIGEST&&!x.properties.CRM_PILOT_EXTEND_MAINTENANCE,'all approvals consumed');
  ck(x.api.apply().noop&&x.stats().valueWrites===1,'repeat no write');
+ x=setup();x.data['Импорт клиентов'][1][0]='Другое';x.data['Импорт клиентов'][1][4]='нет';x.data['Импорт клиентов'][1][5]='нет';x.properties.CRM_PILOT_IMPORT_MODE='catalog_only';
+ const conflict=x.api.preview();ck(!conflict.ready&&conflict.identityConflicts===1,'catalog conflict fails closed');
+ x.properties.CRM_PILOT_CATALOG_SKIP_CONFLICTS='yes';p=x.api.preview();ck(p.ready&&p.skippedIdentityConflicts===1&&p.digest!==conflict.digest,'explicit skip bound to digest');
+ x.approve(p);x.properties.CRM_PILOT_STORAGE_CONFIRMED='yes';const skipApplied=x.api.apply();ck(skipApplied.applied&&skipApplied.skippedIdentityConflicts===1&&json(x.data['Клиенты'][1])===json(seed)&&!x.properties.CRM_PILOT_CATALOG_SKIP_CONFLICTS,'skip writes only new rows, no identity change, flag consumed');
  x=setup();x.properties.CRM_PILOT_IMPORT_MODE='unknown';fail(()=>x.api.preview(),/Invalid import mode/,'unknown import mode rejected');
  return n;
 }
