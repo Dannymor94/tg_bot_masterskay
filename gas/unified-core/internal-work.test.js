@@ -3,7 +3,7 @@ const fs=require('node:fs'),path=require('node:path');
 const src=fs.readFileSync(path.join(__dirname,'Code.gs'),'utf8');
 const ui=fs.readFileSync(path.join(__dirname,'pages/workspace.js'),'utf8');
 function run(src,ui){
- const a=new Function(src+'\nreturn {init:initial_,apply:apply_,web:webPlan_,parse:webParse_,gate:workTransportGate_,progress:progress_,report:report_,free:freeContacts_,tg:plan_,check:analyticsCheckRow_};')();
+ const a=new Function(src+'\nreturn {init:initial_,apply:apply_,web:webPlan_,parse:webParse_,gate:workTransportGate_,maint:maintenanceProjection_,progress:progress_,report:report_,free:freeContacts_,tg:plan_,check:analyticsCheckRow_};')();
  const m={exports:{}};new Function('module',ui)(m);
  const settings={mode:'PILOT',storage:'event_log_v1',daily_goal:'10',follow_days:'3',campaign:'Synthetic',goal:'Test'},scripts=['first','reply','follow','referral','clarify'].map(k=>[k,1,'Synthetic {name}']);
  const rows=Array.from({length:2583},(_,i)=>['pilot-'+String(i+1).padStart(6,'0'),'Тест '+(i+1),'1202555'+String(i+1).padStart(4,'0'),'new','',0,'','Тест','unknown','unknown',i<1800?new Date(Date.UTC(2026,6,28)-i*86400000).toISOString().slice(0,10):'']);
@@ -38,6 +38,9 @@ function run(src,ui){
  ck(m.exports.transportResponse({protocol:'crm-demo-v1',release:'1.2.0-r7',ok:false,code:'REQUEST',requestId:null},{requestId:'a'}).code==='VERSION','old strict parser response classified as VERSION');
  ck(m.exports.transportResponse({protocol:'crm-demo-v1',release:'1.2.0-r7',ok:true,requestId:'a',build:'1.2.0-r7.4.1',snapshot:{mode:'PILOT'}},{requestId:'a'}).code==='VERSION','live build mismatch');
  ck(m.exports.transportResponse({protocol:'crm-demo-v1',release:'1.2.0-r7',ok:true,requestId:'a',build:'1.2.0-r7.4.2',snapshot:{mode:'PILOT'}},{requestId:'a'}).ok,'exact live build accepted');
+ const frozen=a.maint({snapshot:{...next.snapshot,capabilities:{...next.snapshot.capabilities},card:{...next.snapshot.card}},catalog:{rows:[{canTake:true,canOpen:true}]}},true);
+ ck(frozen.snapshot.workMaintenance&&!frozen.snapshot.card.canRecord&&!frozen.snapshot.card.canNote&&!frozen.snapshot.card.canSend&&!frozen.snapshot.card.canContact&&!frozen.catalog.rows[0].canTake&&frozen.catalog.rows[0].canOpen,'maintenance projection preserves read only access');
+ ck(next.snapshot.card.canRecord,'projection never changes persisted state');
  return passed;
 }
 if(require.main===module)console.log(JSON.stringify({passed:run(src,ui)}));module.exports=run;
