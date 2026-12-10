@@ -1089,7 +1089,7 @@ function dayList_(s,a,d,offset=0){
   if(nav.length)rows.push(nav);
   rows.push([btn_('👥 Найти клиента','search')]);
   return inline_(progress_(s,a,d)+'\n\n📋 Сегодня в работе · '+ids.length+
-    '\n'+(lines.join('\n')||'Пока нет доступных клиентов.')+
+    '\n'+(s.mode==='PILOT'&&ids.some(id=>s.contacts[id].eligible===false)?'Внутренние задачи: '+ids.filter(id=>s.contacts[id].eligible===false).length+' · исходящие обращения требуют проверки основания.\n':'')+(lines.join('\n')||'Пока нет доступных клиентов.')+
     '\n\nПо одному, без суеты.',rows);
 }
 function channelStats_(s,d,actor){
@@ -1145,6 +1145,7 @@ function templateFor_(s,c){
   return {label:FIELDS[c.phase],text:cfg.templates[c.phase].split('{name}').join(c.firstName)};
 }
 function nextAction_(c,d){
+  if(c.eligible===false&&['claimed','queued','ready','waiting'].includes(c.status))return 'Внутренняя работа / проверка основания обращения';
   if(c.status==='waiting'&&c.due){
     const date=day_(c.due);
     return date<d?'Просрочено · '+date:date===d?'Связаться сегодня':'Связаться '+date;
@@ -1183,7 +1184,7 @@ function card_(s,c,a,d,more){
   if(own&&c.phase!=='first'&&!blocked&&!canRecord)rows.push([btn_('💬 Есть ответ',base+'outcome','primary')]);
   if(own&&c.status==='waiting'&&!(s.cfg.paused&&c.phase==='first'))rows.push([btn_('Продолжить разговор',base+'resume','primary')]);
   if(c.status==='queued'&&own&&!(s.cfg.paused&&c.phase==='first'))rows.push([btn_('Взять в работу',base+'take','primary')]);
-  if(c.status==='new'&&!s.cfg.paused){text+='\nСвободный клиент.';rows.push([btn_('Начать общение','a:'+c.id+':'+c.rev+':take','primary')]);}
+  if(c.status==='new'&&!s.cfg.paused){text+='\nСвободный клиент.';rows.push([btn_('Взять в работу','a:'+c.id+':'+c.rev+':take','primary')]);}
   if(own&&!blocked){
     if(more){
       if(c.phase!=='first')rows.push([btn_('Есть интерес',base+'interest'),btn_('Получен отзыв',base+'feedback')],
@@ -1484,8 +1485,8 @@ function plan_(s,event,now,staff,admins){
     const eligible=c=>c.status==='claimed'||c.status==='queued'||c.status==='ready'||
       (c.status==='waiting'&&c.due&&c.due<=now);
     const rank=c=>c.status==='claimed'?0:c.status==='ready'?1:c.phase!=='first'?2:3;
-    const chosen=mine.filter(c=>touched.has(c.id)||eligible(c))
-      .sort((x,y)=>(touched.has(y.id)?1:0)-(touched.has(x.id)?1:0)||rank(x)-rank(y)||visitCompare_(x,y)||x.id.localeCompare(y.id))
+    const chosen=mine.filter(c=>touched.has(c.id)||eligible(c)&&(!isPaused(c)||s.mode!=='PILOT'))
+      .sort((x,y)=>(touched.has(y.id)?1:0)-(touched.has(x.id)?1:0)||rank(x)-rank(y)||(s.mode==='PILOT'?(x.due||'9999').localeCompare(y.due||'9999'):0)||visitCompare_(x,y)||x.id.localeCompare(y.id))
       .slice(0,q);
     if(!s.cfg.paused)freeContacts_(s).slice(0,q-chosen.length).forEach(c=>{
       patch(c,{owner:a,status:'queued',version:s.cfg.version,due:''});chosen.push(c);
@@ -2250,7 +2251,7 @@ function prepareCRMPilotWorkbook(){
 function checkCRMLaunch(){
  const cfg=config_();assertTestBot_(cfg);
  const loaded=loadCRM_(cfg),p=PropertiesService.getScriptProperties(),info=telegram_(cfg,'getWebhookInfo');
- const result={release:CRM_BUILD_,apiRelease:CRM_RELEASE_,journal:journalCapacity_(loaded.history.getLastRow()),dynamicConfig:{version:loaded.state.dynamicConfig?.version||1,active:!!loaded.state.dynamicConfig},mode:cfg.mode,contacts:Object.keys(loaded.state.contacts).length,catalogOnly:Object.values(loaded.state.contacts).filter(c=>c.eligible===false).length,internalWork:Object.values(loaded.state.contacts).filter(c=>!['optout','invalid','closed'].includes(c.status)).length,communicationUnverified:Object.values(loaded.state.contacts).filter(c=>c.eligible===false).length,excluded:Object.values(loaded.state.contacts).filter(c=>['optout','invalid'].includes(c.status)).length,events:loaded.state.seen.size,staff:cfg.staff.length,admins:cfg.admins.length,
+ const result={release:CRM_BUILD_,apiRelease:CRM_RELEASE_,journal:journalCapacity_(loaded.history.getLastRow()),dynamicConfig:{version:loaded.state.dynamicConfig?.version||1,active:!!loaded.state.dynamicConfig},mode:cfg.mode,contacts:Object.keys(loaded.state.contacts).length,catalogOnly:Object.values(loaded.state.contacts).filter(c=>c.eligible===false).length,internalWork:Object.values(loaded.state.contacts).filter(c=>!['optout','invalid','closed'].includes(c.status)).length,communicationUnverified:Object.values(loaded.state.contacts).filter(c=>c.eligible===false).length,excluded:Object.values(loaded.state.contacts).filter(c=>['optout','invalid'].includes(c.status)).length,workMaintenance:p.getProperty('CRM_WORK_MAINTENANCE')==='yes',events:loaded.state.seen.size,staff:cfg.staff.length,admins:cfg.admins.length,
   endpointMatches:p.getProperty('CRM_WEBAPP_URL')===CRM_EXPECTED_API_,webhookMatches:info.url===webhookTarget_(cfg)||info.url===legacyTarget_(cfg),
   pendingUpdates:info.pending_update_count||0,web:p.getProperty('CRM_WEB_DEMO_ENABLED')==='yes',hub:chatCompactEnabled_(),analytics:analyticsEnabled_(),credit:creditEnabled_(),reminders:reminderPolicy_(p).enabled};
  console.log(JSON.stringify(result));return result;
@@ -2623,7 +2624,7 @@ function dayWorkspace_(s,a,now){
   const group=excluded?'excluded':closed?(done?'done':'excluded'):paused?'deferred':c.status==='claimed'?'active':dueNow&&dueDay&&dueDay<d?'overdue':
     dueNow?'today':done?'done':dueDay>d?'deferred':c.status==='waiting'?'waiting':'remaining';
   rows.push({id:c.id,rev:c.rev,name:c.fullName,stage:STAGES[stage_(s,c)].label,status:c.status,
-    group,inPlan,done,canOpen:!excluded,dueDay,goal:task?FU_GOALS_[task.goal]:'',tracked:!!task,paused,...visitInfo_(c,d)});
+    group,inPlan,done,canOpen:!excluded,...(c.eligible===false?{communicationUnverified:true}:{}),dueDay,goal:task?FU_GOALS_[task.goal]:'',tracked:!!task,paused,...visitInfo_(c,d)});
   summary[group]++;
  }
  const order=['active','overdue','today','remaining','done','waiting','deferred','excluded'];
@@ -2633,7 +2634,7 @@ function dayWorkspace_(s,a,now){
  const priority=rows.filter(r=>r.inPlan||r.done),extra=rows.filter(r=>!r.inPlan&&!r.done);
  const shown=new Set([...priority,...extra.slice(0,100)].map(r=>r.id));
  return {schema:1,day:d,planCreated:!!p,planSize:priority.filter(r=>r.inPlan).length,
-  planDone:priority.filter(r=>r.inPlan&&r.done).length,contacted:touched.size,
+  planDone:priority.filter(r=>r.inPlan&&r.done).length,contacted:touched.size,...(s.mode==='PILOT'?{internalOnly:priority.filter(r=>r.inPlan&&r.communicationUnverified&&!['excluded','done'].includes(r.group)).length}:{}),
   groups:summary,activeId:rows.find(r=>r.group==='active')?.id||null,rows:rows.filter(r=>shown.has(r.id)),hiddenOffPlan:Math.max(0,extra.length-100)};
 }
 
