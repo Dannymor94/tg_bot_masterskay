@@ -16,7 +16,7 @@ Do not run live apply as part of this PR review. First obtain exact-head CI and 
 
 For a **read-only** preview after approved code deployment:
 1. Set CRM_IMPORT_SOURCE_TAB to the exact private source tab name (any non-operational tab if same workbook).
-2. Set CRM_IMPORT_LAST_VISIT_HEADER to actual unique column header; dates must display yyyy-MM-dd or dd.MM.yyyy. Set CRM_PILOT_IMPORT_LIMIT to explicit maximum new additions (e.g. 2200). Optional CRM_IMPORT_SOURCE_ID: omit for same workbook; existing private external source is allowed, DEMO workbook forbidden.
+2. Set CRM_IMPORT_LAST_VISIT_HEADER to actual unique column header; dates must display yyyy-MM-dd, dd.MM.yyyy, or a strict local yyyy-MM-dd HH:mm timestamp (optional seconds, no timezone suffix). Set CRM_PILOT_IMPORT_LIMIT to explicit maximum new additions (e.g. 2200). Optional CRM_IMPORT_SOURCE_ID: omit for same workbook; existing private external source is allowed, DEMO workbook forbidden.
 3. Run previewCRMExistingPilotImport in the editor. Verify aggregate counts, exclusions, source eligibility, identity conflicts, invalid dates, datesUpdated, added, remainingNew, total and ready. Do not upload if already complete; do not invent dates/consents.
 4. Only after owner approves exact preview and maintenance: set CRM_PILOT_EXTEND_APPROVED_DIGEST to preview digest and CRM_PILOT_EXTEND_MAINTENANCE=yes. Run applyCRMExistingPilotImport once. Both properties are consumed before write. The maintenance property is an operator attestation, NOT a pause mechanism.
 5. On success: check readback, checkCRMLaunch, preview again (no-op for completed full batch), validate a controlled authorized staff operation, mobile link handling and journal receipt. Resume staff only after acceptance. No automatic outreach.
@@ -27,3 +27,6 @@ Current limit remains 10000 rows; warning at 9000. One synthetic 10-client day g
 
 ## Evidence and gate
 Base c91673d7: 912 JS checks and 195 Chromium checks PASS, Python CI PASS. New extension pure tests 21, mocked workbook integration 25, capacity/replay stress 6; each executed in isolated JavaScript connector runtime on candidate code. All real Sheets/GAS writes, deployed HTTPS/device checks, actual source mapping/consent review and full exact-head CI are separate acceptance gates. No live data or settings touched by this work.
+
+## Read-only source preflight (2026-12-10)
+The located candidate export has explicit negative values in both authorization columns across all its rows; current eligible count is zero. It must not be used for outreach until the owner identifies an authorized current source and resolves the discrepancy. Do not edit consent flags to pass import. Local timestamp parsing was corrected and tested against the source format; actual source dates parse, consent gate remains unchanged. No source rows, phone numbers, names, private workbook IDs or other personal data are recorded here. Existing PILOT workbook remains untouched. Final code review is coordinator self-review, not independent review.
