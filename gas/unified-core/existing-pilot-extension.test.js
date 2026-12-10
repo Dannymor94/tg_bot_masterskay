@@ -52,19 +52,22 @@ function run(src){
  const cs=a.init(settings,cp.rows.slice(1),scripts);for(const r of journal.slice(0,2)){const payload=JSON.parse(r[6]);payload.ops.forEach(o=>a.apply(cs,o));cs.seen.add(r[0]);cs.webReceipts[r[0]]=payload.receipt;}
  a.check(state,cs,cp.rows);ck(true,'old state retained including journal');
  const ids=cp.rows.slice(4).map(r=>r[0]),un=cs.contacts[ids[0]],other=cs.contacts[ids[1]];
- ck(ids.every(id=>cs.contacts[id].eligible===false)&&a.free(cs).every(c=>!ids.includes(c.id)),'unknown not free');
- const q={query:'',scope:'all',stage:'unverified',offset:0,pageSize:10},catalog=a.catalog(cs,'101',now,q);
- ck(catalog.total===3&&catalog.rows.map(c=>c.id).join(',')===ids.join(',')&&catalog.rows.every(c=>!c.canOpen&&!c.canTake&&!c.phone&&c.stageKey==='unverified'),'read-only rank and no phone exposure');
- ck(a.catalog(cs,'101',now,{...q,scope:'available'}).total===0,'not available scope');
- const direct=(action,fields)=>{const req=a.parse(JSON.stringify({protocol:'crm-demo-v1',release:'1.2.0-r7',initData:'synthetic',requestId:(++id).toString(16).padStart(32,'0'),action,contactId:un.id,rev:0,...fields}));return a.web({state:cs},'101',req,now,['101'],['101'],'x'.repeat(64),true,true);};
- for(const [action,fields] of [['take',{}],['open',{}],['history',{offset:0}],['resume',{}],['sent',{channel:'wa'}],['outcome',{selected:['talked'],note:'',stay:false,channel:'call'}],['schedule',{dueDay:today,goal:'follow'}],['optout',{}],['invalid',{}],['skip',{}]]){const r=direct(action,fields);ck(!r.ok&&!r.row,'web denies '+action);}
- const tg=(input)=>a.tg(cs,{actor:'101',kind:'callback',input},now,['101'],['101']);
- const view=tg('o:'+un.id+':0').response;ck(view.text.includes('не подтверждён')&&!view.text.includes(un.phone)&&!view.markup.inline_keyboard.flat().some(b=>b.copy_text||b.url||String(b.callback_data).includes(':take')),'telegram preview read-only');
- for(const k of ['take','channels','sent','resume','outcome','note','schedule']){const r=tg('a:'+un.id+':0:'+k);ck(!r.ops.some(o=>o.type==='contact'||o.type==='activity'||o.type==='plan_extend'),'telegram denies '+k);}
- ck(a.links({...un,status:'claimed'},'x','LIVE').length===0,'no external links even claimed projection');
- fail(()=>a.apply(cs,{type:'contact',id:un.id,patch:{rev:1,eligible:true,owner:'101',status:'claimed'}}),'journal cannot activate unknown');
- fail(()=>a.apply(cs,{type:'activity',record:{id:un.id}}),'journal cannot log unknown touch');
- fail(()=>a.apply(cs,{type:'plan',key:'101:2026-12-11',plan:{ids:[un.id]}}),'journal cannot assign unknown');
+ ck(ids.every(id=>cs.contacts[id].eligible===false)&&a.free(cs).some(c=>ids.includes(c.id)),'unknown flags preserved, internal work available');
+ const q={query:'',scope:'all',stage:'all',offset:0,pageSize:10},catalog=a.catalog(cs,'101',now,q);
+ ck(catalog.rows.filter(c=>ids.includes(c.id)).every(c=>c.canTake&&!c.phone&&c.stageKey==='write'),'catalog internal take, no phone exposure');
+ ck(a.catalog(cs,'101',now,{...q,scope:'available'}).total>=3,'internal available scope');
+ ck(a.links({...un,status:'claimed'},'x','LIVE').length===0,'unknown never produces external links');
+ const testState=a.init(settings,cp.rows.slice(1),scripts),direct=(action,fields={},actor='101')=>{const req=a.parse(JSON.stringify({protocol:'crm-demo-v1',release:'1.2.0-r7',initData:'synthetic',requestId:(++id).toString(16).padStart(32,'0'),action,...fields}));return a.web({state:testState},actor,req,now,['101','202'],['101'],'x'.repeat(64),true,true);};
+ const takeUnknown=direct('take',{contactId:un.id,rev:0});ck(takeUnknown.ok&&takeUnknown.snapshot.card.communicationUnverified&&!takeUnknown.snapshot.card.canSend&&!takeUnknown.snapshot.card.canContact&&!takeUnknown.snapshot.card.script&&!takeUnknown.snapshot.card.help,'internal claim without outgoing features');
+ let unknownCard=takeUnknown.snapshot.card;ck(!direct('open',{contactId:un.id,rev:unknownCard.rev},'202').ok,'other owner denied');
+ ck(!direct('sent',{contactId:un.id,rev:unknownCard.rev,channel:'wa'}).ok,'direct sent blocked');
+ const savedNote=direct('note',{contactId:un.id,rev:unknownCard.rev,note:'Internal review'});ck(savedNote.ok&&savedNote.snapshot.progress.count===0&&savedNote.snapshot.card.lastNote==='Internal review','standalone note no credit');unknownCard=savedNote.snapshot.card;
+ const incoming=direct('outcome',{contactId:un.id,rev:unknownCard.rev,selected:['reply'],note:'Actual incoming reply',stay:true,channel:'call'});ck(incoming.ok&&incoming.snapshot.progress.count===1&&testState.contacts[un.id].eligible===false,'actual incoming reply recorded without changing flags');
+ const tgState=a.init(settings,cp.rows.slice(1),scripts);const tg=(input)=>a.tg(tgState,{actor:'101',kind:'callback',input,analyticsEnabled:true,creditEnabled:true},now,['101'],['101']);
+ ck(tg('o:'+un.id+':0').response.text.includes('Свободный контакт'),'telegram internal take preview');
+ tg('a:'+un.id+':0:take');const tc=tgState.contacts[un.id],view=tg('o:'+tc.id+':'+tc.rev).response;ck(view.text.includes('Проверьте основание')&&!view.markup.inline_keyboard.flat().some(b=>b.url||b.copy_text?.text===tc.phone||String(b.callback_data).endsWith(':sent')),'telegram no outgoing controls');
+ const blockedSend=tg('a:'+tc.id+':'+tc.rev+':sent');ck(!blockedSend.ops.some(o=>o.type==='activity'),'telegram direct sent blocked');
+ a.apply(tgState,{type:'contact',id:tc.id,patch:{rev:tc.rev+1,eligible:true}});ck(tc.eligible===false,'journal patch cannot alter source flag');
  const another=a.plan(cp.rows,cx,cs,10,today);ck(another.summary.ready&&!another.summary.changed&&another.summary.added===0,'catalog import idempotent');
  const verified=a.source([header,srcRow(4,today,'да')],opts);const strictLater=a.plan(cp.rows,verified,cs,10,today);ck(strictLater.rows.find(r=>r[0]===un.id)[8]==='unknown','normal reimport never silently authorizes existing catalog');
  const bad=a.source([header,srcRow(4,today,'нет'),srcRow(4,today,'нет','Другой')],{...opts,catalogOnly:true});ck(bad.summary.catalogOnly===0&&bad.summary.blockedNumbers===1,'identity conflict rejected');
@@ -72,7 +75,7 @@ function run(src){
  const blockedConflict=a.plan(rows,cxConflict,state,10,today);ck(!blockedConflict.summary.ready&&blockedConflict.summary.identityConflicts===1,'existing identity conflict blocks by default');
  const skipped=a.plan(rows,cxConflict,state,10,today,true);ck(skipped.summary.ready&&skipped.summary.skippedIdentityConflicts===1&&skipped.summary.added===1&&JSON.stringify(skipped.rows[1])===JSON.stringify(rows[1]),'explicit catalog conflict skip preserves exact old identity and date');
  fail(()=>a.plan(rows,x,state,10,today,true),'authorized mode cannot skip conflicts');
- const solo=a.init(settings,cp.rows.slice(4),scripts);const planOnly=a.tg(solo,{actor:'101',kind:'callback',input:'startday'},now,['101'],['101']);ck(solo.plans['101:'+today].ids.length===0&&Object.values(solo.contacts).every(c=>!c.owner),'catalog-only never fills plan');
+ const solo=a.init(settings,cp.rows.slice(4),scripts);const planOnly=a.tg(solo,{actor:'101',kind:'callback',input:'startday'},now,['101'],['101']);ck(solo.plans['101:'+today].ids.length===2&&Object.values(solo.contacts).filter(c=>c.owner).length===2,'internal plan fills quota without changing flags');
  return n;
 }
 if(require.main===module)console.log(JSON.stringify({passed:run(src)}));module.exports=run;
