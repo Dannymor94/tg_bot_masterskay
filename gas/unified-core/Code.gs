@@ -2056,7 +2056,8 @@ function pilotSource_(rows,options={}){
 }
 // r7.4 existing-workbook extension: editor-only; no fresh workbook, no history rewrite.
 // Source remains read-only. Only Clients A:K may change, with stable IDs and exact old A:J.
-function pilotExtendPlan_(rows,x,state,limit,today){
+function pilotExtendPlan_(rows,x,state,limit,today,skipCatalogConflicts=false){
+ require_(!skipCatalogConflicts||x.catalogOnly===true,'Identity conflict skip only for catalog-only mode');
  require_(x.ranked&&Array.isArray(x.blockedPhones)&&followDay_(today)&&Number.isSafeInteger(limit)&&limit>=1&&limit<=PILOT_INITIAL_LIMIT_,'Ranked extension requires explicit limit and source mapping');
  require_(Array.isArray(rows)&&rows.length>1&&rows.length<=PILOT_INITIAL_LIMIT_+1&&rows.every(r=>Array.isArray(r)&&r.length===11),'Invalid existing seed dimensions');
  require_(rows[0].slice(0,10).join('|')===PILOT_CLIENT_HEADER_.join('|')&&['','last_visit_day'].includes(rows[0][10]),'Invalid existing seed header');
@@ -2065,7 +2066,7 @@ function pilotExtendPlan_(rows,x,state,limit,today){
  const candidates=x.catalogOnly?x.catalogCandidates:x.eligible;
  const out=[PILOT_CLIENT_HEADER_V2_.slice()],byPhone=new Map(),blocked=new Set(x.blockedPhones),source=new Map(candidates.map(c=>[c.phone,c]));
  const summary={existing:rows.length-1,sourceRows:x.summary.rows,sourceEligible:x.summary.eligible,sourceDeniedRows:x.summary.deniedRows,sourceInvalidRows:x.summary.invalid,sourceDuplicates:x.summary.duplicates,sourceBlockedNumbers:x.summary.blockedNumbers,sourceUnknownVisit:x.summary.unknownVisitEligible,matched:0,datesUpdated:0,added:0,excludedExisting:0,blockedExisting:0,identityConflicts:0,invalidVisitRows:x.summary.invalidVisitRows,headerUpgrade:rows[0][10]==='',remainingNew:0};
- if(x.catalogOnly)Object.assign(summary,{importMode:'catalog_only',sourceCatalogOnly:x.summary.catalogOnly,sourceUnknownVisit:x.summary.unknownVisitCatalogOnly,addedCatalogOnly:0});
+ if(x.catalogOnly)Object.assign(summary,{importMode:'catalog_only',sourceCatalogOnly:x.summary.catalogOnly,sourceUnknownVisit:x.summary.unknownVisitCatalogOnly,addedCatalogOnly:0,skippedIdentityConflicts:0});
  let maxId=0;
  for(const row of rows.slice(1)){
   const id=str_(row[0]),c=state.contacts[id],profile=pilotProfile_(row),phone=digits_(profile.phone);
@@ -2078,7 +2079,7 @@ function pilotExtendPlan_(rows,x,state,limit,today){
   else if(blocked.has(phone)){summary.blockedExisting++;}
   else if(match){
    summary.matched++;
-   if(match.name!==profile.fullName||match.first!==profile.firstName)summary.identityConflicts++;
+   if(match.name!==profile.fullName||match.first!==profile.firstName){summary.identityConflicts++;if(skipCatalogConflicts)summary.skippedIdentityConflicts++;}
    else if(match.lastVisitDay>row[10]){next[10]=match.lastVisitDay;summary.datesUpdated++;}
   }
   out.push(next);
@@ -2092,7 +2093,7 @@ function pilotExtendPlan_(rows,x,state,limit,today){
  summary.added=count;if(x.catalogOnly)summary.addedCatalogOnly=count;summary.remainingNew=fresh.length-count;
  summary.total=summary.existing+count;
  // No valid candidates in the explicitly selected mode means no mutation, even a header-only change.
- summary.ready=candidates.length>0&&summary.invalidVisitRows===0&&summary.blockedExisting===0&&summary.identityConflicts===0&&!(fresh.length&&count===0);
+ summary.ready=candidates.length>0&&summary.invalidVisitRows===0&&summary.blockedExisting===0&&summary.identityConflicts===(summary.skippedIdentityConflicts||0)&&!(fresh.length&&count===0);
  if(candidates.length===0){summary.headerUpgrade=false;summary.changed=false;return {rows:rows.map(r=>r.slice()),summary};}
  summary.changed=summary.headerUpgrade||summary.datesUpdated>0||count>0;
  return {rows:out,summary};
@@ -2113,11 +2114,12 @@ function pilotExtendRead_(cfg,p){
  const raw=tab.getDataRange().getDisplayValues(),today=day_(new Date().toISOString());
  const limit=Number(p.getProperty('CRM_PILOT_IMPORT_LIMIT'));
  const importMode=p.getProperty('CRM_PILOT_IMPORT_MODE')||'authorized';require_(['authorized','catalog_only'].includes(importMode),'Invalid import mode');
- const x=pilotSource_(raw,{visitHeader,today,strict:true,catalogOnly:importMode==='catalog_only'}),plan=pilotExtendPlan_(rows,x,loaded.state,limit,today);
+ const skipCatalogConflicts=p.getProperty('CRM_PILOT_CATALOG_SKIP_CONFLICTS')==='yes';
+ const x=pilotSource_(raw,{visitHeader,today,strict:true,catalogOnly:importMode==='catalog_only'}),plan=pilotExtendPlan_(rows,x,loaded.state,limit,today,skipCatalogConflicts);
  if(plan.summary.ready)pilotExtendStateCheck_(loaded.state,loadCRM_(cfg,plan.rows.slice(1)).state,plan.rows);
  require_(pilotExtendProtectedDigest_(book)===protectedDigest,'Protected sheets changed during preview');
- const digest=webDigest_({type:'existing-pilot-extension-v1',importMode,target:cfg.sheetId,sourceId,tabName,visitHeader,limit,today,raw,rows,protectedDigest});
- return {book,client,rows,loaded,plan,protectedDigest,digest,sourceTab:tab,sourceDigest:webDigest_(raw),importMode};
+ const digest=webDigest_({type:'existing-pilot-extension-v1',importMode,skipCatalogConflicts,target:cfg.sheetId,sourceId,tabName,visitHeader,limit,today,raw,rows,protectedDigest});
+ return {book,client,rows,loaded,plan,protectedDigest,digest,sourceTab:tab,sourceDigest:webDigest_(raw),importMode,skipCatalogConflicts};
 }
 function pilotExtendProtectedDigest_(book){
  const names=['Настройки','Скрипты','История',LOG_SHEET,'Справочники','Меню'];
@@ -2154,7 +2156,7 @@ function applyCRMExistingPilotImport(){
   require_(x.sourceTab.getLastRow()<=20000&&x.sourceTab.getLastColumn()<=100&&webDigest_(x.sourceTab.getDataRange().getDisplayValues())===x.sourceDigest,'Import source changed after preview; refresh and approve again');
   // Consume the approval before any write. Uncertain results require a fresh read-only preview.
   p.deleteProperty('CRM_PILOT_EXTEND_APPROVED_DIGEST');p.deleteProperty('CRM_PILOT_EXTEND_MAINTENANCE');
-  if(x.importMode==='catalog_only')p.deleteProperty('CRM_PILOT_STORAGE_CONFIRMED');
+  if(x.importMode==='catalog_only'){p.deleteProperty('CRM_PILOT_STORAGE_CONFIRMED');if(x.skipCatalogConflicts)p.deleteProperty('CRM_PILOT_CATALOG_SKIP_CONFLICTS');}
   const sh=x.client,rows=x.plan.rows,extra=rows.length-sh.getMaxRows();
   if(extra>0)sh.insertRowsAfter(sh.getMaxRows(),extra);
   sh.getRange(1,11,rows.length,1).setNumberFormat('@');
