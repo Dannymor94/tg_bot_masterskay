@@ -98,6 +98,64 @@ async function main(){
    ck(!errors.length,'no JavaScript exceptions: '+errors.join(';'));
    await ctx.close();
   }
+
+  // Full card workflow against actual pure GAS planner. No external navigation.
+  {
+   const ctx=await browser.newContext({viewport:{width:390,height:800},reducedMotion:'reduce'}),page=await ctx.newPage(),errors=[],calls=[],journal=[];
+   const pilotRows=[['pilot-000001','Анна Тестовая','+12025550101','new','',0,'','Анна','да','да'],['pilot-000002','Мария Тестовая','+12025550102','new','',0,'','Мария','да','да']];
+   let state=api.init({...settings,mode:'PILOT'},pilotRows,scripts),drop=false;
+   page.on('pageerror',e=>errors.push(String(e)));
+   const token='v1.1796846400.'+'a'.repeat(64);
+   await page.route('**/*',async route=>{
+    const url=route.request().url();
+    if(url.startsWith(origin+'/'))return route.continue();
+    if(url==='https://telegram.org/js/telegram-web-app.js')return route.fulfill({contentType:'application/javascript',body:"window.opened=[];window.Telegram={WebApp:{initData:'synthetic',ready(){},expand(){},enableClosingConfirmation(){},disableClosingConfirmation(){},openTelegramLink(u){window.opened.push(u)},openLink(u){window.opened.push(u)}}};"});
+    if(url.startsWith('https://script.google.com/macros/s/')&&route.request().method()==='POST'){
+      const input=route.request().postDataJSON();calls.push(input);
+      const q=api.parse(JSON.stringify(input));
+      if(!q)throw Error('invalid browser command');
+      const working=structuredClone(state),digest=require('node:crypto').createHash('sha256').update(JSON.stringify(q.command)).digest('hex');
+      const r=api.web({state:working},'101',q,now,staff,admins,digest,true,true);
+      if(r.row){const payload=JSON.parse(r.row[6]);working.seen.add(r.row[0]);working.webReceipts[r.row[0]]=payload.receipt;state=working;journal.push(r.row);}
+      delete r.row;
+      if(drop&&input.action==='outcome'){drop=false;return route.abort();}
+      return route.fulfill({status:200,contentType:'application/json',headers:{'Access-Control-Allow-Origin':'*'},body:JSON.stringify({protocol,release:'1.2.0-r7',session:token,sessionExpires:1796846400,requestId:input.requestId,...r})});
+    }
+    return route.abort();
+   });
+   await page.goto(origin+'/index.html');await page.waitForFunction(()=>!document.getElementById('start').disabled);
+   await page.locator('#start').click();await page.locator('#card').waitFor({state:'visible'});
+   const first=await page.locator('#name').textContent(),before=journal.length;
+   await page.locator('#pick-tg').click();
+   ck((await page.evaluate(()=>window.opened)).length===1&&journal.length===before,'Telegram opening not a write');
+   ck(await page.locator('#pick-tg').getAttribute('aria-pressed')==='true','channel selected');
+   await page.locator('#outcome').click();
+   ck(await page.locator('#outcome-channel').getAttribute('open')===null,'already selected channel collapsed');
+   await page.locator('#outcome-channel-title').click();await page.locator('#outcome-pick-call').click();
+   await page.locator('#choices button').filter({hasText:'Нет ответа'}).click();
+   await page.locator('#outcome-channel-title').click();await page.locator('#outcome-pick-tg').click();
+   ck((await page.locator('#outcome-channel-title').textContent()).includes('Звонок')&&(await page.locator('#choices button').filter({hasText:'Нет ответа'}).getAttribute('aria-pressed'))==='true','incompatible channel change preserves result');
+   await page.locator('#choices button').filter({hasText:'Нет ответа'}).click();
+   await page.locator('#outcome-pick-tg').click();
+   await page.locator('#choices button').filter({hasText:'Разговор состоялся'}).click();
+   await page.locator('#note').fill('Синтетический тест');
+   drop=true;await page.locator('#save').click();await page.locator('#retry').waitFor({state:'visible'});
+   const failed=calls.at(-1),rows=journal.length;
+   ck(rows===before+1&&failed.session===token,'committed once before lost response');
+   await page.locator('#retry').click();await page.locator('#retry').waitFor({state:'hidden'});
+   await page.waitForFunction(()=>document.getElementById('status').textContent.includes('подтверждено'));
+   ck(JSON.stringify(calls.at(-1))===JSON.stringify(failed)&&journal.length===rows,'exact replay no duplicate');
+   ck(!errors.length,'workflow JS errors: '+errors.join(';'));
+   // Server plan now has the first contact recorded; test an existing waiting card through UI.
+   await page.locator('#nav-home').click();await page.locator('#day-plan button').filter({hasText:first}).click();
+   await page.locator('#card').waitFor({state:'visible'});
+   ck(await page.locator('#name').textContent()===first,'reopen original card');
+   const last=journal.length;await page.locator('#pick-wa').click();
+   ck((await page.evaluate(()=>window.opened)).at(-1).startsWith('https://wa.me/')&&journal.length===last,'existing conversation opens without journal mutation');
+   ck(!errors.length,'reopen no JS errors');
+   await ctx.close();
+  }
+
   console.log(JSON.stringify({browser:'Chromium',passed:n}));
  }finally{if(browser)await browser.close();await new Promise(resolve=>server.close(resolve));}
 }
