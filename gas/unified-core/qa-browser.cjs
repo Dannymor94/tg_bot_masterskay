@@ -52,6 +52,22 @@ async function main(){
    await page.goto(origin+'/index.html');
    await page.locator('#nav-report').waitFor();
    await page.waitForFunction(()=>!document.getElementById('nav-report').disabled);
+   ck(await page.locator('header #font').count()===0,'font not in header');
+   if(actor==='101'){
+     ck(!await page.locator('#appearance-fallback').isVisible(),'admin home free of appearance controls');
+     await page.locator('#nav-admin').click();
+     ck(await page.locator('#appearance-admin #font').isVisible(),'font accessible in Settings');
+     await page.locator('#font').click();
+     ck(await page.locator('html').getAttribute('data-font')==='large','font changed locally');
+     await page.locator('#font').click();await page.locator('#font').click();await page.locator('#font').click();
+     ck(await page.locator('html').getAttribute('data-font')==='normal','font cycle preserved');
+   }else{
+     ck(await page.locator('#appearance-fallback #settings').isVisible(),'staff appearance fallback');
+     await page.locator('#settings summary').click();
+     ck(await page.locator('#appearance-fallback #font').isVisible(),'staff font accessible');
+     await page.locator('#settings summary').click();
+   }
+   ck(calls.length===1,'appearance does not write or read server');
    await page.locator('#nav-report').click();
    await page.locator('#period-result').waitFor({state:'visible'});
    ck(calls.length===2,'one home and one report request');

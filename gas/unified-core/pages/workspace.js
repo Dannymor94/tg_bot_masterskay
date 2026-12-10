@@ -2,7 +2,7 @@
 (function(root,factory){const api=factory();if(typeof module==='object'&&module.exports)module.exports=api;else api.mount(root);})(typeof window==='object'?window:this,function(){
 'use strict';
 const API='https://script.google.com/macros/s/AKfycbxsNrbLKPw8nfgli-ZpqDexGPO7sc3eEZqkqf-ieq5wdS_A51jFZNndH7cvgCt0iekY0A/exec';
-const protocol='crm-demo-v1',release='1.2.0-r7',uiRelease='r7.3.1';
+const protocol='crm-demo-v1',release='1.2.0-r7',uiRelease='r7.3.2';
 const channels={wa:'WhatsApp',tg:'Telegram',max:'MAX',call:'Звонок',other:'Другой'};
 const sizes=['compact','normal','large','xlarge'];
 const themes=['system','light','dark'];
@@ -275,7 +275,7 @@ function mount(win){
  let size='normal';try{size=fontSize(win.localStorage);}catch(_){}
  function showFont(){doc.documentElement.dataset.font=size;const names={compact:'Компактный',normal:'Обычный',large:'Крупный',xlarge:'Очень крупный'};get('font').textContent='Аа · '+names[size];get('font').setAttribute('aria-label','Размер текста: '+names[size]+'. Нажмите для изменения');}
  showFont();get('font').addEventListener('click',()=>{size=nextFont(size);try{win.localStorage.setItem('masterskaya-font-v1',size);}catch(_){}showFont();});
- let c,delight=null;
+ let c,delight=null,appearanceInAdmin=false;
  try{delight=win.CRMDelight.mount(doc,tg,win.localStorage,win.matchMedia?.('(prefers-reduced-motion: reduce)'));}catch(_){}
  const effect=fn=>{try{if(delight)fn(delight);}catch(_){}};
  function notice(text,kind='',pop=false){status.textContent=text;status.className=kind;if(toastTimer)clearTimeout(toastTimer);toast.hidden=true;if(pop){toast.textContent=(kind==='good'?'✓ ':kind==='bad'?'! ':'')+text;toast.className='action-toast '+kind;toast.hidden=false;if(kind!=='busy')toastTimer=setTimeout(()=>{toast.hidden=true;},kind==='bad'?6500:3000);}}
@@ -293,6 +293,10 @@ function mount(win){
  function render(s){
   const switched=lastView!==s.view;if(switched){if(lastView==='home'||lastView==='clients')scrollPositions[lastView]=win.scrollY||0;lastView=s.view;}
   const snap=s.snapshot,card=snap?.card,disabled=s.busy||!!s.pending||s.stale;
+  // Reparent the existing local controls; keep listeners and preferences intact.
+  const adminAppearance=snap?.capabilities?.adminSettings===1;
+  if(appearanceInAdmin!==adminAppearance){const panel=get('settings');get(adminAppearance?'appearance-admin':'appearance-fallback').append(panel);panel.open=adminAppearance;appearanceInAdmin=adminAppearance;}
+  get('appearance-fallback').hidden=adminAppearance;
   get('release-label').textContent='V1.2 · '+uiRelease+' · '+(snap?.mode==='PILOT'?'ПИЛОТ':snap?.mode==='DEMO'?'ДЕМО':'Подключение');get('exclude-box').hidden=!card?.canExclude;for(const k of ['optout','invalid'])get('exclude-'+k).disabled=disabled||s.dirty||!card?.canExclude;get('contact-mode').textContent=snap?.mode==='PILOT'?'Нажатие открывает приложение, если контакт доступен. Отправку отмечайте вручную.':'Демо: кнопки выбирают канал, внешние переходы отключены.';get('card-contact-actions').hidden=!(card?.canRecord||canContact(snap));get('journal-warning').hidden=!snap?.journal?.warning;get('journal-warning').textContent=snap?.journal?.warning?'Журнал: '+snap.journal.used+' из '+snap.journal.limit+'. '+(snap.journal.full?'Запись остановлена.':'Нужна проверка вместимости.')+' Обратитесь к администратору.':'';
   renderSessionStatus();
   doc.documentElement.dataset.busy=s.busy?'yes':'no';get('operation-progress').hidden=!s.busy;get('operation-progress').textContent=s.busy?(actionLabels[s.pending?.action]||'Выполняем')+'…':'';

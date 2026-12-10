@@ -26,6 +26,7 @@ async function run(src,html){
  const settle=async()=>{for(let i=0;i<30;i++)await Promise.resolve();};
  const c=api.mount(win);await settle();
  ck(calls===1&&!nodes.home.hidden&&!nodes.delight.hidden,'authenticated home');
+ ck(nodes['appearance-fallback'].hidden&&nodes['appearance-admin'].children.includes(nodes.settings),'appearance relocated to admin settings');
  ck(nodes['day-summary'].children.length===3&&nodes['day-plan'].children.length===3,'day groups rendered');
  const nBefore=calls;await c.act('open',outside);ck(c.read().snapshot.card.id===outside.id&&calls===nBefore+1,'off-plan card');c.navigate('home');nodes.start.click();await settle();ck(c.read().snapshot.card.id==='demo-01'&&calls===nBefore+2,'continue actual active');c.navigate('home');
  const baselineCalls=calls;
