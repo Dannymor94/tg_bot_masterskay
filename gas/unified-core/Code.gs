@@ -891,7 +891,9 @@ function apply_(s,op) {
   if(op.type==='contact'){
     require_(!!s.contacts[op.id],'Unknown contact');
     require_(op.patch.rev===s.contacts[op.id].rev+1,'Contact revision conflict');
-    Object.assign(s.contacts[op.id],op.patch);
+    // Visit date belongs to the immutable seed profile, not historical business patches (including old undo).
+    const patch=Object.assign({},op.patch);delete patch.lastVisitDay;
+    Object.assign(s.contacts[op.id],patch);
   }else if(op.type==='plan'){require_(Array.isArray(op.plan.ids)&&!s.plans[op.key],'Duplicate day plan');
     if(op.plan.analytics){const a=op.plan.analytics;require_([1,2].includes(a.schema)&&a.configVersion===s.cfg.version&&
       (a.schema===1?a.campaignKey===analyticsCampaign_(s,a.configVersion).key:a.scope==='person_day'&&!Object.prototype.hasOwnProperty.call(a,'campaignKey'))&&op.plan.quota===s.cfg.quota,'Invalid analytics plan metadata');}
@@ -1650,7 +1652,7 @@ function plan_(s,event,now,staff,admins){
         due:active.phase==='first'?'':now});
     }
     const restored=copy_(u.before);
-    delete restored.rev;
+    delete restored.rev;delete restored.lastVisitDay;
     patch(c,restored);
     emit({type:'undo_activity',actor:a,key:u.key,count:u.count});
     if(s.interactions['i:'+u.key])emit({type:'interaction_void_v1',id:'i:'+u.key,actor:a,key:u.key,at:now});
@@ -2024,20 +2026,123 @@ function pilotSource_(rows,options={}){
  require_(ix.every((i,j)=>i>=0&&header.lastIndexOf(required[j])===i),'Invalid source headers');
  const ranked=typeof options.visitHeader==='string'&&options.visitHeader.length>0,visitIndex=ranked?header.indexOf(options.visitHeader):-1;
  if(ranked)require_(followDay_(options.today)&&visitIndex>=0&&header.lastIndexOf(options.visitHeader)===visitIndex&&!required.includes(options.visitHeader),'Invalid last-visit source column');
- const groups=Object.create(null),summary={rows:0,invalid:0,deniedRows:0,duplicates:0,blockedNumbers:0,eligible:0,...(ranked?{invalidVisitRows:0,unknownVisitEligible:0,knownVisitEligible:0}:{})};
+ const groups=Object.create(null),malformed=new Set(),summary={rows:0,invalid:0,deniedRows:0,duplicates:0,blockedNumbers:0,eligible:0,...(ranked?{invalidVisitRows:0,unknownVisitEligible:0,knownVisitEligible:0}:{})};
  for(const r of rows.slice(1)){
   if(!r.some(v=>str_(v)))continue;summary.rows++;
   const raw=str_(r[ix[3]]),phone=digits_(raw),first=str_(r[ix[0]]),name=[r[ix[1]],r[ix[0]],r[ix[2]]].map(str_).filter(Boolean).join(' ');
   const allowed=str_(r[ix[4]]).toLowerCase()==='да'&&str_(r[ix[5]]).toLowerCase()==='да';if(!allowed)summary.deniedRows++;
-  if(!/^[+\d\s().-]+$/.test(raw)||!/^[1-9]\d{7,14}$/.test(phone)){summary.invalid++;continue;}
+  if(!/^[+\d\s().-]+$/.test(raw)||!/^[1-9]\d{7,14}$/.test(phone)){summary.invalid++;if(options.strict&&/^[1-9]\d{7,14}$/.test(phone))malformed.add(phone);continue;}
   const lastVisitDay=ranked?visitDay_(r[visitIndex],options.today):undefined;if(ranked&&lastVisitDay===null)summary.invalidVisitRows++;
   const ok=allowed&&lastVisitDay!==null&&pilotNameValid_(first,80)&&pilotNameValid_(name)&&[str_(r[ix[1]]),str_(r[ix[2]])].every(v=>!v||pilotNameValid_(v,80));
   const g=groups[phone];if(g){summary.duplicates++;g.ok=g.ok&&ok&&g.name===name&&g.first===first;if(ranked&&lastVisitDay&&(lastVisitDay>(g.lastVisitDay||'')))g.lastVisitDay=lastVisitDay;}else groups[phone]={ok,name,first,phone,...(ranked?{lastVisitDay:lastVisitDay||''}:{})};
  }
- const eligible=Object.values(groups).filter(g=>g.ok);summary.eligible=eligible.length;summary.blockedNumbers=Object.keys(groups).length-eligible.length;
+ const eligible=Object.values(groups).filter(g=>g.ok&&!malformed.has(g.phone));summary.eligible=eligible.length;summary.blockedNumbers=new Set([...Object.keys(groups).filter(k=>!groups[k].ok),...malformed]).size;
  if(ranked){eligible.sort((a,b)=>visitCompare_(a,b)||a.phone.localeCompare(b.phone));summary.knownVisitEligible=eligible.filter(x=>x.lastVisitDay).length;summary.unknownVisitEligible=eligible.length-summary.knownVisitEligible;}
- return {summary,eligible,ranked};
+ return {summary,eligible,ranked,...(options.strict?{blockedPhones:[...new Set([...Object.keys(groups).filter(k=>!groups[k].ok),...malformed])]}:{})};
 }
+// r7.4 existing-workbook extension: editor-only; no fresh workbook, no history rewrite.
+// Source remains read-only. Only Clients A:K may change, with stable IDs and exact old A:J.
+function pilotExtendPlan_(rows,x,state,limit,today){
+ require_(x.ranked&&Array.isArray(x.blockedPhones)&&followDay_(today)&&Number.isSafeInteger(limit)&&limit>=1&&limit<=PILOT_INITIAL_LIMIT_,'Ranked extension requires explicit limit and source mapping');
+ require_(Array.isArray(rows)&&rows.length>1&&rows.length<=PILOT_INITIAL_LIMIT_+1&&rows.every(r=>Array.isArray(r)&&r.length===11),'Invalid existing seed dimensions');
+ require_(rows[0].slice(0,10).join('|')===PILOT_CLIENT_HEADER_.join('|')&&['','last_visit_day'].includes(rows[0][10]),'Invalid existing seed header');
+ require_(rows[0][10]!==''||rows.slice(1).every(r=>r[10]===''),'Unmapped existing visit column');
+ require_(state.mode==='PILOT'&&Object.keys(state.contacts).length===rows.length-1,'Existing seed/state mismatch');
+ const out=[PILOT_CLIENT_HEADER_V2_.slice()],byPhone=new Map(),blocked=new Set(x.blockedPhones),source=new Map(x.eligible.map(c=>[c.phone,c]));
+ const summary={existing:rows.length-1,sourceEligible:x.summary.eligible,matched:0,datesUpdated:0,added:0,excludedExisting:0,blockedExisting:0,identityConflicts:0,invalidVisitRows:x.summary.invalidVisitRows,headerUpgrade:rows[0][10]==='',remainingNew:0};
+ let maxId=0;
+ for(const row of rows.slice(1)){
+  const id=str_(row[0]),c=state.contacts[id],profile=pilotProfile_(row),phone=digits_(profile.phone);
+  require_(c&&/^pilot-\d{6}$/.test(id)&&!byPhone.has(phone)&&c.phone===profile.phone&&c.fullName===profile.fullName&&c.firstName===profile.firstName,'Existing seed identity conflict');
+  require_(row.every(v=>typeof v==='string'||typeof v==='number')&&row.every(v=>typeof v!=='string'||!v.startsWith('=')),'Unsafe existing seed value');
+  require_(visitDay_(row[10],today)!==null&&str_(row[10])===visitDay_(row[10],today),'Invalid existing visit date');
+  byPhone.set(phone,id);maxId=Math.max(maxId,Number(id.slice(6)));
+  const next=row.slice(),match=source.get(phone);
+  if(['optout','invalid'].includes(c.status)){summary.excludedExisting++;}
+  else if(blocked.has(phone)){summary.blockedExisting++;}
+  else if(match){
+   summary.matched++;
+   if(match.name!==profile.fullName||match.first!==profile.firstName)summary.identityConflicts++;
+   else if(match.lastVisitDay>row[10]){next[10]=match.lastVisitDay;summary.datesUpdated++;}
+  }
+  out.push(next);
+ }
+ const fresh=x.eligible.filter(c=>!byPhone.has(c.phone));
+ const count=Math.min(limit,fresh.length,PILOT_INITIAL_LIMIT_-summary.existing);
+ require_(maxId+count<=999999,'Client ID range exhausted');
+ for(const c of fresh.slice(0,count)){
+  out.push(['pilot-'+String(++maxId).padStart(6,'0'),c.name,c.phone,'new','',0,'',c.first,'да','да',c.lastVisitDay]);
+ }
+ summary.added=count;summary.remainingNew=fresh.length-count;
+ summary.total=summary.existing+count;
+ summary.ready=summary.invalidVisitRows===0&&summary.blockedExisting===0&&summary.identityConflicts===0&&!(fresh.length&&count===0);
+ summary.changed=summary.headerUpgrade||summary.datesUpdated>0||count>0;
+ return {rows:out,summary};
+}
+function pilotExtendRead_(cfg,p){
+ require_(cfg.mode==='PILOT','Existing extension requires the current PILOT workbook');
+ const book=SpreadsheetApp.openById(cfg.sheetId),client=book.getSheetByName('Клиенты');
+ require_(client&&client.getLastColumn()<=11&&client.getMaxColumns()>=11&&client.getLastRow()>=2&&client.getLastRow()<=PILOT_INITIAL_LIMIT_+1,'Unexpected client sheet dimensions');
+ const range=client.getRange(1,1,client.getLastRow(),11);
+ require_(range.getFormulas().every(r=>r.every(v=>v==='')),'Client seed formulas are not allowed');
+ const rows=range.getValues(),loaded=loadCRM_(cfg);
+ const sourceId=p.getProperty('CRM_IMPORT_SOURCE_ID')||cfg.sheetId,tabName=str_(p.getProperty('CRM_IMPORT_SOURCE_TAB')),visitHeader=str_(p.getProperty('CRM_IMPORT_LAST_VISIT_HEADER'));
+ require_(sourceId!==p.getProperty('CRM_DEMO_SHEET_ID')&&tabName&&visitHeader,'Set explicit private source tab and visit column');
+ // When the source is inside the working workbook, only the explicitly named import tab is permitted.
+ if(sourceId===cfg.sheetId)require_(tabName==='Импорт клиентов','Use the dedicated Импорт клиентов source tab');
+ const tab=SpreadsheetApp.openById(sourceId).getSheetByName(tabName);
+ require_(tab&&tab.getLastRow()<=20000&&tab.getLastColumn()<=100,'Source unavailable or too large');
+ const raw=tab.getDataRange().getDisplayValues(),today=day_(new Date().toISOString());
+ const limit=Number(p.getProperty('CRM_PILOT_IMPORT_LIMIT'));
+ const x=pilotSource_(raw,{visitHeader,today,strict:true}),plan=pilotExtendPlan_(rows,x,loaded.state,limit,today);
+ const protectedDigest=pilotExtendProtectedDigest_(book);
+ const digest=webDigest_({type:'existing-pilot-extension-v1',target:cfg.sheetId,sourceId,tabName,visitHeader,limit,today,raw,rows,protectedDigest});
+ return {book,client,rows,loaded,plan,protectedDigest,digest};
+}
+function pilotExtendProtectedDigest_(book){
+ const names=['Настройки','Скрипты','История',LOG_SHEET];
+ return webDigest_(names.map(n=>{const sh=book.getSheetByName(n);require_(sh,'Missing protected CRM sheet');return [n,sh.getDataRange().getValues(),sh.getDataRange().getFormulas()];}));
+}
+function pilotExtendStateCheck_(before,after,rows){
+ const oldKeys=Object.keys(before.contacts),nextKeys=Object.keys(after.contacts);
+ require_(nextKeys.length===rows.length-1&&oldKeys.every(id=>after.contacts[id]),'Client count/identity readback failed');
+ const strip=c=>{const x=Object.assign({},c);delete x.lastVisitDay;return x;};
+ require_(oldKeys.every(id=>JSON.stringify(strip(before.contacts[id]))===JSON.stringify(strip(after.contacts[id]))),'Existing client state changed');
+ require_(rows.slice(1).every(r=>after.contacts[r[0]]?.lastVisitDay===r[10]),'Visit date readback failed');
+ const rest=s=>{const x=Object.assign({},s,{seen:[...s.seen]});delete x.contacts;return x;};
+ require_(JSON.stringify(rest(before))===JSON.stringify(rest(after)),'Existing journal projection changed');
+}
+function previewCRMExistingPilotImport(){
+ const lock=LockService.getScriptLock();require_(lock.tryLock(5000),'CRM busy');
+ try{const p=PropertiesService.getScriptProperties(),cfg=config_();const x=pilotExtendRead_(cfg,p);
+  const result={...x.plan.summary,digest:x.digest};console.log(JSON.stringify(result));return result;
+ }finally{lock.releaseLock();}
+}
+// Explicit editor-only apply. Operator must pause staff activity and direct sheet edits,
+// confirm version history/recovery, and approve a fresh preview. No automatic retries of writes.
+function applyCRMExistingPilotImport(){
+ const lock=LockService.getScriptLock();require_(lock.tryLock(5000),'CRM busy');
+ try{
+  const p=PropertiesService.getScriptProperties(),cfg=config_(),x=pilotExtendRead_(cfg,p);
+  require_(x.plan.summary.ready,'Resolve import conflicts before applying');
+  if(!x.plan.summary.changed){const result={...x.plan.summary,applied:false,noop:true};console.log(JSON.stringify(result));return result;}
+  require_(p.getProperty('CRM_PILOT_EXTEND_APPROVED_DIGEST')===x.digest&&p.getProperty('CRM_PILOT_EXTEND_MAINTENANCE')==='yes','Approve exact preview and maintenance window');
+  assertTestBot_(cfg);
+  // Consume the approval before any write. Uncertain results require a fresh read-only preview.
+  p.deleteProperty('CRM_PILOT_EXTEND_APPROVED_DIGEST');p.deleteProperty('CRM_PILOT_EXTEND_MAINTENANCE');
+  const sh=x.client,rows=x.plan.rows,extra=rows.length-sh.getMaxRows();
+  if(extra>0)sh.insertRowsAfter(sh.getMaxRows(),extra);
+  sh.getRange(1,11,rows.length,1).setNumberFormat('@');
+  if(rows.length>x.rows.length)sh.getRange(x.rows.length+1,1,rows.length-x.rows.length,11).setNumberFormat('@');
+  // One rectangular value write; old A:J values are copied unchanged. Do not clear, sort or rewrite history.
+  sh.getRange(1,1,rows.length,11).setValues(rows);SpreadsheetApp.flush();
+  require_(sh.getLastRow()===rows.length&&JSON.stringify(sh.getRange(1,1,rows.length,11).getValues())===JSON.stringify(rows),'Client seed readback failed; stop and inspect version history');
+  require_(pilotExtendProtectedDigest_(x.book)===x.protectedDigest,'Protected sheets changed; stop and reconcile');
+  pilotExtendStateCheck_(x.loaded.state,loadCRM_(cfg).state,rows);
+  const result={...x.plan.summary,applied:true};console.log(JSON.stringify(result));return result;
+ }finally{lock.releaseLock();}
+}
+
 function pilotSourceRead_(){
  const p=PropertiesService.getScriptProperties(),source=p.getProperty('CRM_IMPORT_SOURCE_ID'),target=p.getProperty('CRM_PILOT_SHEET_ID'),demo=p.getProperty('CRM_DEMO_SHEET_ID');
  require_(source&&target&&demo&&new Set([source,target,demo]).size===3,'Set distinct source, pilot and demo workbooks');
