@@ -1576,7 +1576,7 @@ function plan_(s,event,now,staff,admins){
       result.callbackNotice='Результаты сохранены';return result;
     }
     if(k==='sent'){
-      if(c.eligible===false||!['claimed','ready'].includes(c.status))return stale();
+      if(c.eligible===false&&event.kind!=='web'||!['claimed','ready'].includes(c.status))return stale();
       // Record an already completed action even if admin paused subsequent outreach.
       if(c.phase==='first'){
         extendPlan(c);
@@ -2722,7 +2722,7 @@ function webSnapshot_(s,a,now,cardId,historyOffset=0){
    const canRecord=['claimed','ready'].includes(own.status),canSend=canRecord&&own.eligible!==false&&!(s.cfg.paused&&own.phase==='first');
    const history=cardHistory_(s,own,a,historyOffset),task=s.followups[own.id],due=task?.due||own.due||'';
    card={id:own.id,rev:own.rev,name:own.fullName,phone:own.phone,stage:STAGES[stage_(s,own)].label,...visitInfo_(own,d),
-     status:own.status,phase:own.phase,...(own.eligible===false?{communicationUnverified:true}:{}),canContact:own.eligible!==false&&['claimed','ready','waiting'].includes(own.status)&&!(s.cfg.paused&&own.phase==='first'),due:own.due,followup:s.followups[own.id]?copy_(s.followups[own.id]):null,canRecord,canSend,canResume:['queued','waiting','ready'].includes(own.status)&&!(s.cfg.paused&&own.phase==='first'),
+     status:own.status,phase:own.phase,...(own.eligible===false?{communicationUnverified:true,canRecordSent:canRecord}:{}),canContact:own.eligible!==false&&['claimed','ready','waiting'].includes(own.status)&&!(s.cfg.paused&&own.phase==='first'),due:own.due,followup:s.followups[own.id]?copy_(s.followups[own.id]):null,canRecord,canSend,canResume:['queued','waiting','ready'].includes(own.status)&&!(s.cfg.paused&&own.phase==='first'),
      script:canSend?templateFor_(s,own).text:'',scriptVersion:own.version,...(own.eligible!==false&&!['closed','invalid','optout'].includes(own.status)&&!(s.cfg.paused&&own.phase==='first')?{help:helpProjection_(s,own,task)}:{}),nextDueDay:due?day_(due):'',nextGoal:task?FU_GOALS_[task.goal]:'',lastNote:history.latestNote,lastInteraction:history.last,taskTimeline:taskTimeline_(s,own,a),
      history:history.rows,historyPage:{schema:1,offset:history.offset,pageSize:history.pageSize,total:history.total,hasNext:history.hasNext}};
  }
