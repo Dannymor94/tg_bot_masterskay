@@ -2,7 +2,7 @@
 const fs=require('node:fs'),path=require('node:path');
 const src=fs.readFileSync(path.join(__dirname,'Code.gs'),'utf8');
 function run(src){
- const api=new Function(src+'\nreturn {seed:dynConfigSeed_,tables:dynConfigTables_,draft:dynDraft_,project:dynConfigProjection_,read:dynReadDraft_,replay:dynReplay_,apply:dynJournalApply_};')();
+ const api=new Function(src+'\nreturn {seed:dynConfigSeed_,tables:dynConfigTables_,draft:dynDraft_,project:dynConfigProjection_,read:dynReadDraft_,replay:dynReplay_,apply:dynJournalApply_,setup:dynSetupTables_,preview:dynPreview_,prepare:dynPrepareCommit_};')();
  let n=0;const ck=(x,m)=>{if(!x)throw Error(m);n++;};
  const denied=fn=>{try{fn();return false;}catch(_){return true;}};
  const seed=api.seed(),t=api.tables(seed),draft=(d=t.dictionaries,m=t.menu,p=seed)=>api.draft(d,m,p);
@@ -50,6 +50,32 @@ function run(src){
  ck(denied(()=>api.apply(state,'d:4','owner:config',{ops:[{type:'dynamic_config_v1',config:v4}],receipt:{}})),'cannot mix web receipt');
  ck(denied(()=>api.replay(v3,{...v4,extra:true})),'canonical snapshot only');
  ck(state.dynamicConfig.version===3,'invalid draft leaves accepted state intact');
+ const sha=x=>require('node:crypto').createHash('sha256').update(JSON.stringify(x)).digest('hex');
+ const accepted={cfg:{version:1},seen:new Set()};
+ const preview=api.preview(fake(added,t.menu),accepted,sha);
+ ck(preview.changed&&preview.currentVersion===1&&preview.nextVersion===2&&preview.digest.length===64,'preview binds exact content');
+ const loaded={state:accepted,history:{getLastRow:()=>10}};
+ const prepared=api.prepare(fake(added,t.menu),loaded,preview.digest,'2026-12-10T08:00:00.000Z',sha);
+ ck(prepared.changed&&prepared.row[0]==='d:2'&&prepared.row[2]==='owner:config'&&JSON.parse(prepared.row[6]).ops[0].config.version===2&&!accepted.dynamicConfig,'prepare no write or state mutation');
+ const modified=added.map(r=>r[0]==='need.pilates'?[...r.slice(0,2),'Пилатес плюс',...r.slice(3)]:r);
+ ck(denied(()=>api.prepare(fake(modified,t.menu),loaded,preview.digest,'2026-12-10T08:00:00.000Z',sha)),'changed draft rejected after preview');
+ ck(denied(()=>api.prepare(fake(added,t.menu),{...loaded,history:{getLastRow:()=>10001}},preview.digest,'2026-12-10T08:00:00.000Z',sha)),'full journal blocks config');
+ ck(!api.prepare(fake(t.dictionaries,t.menu),loaded,'','2026-12-10T08:00:00.000Z',sha).changed,'unchanged no event');
+ // Sheet setup fixture: existing data is not overwritten; missing sheets get seed.
+ const sheets=new Map();let writes=0,protection=0;
+ const mockSheet=(initial=[])=>{let rows=initial.map(r=>r.slice());return {
+   getLastRow:()=>rows.length,getLastColumn:()=>rows[0]?.length||0,setFrozenRows:()=>{},
+   getRange:(row,col,h,w)=>typeof row==='string'?{protect:()=>({setDescription:()=>({setWarningOnly:v=>{if(v)protection++;}})})}:{
+     getValues:()=>rows.map(r=>r.slice()),getFormulas:()=>rows.map(r=>r.map(()=>'')),
+     setValues:values=>{writes++;if(row===1)rows=values.map(r=>r.slice());else for(let i=0;i<values.length;i++)rows[row+i-1][col-1]=values[i][0];},
+     insertCheckboxes:()=>{}
+   }
+ };};
+ const book={getSheetByName:name=>sheets.get(name)||null,insertSheet:name=>{const sh=mockSheet();sheets.set(name,sh);return sh;}};
+ ck(api.setup(book,seed).length===2&&writes===4&&protection===2,'setup seeds only missing sheets');
+ ck(api.setup(book,seed).length===0&&writes===4,'setup idempotent and preserves edits');
+ const invalidBook={getSheetByName:name=>name==='Меню'?mockSheet([['bad']]):null,insertSheet:()=>{throw Error('must not create');}};
+ ck(denied(()=>api.setup(invalidBook,seed)),'validate existing sheet before creation');
  return n;
 }
 if(require.main===module)console.log(JSON.stringify({passed:run(src)}));module.exports=run;

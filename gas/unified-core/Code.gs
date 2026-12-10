@@ -391,6 +391,78 @@ function dynJournalApply_(s,key,actor,payload){
   s.dynamicConfig=accepted;
 }
 
+
+// CFG-02/06: explicit editor-only DEMO setup/preview. No public activation route
+// until taxonomy, clients and rollout are compatible with the new journal.
+function dynEditorContext_(){
+  const cfg=config_(),p=PropertiesService.getScriptProperties();
+  require_(cfg.mode==='DEMO'&&p.getProperty('CRM_PILOT_ENABLED')!=='yes','Настройки пока доступны только в DEMO');
+  require_(p.getProperty('CRM_DYNAMIC_CONFIG_SHEET_ID')===cfg.sheetId,'Подтвердите ID выбранной DEMO таблицы');
+  return cfg;
+}
+function dynWithEditorLock_(fn){
+  const lock=LockService.getScriptLock();require_(lock.tryLock(5000),'CRM busy');
+  try{const cfg=dynEditorContext_();return fn(cfg,loadCRM_(cfg),SpreadsheetApp.openById(cfg.sheetId));}finally{lock.releaseLock();}
+}
+function dynSetupTables_(book,accepted){
+  const tables=dynConfigTables_(accepted),specs=[
+    {name:'Справочники',rows:tables.dictionaries,header:DYN_DICT_HEADER_,max:160},
+    {name:'Меню',rows:tables.menu,header:DYN_MENU_HEADER_,max:Object.keys(DYN_MENU_).length}
+  ];
+  // Validate both present sheets before creating anything; never replace existing data.
+  const current=specs.map(s=>book.getSheetByName(s.name)?dynReadTable_(book,s.name,s.header,s.max):s.rows);
+  dynDraft_(current[0],current[1],accepted);
+  const created=[];
+  for(const s of specs){
+    if(book.getSheetByName(s.name))continue;
+    const sheet=book.insertSheet(s.name),n=s.rows.length,w=s.header.length;
+    sheet.getRange(1,1,n,w).setValues(s.rows);
+    sheet.setFrozenRows(1);
+    // Warning-only technical ID protection; owner can explicitly add new IDs.
+    sheet.getRange('A:A').protect().setDescription('CRM: постоянные ID, не переиспользовать').setWarningOnly(true);
+    sheet.getRange(2,w,n-1,1).insertCheckboxes();
+    // insertCheckboxes resets values; restore accepted booleans explicitly.
+    sheet.getRange(2,w,n-1,1).setValues(s.rows.slice(1).map(r=>[r[w-1]]));
+    created.push(s.name);
+  }
+  return created;
+}
+function setupCRMDynamicConfig(){
+  return dynWithEditorLock_((cfg,loaded,book)=>{
+    const current=loaded.state.dynamicConfig||dynConfigSeed_(),created=dynSetupTables_(book,current);
+    SpreadsheetApp.flush();dynReadDraft_(book,current);
+    const result={mode:cfg.mode,created,version:current.version,activated:false};
+    console.log(JSON.stringify(result));return result;
+  });
+}
+function dynPreview_(book,state,hash){
+  const current=state.dynamicConfig||dynConfigSeed_(),next=dynReadDraft_(book,current),changed=next.version!==current.version;
+  const digest=hash({base:current.version,config:next});
+  require_(/^[a-f0-9]{64}$/.test(digest),'Invalid configuration digest');
+  return {currentVersion:current.version,nextVersion:next.version,changed,digest,dictionaries:next.dictionaries.length,menu:next.menu.length,next};
+}
+function previewCRMDynamicConfig(){
+  return dynWithEditorLock_((cfg,loaded,book)=>{
+    const p=dynPreview_(book,loaded.state,webDigest_);
+    const {next,...safe}=p;console.log(JSON.stringify(safe));return safe;
+  });
+}
+// Prepared commit only: caller must have the shared lock and explicit reviewed
+// digest. This helper is not reachable from a live route/editor entry point yet.
+function dynPrepareCommit_(book,loaded,approvedDigest,now,hash){
+  const preview=dynPreview_(book,loaded.state,hash);
+  if(!preview.changed)return {changed:false,version:preview.currentVersion};
+  require_(typeof approvedDigest==='string'&&approvedDigest===preview.digest,'Настройки изменились после проверки');
+  require_(!journalCapacity_(loaded.history.getLastRow()).full,'Журнал заполнен');
+  require_(analyticsTime_(now),'Invalid configuration time');
+  const next=preview.next,current=loaded.state.dynamicConfig||dynConfigSeed_();
+  dynReplay_(current,next);
+  const key='d:'+next.version,payload={ops:[{type:'dynamic_config_v1',config:next}]};
+  require_(!loaded.state.seen.has(key),'Duplicate configuration event');
+  const body=JSON.stringify(payload);require_(body.length<45000,'Event too large');
+  return {changed:true,version:next.version,row:[key,now,'owner:config','','dynamic_config',loaded.state.cfg.version,body,'OK']};
+}
+
 function analyticsTags_(selected,reasons,needs,version=2){
   const valid=(xs,v)=>Array.isArray(xs)&&xs.length<=Object.keys(v).length&&new Set(xs).size===xs.length&&xs.every(x=>typeof x==='string'&&Object.prototype.hasOwnProperty.call(v,x));
   return valid(reasons,AN_REASONS_)&&valid(needs,version===1?AN_NEEDS_V1_:AN_NEEDS_)&&
@@ -2571,7 +2643,7 @@ function webPlan_(loaded,a,request,now,staff,admins,digest,analyticsEnabled=fals
  if(w.action==='admin_config'&&!admins.includes(a))return {ok:false,code:'FORBIDDEN'};
  if(w.action==='admin_config'&&!analyticsEnabled)return {ok:false,code:'DISABLED'};
  if(['report','report_export'].includes(w.action)){if(s.seen.has(key))return {ok:false,code:'CONFLICT'};if(w.action==='report_export'&&!admins.includes(a))return {ok:false,code:'FORBIDDEN'};const r=reportRead_(s,a,w,now,staff,admins,analyticsEnabled);return w.action==='report_export'&&r.ok?{ok:true,reportExport:reportCsv_(r.report)}:r;}
- const snap=(id,offset=0)=>{const x=webSnapshot_(s,a,now,id,offset);x.capabilities.adminSettings=analyticsEnabled===true&&admins.includes(a)?1:0;if(x.capabilities.adminSettings)x.admin=adminProjection_(s,staff,admins);x.capabilities.catalogMore=1;x.capabilities.extraClients=creditEnabled===true&&creditPlan_(s,a,day_(now))?1:0;x.extra={available:s.cfg.paused?0:Object.values(s.contacts).filter(c=>c.status==='new'&&!c.owner).length,aboveGoal:Math.max(0,x.progress.count-x.progress.quota)};x.capabilities.structuredOutcomes=analyticsEnabled===true?1:0;x.capabilities.scheduling=analyticsEnabled===true?1:0;x.capabilities.reports=analyticsEnabled===true?1:0;x.capabilities.teamReports=analyticsEnabled===true&&admins.includes(a)?1:0;x.capabilities.reportFilters=analyticsEnabled===true?1:0;x.capabilities.reportExport=analyticsEnabled===true&&admins.includes(a)?1:0;if(analyticsEnabled===true)x.reportOptions=reportOptions_(s,a,staff,admins);if(x.card)x.card.canExclude=true;if(x.card)x.card.canSchedule=analyticsEnabled===true&&['claimed','ready','waiting','queued'].includes(x.card.status);if(analyticsEnabled===true&&x.card?.status==='waiting'&&x.card.phase!=='first')x.card.canRecord=true;return x;};
+ const snap=(id,offset=0)=>{const x=webSnapshot_(s,a,now,id,offset);if(s.dynamicConfig)x.dynamicConfig=dynConfigProjection_(s.dynamicConfig,admins.includes(a));x.capabilities.adminSettings=analyticsEnabled===true&&admins.includes(a)?1:0;if(x.capabilities.adminSettings)x.admin=adminProjection_(s,staff,admins);x.capabilities.catalogMore=1;x.capabilities.extraClients=creditEnabled===true&&creditPlan_(s,a,day_(now))?1:0;x.extra={available:s.cfg.paused?0:Object.values(s.contacts).filter(c=>c.status==='new'&&!c.owner).length,aboveGoal:Math.max(0,x.progress.count-x.progress.quota)};x.capabilities.structuredOutcomes=analyticsEnabled===true?1:0;x.capabilities.scheduling=analyticsEnabled===true?1:0;x.capabilities.reports=analyticsEnabled===true?1:0;x.capabilities.teamReports=analyticsEnabled===true&&admins.includes(a)?1:0;x.capabilities.reportFilters=analyticsEnabled===true?1:0;x.capabilities.reportExport=analyticsEnabled===true&&admins.includes(a)?1:0;if(analyticsEnabled===true)x.reportOptions=reportOptions_(s,a,staff,admins);if(x.card)x.card.canExclude=true;if(x.card)x.card.canSchedule=analyticsEnabled===true&&['claimed','ready','waiting','queued'].includes(x.card.status);if(analyticsEnabled===true&&x.card?.status==='waiting'&&x.card.phase!=='first')x.card.canRecord=true;return x;};
  if(s.seen.has(key)){
    const r=s.webReceipts[key];
    if(!r||r.digest!==digest)return {ok:false,code:'CONFLICT'};
