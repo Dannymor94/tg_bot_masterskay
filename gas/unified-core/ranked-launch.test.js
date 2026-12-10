@@ -7,6 +7,9 @@ function run(src,js){
  const now='2026-12-10T08:00:00Z',today='2026-12-10',header=['Имя','Фамилия','Отчество','Телефон','Согласен на получение рассылок','Согласен на обработку персональных данных','Последний визит'],opts={visitHeader:header[6],today};
  let n=0,id=0;const ck=(x,msg)=>{if(!x)throw Error(msg);n++};const row=(i,date,allowed='да')=>['Имя','Тест '+i,'','+1202555'+String(i).padStart(4,'0'),allowed,'да',date];
  ck(api.visit('10.12.2026',today)===today&&api.visit('2026-02-29',today)===null&&api.visit('2026-12-11',today)===null&&api.visit('',today)==='','strict dates');
+ ck(api.visit('2026-12-10 09:45',today)===today&&api.visit('2024-02-29T23:59:59',today)==='2024-02-29','valid local visit timestamps');
+ ck(['2026-02-29 12:00','2026-12-10 24:00','2026-12-10 12:60','2026-12-11 00:01','2026-12-10T09:30Z','2026-12-10 9:30'].every(v=>api.visit(v,today)===null),'reject malformed/future/zone timestamps');
+ const dated=api.source([header,row(1,'2026-12-09 19:45'),row(2,'2026-12-10 09:30','нет')],{...opts,strict:true});ck(dated.summary.eligible===1&&dated.summary.deniedRows===1&&dated.eligible[0].lastVisitDay==='2026-12-09','timestamp support does not bypass consent');
  const small=api.source([header,row(1,'2026-01-01'),row(1,'09.12.2026'),row(2,today),row(2,'','нет'),row(3,''),row(4,'2026-12-11'),row(5,'2026-12-08')],opts);
  ck(small.summary.eligible===3&&small.summary.unknownVisitEligible===1&&small.summary.invalidVisitRows===1&&small.summary.duplicates===2,'consent, invalid and duplicate counts');
  ck(small.eligible.map(x=>x.lastVisitDay).join('|')==='2026-12-09|2026-12-08|','newest verified visit, unknown last');
