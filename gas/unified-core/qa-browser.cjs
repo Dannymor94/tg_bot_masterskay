@@ -154,7 +154,7 @@ async function main(){
    await page.locator('#outcome').click();
    ck(await page.locator('#outcome-channel').getAttribute('open')===null,'already selected channel collapsed');
    await page.getByRole('button',{name:'Написал, жду ответа',exact:true}).click();
-   ck(await page.locator('#save-stay').isHidden()&&await page.locator('#note-box').isHidden()&&journal.length===before,'send-only draft has no fabricated response or write');
+   ck(await page.locator('#save-stay').isHidden()&&await page.locator('#note-box').isVisible()&&await page.locator('#outcome-followup').isVisible()&&journal.length===before,'send-only draft has no fabricated response or write');
    await page.locator('#choices button').filter({hasText:'Написал, жду ответа'}).click();
    await page.locator('#outcome-channel-title').click();await page.locator('#outcome-pick-call').click();
    await page.locator('#choices button').filter({hasText:'Нет ответа'}).click();
@@ -216,9 +216,10 @@ async function main(){
    await page.locator('#nav-home').click();await page.locator('#start').click();await page.locator('#card').waitFor({state:'visible'});
    await page.locator('#pick-tg').click();await page.locator('#outcome').click();
    await page.getByRole('button',{name:'Написал, жду ответа',exact:true}).click();
+   await page.locator('#note').fill('Синтетическая заметка к отправке');await page.locator('#outcome-due-mode').selectOption('7');await page.locator('#outcome-next-goal').selectOption('feedback');
    const sendBefore=journal.length;drop=true;await page.locator('#save').click();await page.locator('#retry').waitFor({state:'visible'});
    const frozen=calls.at(-1),interaction=Object.values(state.interactions).at(-1);
-   ck(frozen.action==='sent'&&frozen.channel==='tg'&&!('selected' in frozen)&&journal.length===sendBefore+1&&interaction.action==='sent','manual sent records actual send exactly once');
+   ck(frozen.action==='sent'&&frozen.channel==='tg'&&!('selected' in frozen)&&journal.length===sendBefore+1&&interaction.action==='sent'&&interaction.note==='Синтетическая заметка к отправке'&&frozen.nextDueDay==='2026-12-16'&&state.followups[interaction.clientId].goal==='feedback'&&state.followups[interaction.clientId].due==='2026-12-15T21:00:00.000Z','manual sent and deadline recorded exactly once');
    await page.locator('#retry').click();await page.locator('#retry').waitFor({state:'hidden'});await page.locator('#home').waitFor({state:'visible'});
    ck(JSON.stringify(calls.at(-1))===JSON.stringify(frozen)&&journal.length===sendBefore+1,'sent replay no duplicate and returns home with no next');
    ck(!errors.length,'one-contact send workflow no JS errors');

@@ -60,7 +60,7 @@ function tagAllowed(k,selected){return !selected.includes('call_missed')&&select
 const followGoals={follow:'Вернуться к разговору',reply:'Уточнить ответ',schedule:'Подобрать занятие',feedback:'Получить обратную связь',other:'Другое'};
 function addDay(d,n){if(typeof d!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(d)||!Number.isFinite(Date.parse(d))||new Date(d).toISOString().slice(0,10)!==d)return '';return new Date(Date.parse(d)+n*86400000).toISOString().slice(0,10);}
 function scheduleValid(snap,draft){const c=snap?.card,d=snap?.day;return !!(c?.canSchedule&&snap.capabilities?.scheduling===1&&draft&&addDay(draft.dueDay,0)===draft.dueDay&&draft.dueDay>=d&&draft.dueDay<=addDay(d,90)&&Object.prototype.hasOwnProperty.call(followGoals,draft.goal)&&(!c.followup||c.nextDueDay!==draft.dueDay||c.followup.goal!==draft.goal));}
-function blankDraft(){return {selected:[],reasons:[],needs:[],note:'',stay:false};}
+function blankDraft(){return {selected:[],reasons:[],needs:[],note:'',stay:false,dueMode:'auto',dueDay:'',nextGoal:'follow'};}
 function pruneDraft(d){return {...d,reasons:tagAllowed('reasons',d.selected)?d.reasons:[],needs:tagAllowed('needs',d.selected)?d.needs:[]};}
 function toggle(a,k){if(a.includes(k))return a.filter(x=>x!==k);if(k==='call_missed'||k==='sent_only')return [k];return a.filter(x=>x!=='call_missed'&&x!=='sent_only'&&!(k==='booked'&&x==='not_now')&&!(k==='not_now'&&x==='booked')).concat(k);}
 function reportFields(entry,snap){
@@ -148,7 +148,9 @@ function sessionNotice(expires,now=Date.now()){
 }
 function safeRefresh(s){return !!(s?.snapshot&&s.view==='home'&&!s.dirty&&!s.pending&&!s.busy&&!s.stale);}
 function sentOnly(d){return d.selected.length===1&&d.selected[0]==='sent_only';}
-function canStay(s){return !!s.draft.selected.length&&!s.draft.selected.some(k=>['sent_only','call_missed','booked','not_now'].includes(k));}
+function canStay(s){return !!s.draft.selected.length&&s.draft.dueMode==='auto'&&!s.draft.selected.some(k=>['sent_only','call_missed','booked','not_now'].includes(k));}
+function atomicOutcome(s){return s.snapshot?.capabilities?.atomicOutcome===1;}
+function customOutcomeDue(s){if(s.draft.dueMode==='auto')return null;if(!atomicOutcome(s)||!s.draft.selected.length||s.draft.selected.includes('booked'))return false;const day=s.snapshot.day,d=s.draft.dueMode==='custom'?s.draft.dueDay:addDay(day,Number(s.draft.dueMode));return followGoals[s.draft.nextGoal]&&addDay(d,0)===d&&d>=day&&d<=addDay(day,90)?{nextDueDay:d,nextGoal:s.draft.nextGoal}:false;}
 function actionBlock(s,action){
  if(s.busy)return 'Дождитесь ответа.';
  if(s.pending)return 'Сначала повторите неподтверждённое действие.';
@@ -158,13 +160,14 @@ function actionBlock(s,action){
  if(!s.channel)return 'Выберите канал общения.';
  if(action==='sent'&&(!s.snapshot.card.canSend||s.channel==='call'))return 'Для звонка отметьте итог общения.';
  if(action==='outcome'&&!s.draft.selected.length)return 'Выберите хотя бы один результат.';
- if(action==='outcome'&&sentOnly(s.draft)){if(s.channel==='call'||!s.snapshot.card.canSend)return 'Отправку можно отметить только для доступного канала сообщений.';if(s.draft.note)return 'Для отметки отправки без ответа очистите заметку. Заметки к отправке будут доступны после обновления сервера.';}
+ if(action==='outcome'&&sentOnly(s.draft)){if(s.channel==='call'||!s.snapshot.card.canSend)return 'Отправку можно отметить только для доступного канала сообщений.';if(s.draft.note&&!atomicOutcome(s))return 'Для отметки отправки без ответа очистите заметку. Заметки к отправке будут доступны после обновления сервера.';}
+ if(action==='outcome'&&customOutcomeDue(s)===false)return 'Проверьте дату следующего общения (до 90 дней вперёд).';
  return '';
 }
 
 function createController(send,id,notify){
  let snapshot=null,catalog=null,periodReport=null,pending=null,busy=false,view='home',draft=blankDraft(),schedule=null,adminDraft=null,stale=false,channel='',origin='home';
- const dirty=()=>!!(adminDraft||schedule||draft.selected.length||draft.reasons.length||draft.needs.length||draft.note||draft.stay);
+ const dirty=()=>!!(adminDraft||schedule||draft.selected.length||draft.reasons.length||draft.needs.length||draft.note||draft.stay||draft.dueMode!=='auto');
  const read=()=>({snapshot,catalog,periodReport,pending,busy,view,draft,schedule,adminDraft,stale,channel,origin,dirty:dirty()});
  const changed=()=>notify(read());
  const clear=()=>{draft=blankDraft();schedule=null;adminDraft=null;};
@@ -174,9 +177,9 @@ function createController(send,id,notify){
  function beginSchedule(){if(busy||pending||stale||dirty()||view!=='card'||!snapshot?.card?.canSchedule||snapshot.capabilities?.scheduling!==1)return;const c=snapshot.card,day=snapshot.day;const due=c.nextDueDay>=day&&c.nextDueDay<=addDay(day,90)?c.nextDueDay:addDay(day,1);schedule={dueDay:due,goal:Object.prototype.hasOwnProperty.call(followGoals,c.followup?.goal)?c.followup.goal:'follow'};view='schedule';changed();}
  function editSchedule(k,v){if(busy||pending||stale||view!=='schedule'||!schedule)return;if(k==='dueDay'&&typeof v==='string'&&v.length<=10||k==='goal'&&Object.prototype.hasOwnProperty.call(followGoals,v)){schedule={...schedule,[k]:v};changed();}}
  function cancelSchedule(){if(!busy&&!pending&&!stale&&schedule){schedule=null;view='card';changed();}}
- function select(k){if(busy||pending||stale||view!=='outcomes'||!items.some(x=>x[0]===k)||(k==='call_missed'&&channel!=='call')||(k==='sent_only'&&(!snapshot?.card?.canSend||!channel||channel==='call'))||(k==='reply'&&snapshot?.capabilities?.structuredOutcomes!==1))return;draft=pruneDraft({...draft,selected:toggle(draft.selected,k)});changed();}
+ function select(k){if(busy||pending||stale||view!=='outcomes'||!items.some(x=>x[0]===k)||(k==='call_missed'&&channel!=='call')||(k==='sent_only'&&(!snapshot?.card?.canSend||!channel||channel==='call'))||(k==='reply'&&snapshot?.capabilities?.structuredOutcomes!==1))return;draft=pruneDraft({...draft,selected:toggle(draft.selected,k)});if(!draft.selected.length||draft.selected.includes('booked'))draft={...draft,dueMode:'auto',dueDay:'',nextGoal:'follow'};changed();}
  function tag(k,v){if(busy||pending||stale||view!=='outcomes'||snapshot?.capabilities?.structuredOutcomes!==1||!Object.prototype.hasOwnProperty.call(tags,k)||!tagAllowed(k,draft.selected))return;const picked=draft[k].includes(v);if(!picked&&!tagModel(snapshot).rows.some(x=>x.kind===k&&x.code===v))return;draft={...draft,[k]:picked?draft[k].filter(x=>x!==v):[...draft[k],v]};changed();}
- function edit(k,v){if(busy||pending||stale||view!=='outcomes')return;if(k==='note'&&typeof v==='string'&&v.length<=240)draft={...draft,note:v};if(k==='stay'&&typeof v==='boolean')draft={...draft,stay:v};changed();}
+ function edit(k,v){if(busy||pending||stale||view!=='outcomes')return;if(k==='note'&&typeof v==='string'&&v.length<=240)draft={...draft,note:v};if(k==='stay'&&typeof v==='boolean')draft={...draft,stay:v};if(snapshot?.capabilities?.atomicOutcome===1&&draft.selected.length&&!draft.selected.includes('booked')){if(k==='dueMode'&&['auto','1','7','custom'].includes(v))draft={...draft,dueMode:v,dueDay:v==='custom'?(draft.dueDay||addDay(snapshot.day,1)):''};if(k==='dueDay'&&typeof v==='string'&&v.length<=10)draft={...draft,dueDay:v};if(k==='nextGoal'&&Object.prototype.hasOwnProperty.call(followGoals,v))draft={...draft,nextGoal:v};}changed();}
  function setChannel(v){if(busy||pending||stale||!['card','outcomes'].includes(view)||!(snapshot?.card?.canRecord||view==='card'&&canContact(snapshot))||!Object.prototype.hasOwnProperty.call(channels,v)&&v!=='')return false;if(v!=='call'&&draft.selected.includes('call_missed')||v==='call'&&sentOnly(draft))return false;channel=v;changed();return true;}
  async function execute(command){
   if(busy||pending)return null;
@@ -258,10 +261,11 @@ function createController(send,id,notify){
   if(action==='undo'&&snapshot?.undoKey)return execute({action,undoKey:snapshot.undoKey});
   if(!c||!c.canRecord)return null;
   if(action==='outcome'&&draft.selected.length&&channel){
-   if(sentOnly(draft)){if(actionBlock(read(),'outcome')||draft.reasons.length||draft.needs.length)return null;return execute({action:'sent',contactId:c.id,rev:c.rev,channel});}
+   const custom=customOutcomeDue(read());if(custom===false)return null;
+   if(sentOnly(draft)){if(actionBlock(read(),'outcome')||draft.reasons.length||draft.needs.length)return null;return execute({action:'sent',contactId:c.id,rev:c.rev,channel,...(atomicOutcome(read())&&draft.note?{note:draft.note}:{}),...(custom||{})});}
    const model=tagModel(snapshot);
    if(!model.valid||['reasons','needs'].some(k=>draft[k].some(v=>!model.rows.some(x=>x.kind===k&&x.code===v))))return null;
-   return execute({action,contactId:c.id,rev:c.rev,selected:[...draft.selected],note:draft.note,stay:typeof entry==='boolean'?entry&&canStay(read()):draft.stay&&canStay(read()),channel,...(model.version?{dictionaryVersion:model.version}:{}),...(draft.reasons.length?{reasons:[...draft.reasons]}:{}),...(draft.needs.length?{needs:[...draft.needs]}:{})});
+   return execute({action,contactId:c.id,rev:c.rev,selected:[...draft.selected],note:draft.note,stay:typeof entry==='boolean'?entry&&canStay(read()):draft.stay&&canStay(read()),channel,...(model.version?{dictionaryVersion:model.version}:{}),...(draft.reasons.length?{reasons:[...draft.reasons]}:{}),...(draft.needs.length?{needs:[...draft.needs]}:{}),...(custom||{})});
   }
   if(action==='sent'&&c.canSend!==false&&channel&&channel!=='call')return execute({action,contactId:c.id,rev:c.rev,channel});
   if(action==='skip'&&c.status!=='waiting')return execute({action,contactId:c.id,rev:c.rev});
@@ -350,7 +354,8 @@ function mount(win){
   get('outcome-summary').textContent=sentOnly(s.draft)?'Сообщение отправлено, ответ ещё не получен. Касание будет отмечено, срок назначен автоматически.':s.draft.selected.length?'Выбрано результатов: '+s.draft.selected.length+(s.draft.selected.some(k=>k==='talked'||k==='reply')?' · касание учитывается один раз':' · без подтверждения общения касание не засчитывается в новой методике'):'Выберите то, что действительно произошло.';
   for(const key of ['channel-card','channel-outcome']){get(key).value=s.channel;get(key).disabled=disabled;}for(const k of Object.keys(channels))for(const prefix of ['pick-','outcome-pick-']){const b=get(prefix+k);b.className='small channel-'+k+(s.channel===k?' on':'');b.setAttribute('aria-pressed',String(s.channel===k));b.disabled=disabled||!(card?.canRecord||prefix==='pick-'&&canContact(snap));}
   get('selected-channel').textContent=s.channel?'Выбран канал: '+channels[s.channel]:'';get('outcome-channel-title').textContent=s.channel?'Канал: '+channels[s.channel]+' · изменить':'Выберите канал общения';if(switched||!s.channel)get('outcome-channel').open=!s.channel;
-  if(get('note').value!==s.draft.note)get('note').value=s.draft.note;get('note-box').hidden=sentOnly(s.draft)&&!s.draft.note;
+  if(get('note').value!==s.draft.note)get('note').value=s.draft.note;get('note-box').hidden=sentOnly(s.draft)&&!s.draft.note&&!atomicOutcome(s);
+  const showFollow=atomicOutcome(s)&&!!s.draft.selected.length&&!s.draft.selected.includes('booked');get('outcome-followup').hidden=!showFollow;get('outcome-due-mode').value=s.draft.dueMode;get('outcome-custom-due').hidden=s.draft.dueMode!=='custom';get('outcome-goal-box').hidden=s.draft.dueMode==='auto';get('outcome-due-day').min=snap?.day||'';get('outcome-due-day').max=addDay(snap?.day,90);get('outcome-due-day').value=s.draft.dueDay;get('outcome-next-goal').value=s.draft.nextGoal;for(const id of ['outcome-due-mode','outcome-due-day','outcome-next-goal'])get(id).disabled=disabled||!showFollow;get('outcome-due-hint').textContent=s.draft.dueMode==='auto'?'Система сохранит срок по правилам кампании и выбранному результату.':'Дата и цель сохранятся вместе с итогом. Следующее общение будет запланировано, карточка закроется.';
   get('note').readOnly=disabled;get('reset').disabled=disabled;get('cancel').disabled=s.busy||!!s.pending;get('reset').hidden=!s.dirty;const model=tagModel(snap),unavailable=['reasons','needs'].some(k=>s.draft[k].some(v=>!model.rows.some(x=>x.kind===k&&x.code===v)));const block=actionBlock(s,'outcome')||(!model.valid?'Некорректный справочник. Обратитесь к администратору.':unavailable?'Снимите отметки с недоступных вариантов.':'');get('save').disabled=!!block;get('save-stay').hidden=!canStay(s);get('save-stay').disabled=!!block;get('save-hint').textContent=block;
   get('save').textContent=s.busy?'Сохраняем…':!s.channel?'Выберите канал':!s.draft.selected.length?'Выберите результат':'Сохранить и далее';
   if(switched){try{win.scrollTo(0,scrollPositions[s.view]||0);}catch(_){}}
@@ -661,7 +666,7 @@ function mount(win){
  for(const key of ['channel-card','channel-outcome'])get(key).addEventListener('change',()=>c.setChannel(get(key).value));
  get('start').addEventListener('click',()=>{const s=c.read();if(s.dirty){c.navigate(s.schedule?'schedule':'outcomes');return;}const t=continueTarget(s.snapshot);if(t.kind==='card')c.navigate('card');else if(t.kind==='open')handle(c.act('open',t.row));else handle(c.act('next'));});
  get('next').addEventListener('click',()=>handle(c.act('next')));get('skip').addEventListener('click',()=>handle(c.act('skip')));get('outcome').addEventListener('click',()=>c.navigate('outcomes'));
- get('note').addEventListener('input',()=>c.edit('note',get('note').value));get('save').addEventListener('click',()=>handle(c.act('outcome',false)));get('save-stay').addEventListener('click',()=>handle(c.act('outcome',true)));get('cancel').addEventListener('click',()=>c.back());get('reset').addEventListener('click',()=>c.reset());
+ get('note').addEventListener('input',()=>c.edit('note',get('note').value));for(const [id,key] of [['outcome-due-mode','dueMode'],['outcome-due-day','dueDay'],['outcome-next-goal','nextGoal']])get(id).addEventListener('change',()=>c.edit(key,get(id).value));get('save').addEventListener('click',()=>handle(c.act('outcome',false)));get('save-stay').addEventListener('click',()=>handle(c.act('outcome',true)));get('cancel').addEventListener('click',()=>c.back());get('reset').addEventListener('click',()=>c.reset());
  get('sync-home').addEventListener('click',()=>{if(safeRefresh(c.read()))handle(c.act('home'));});doc.addEventListener?.('visibilitychange',()=>{if(doc.visibilityState==='visible'){renderSessionStatus();if(safeRefresh(c.read())&&Date.now()-lastSynced>=30000)handle(c.act('home'));}});win.setInterval?.(renderSessionStatus,30000);
  get('retry').addEventListener('click',()=>handle(c.retry()));get('refresh').addEventListener('click',()=>handle(c.act('home')));get('undo').addEventListener('click',()=>handle(c.act('undo')));
  get('nav-home').addEventListener('click',()=>c.navigate('home'));get('nav-clients').addEventListener('click',()=>enterClients());get('nav-report').addEventListener('click',()=>{c.navigate('report');const s=c.read();if(s.view==='report'&&!s.dirty&&!s.pending&&!s.busy&&!s.stale&&!s.periodReport&&s.snapshot?.capabilities?.reports===1)loadReport();});
