@@ -84,6 +84,20 @@ function run(src){
  x=setup();x.hold();fail(()=>x.api.preview(),/CRM busy/,'concurrent script lock');
  x=setup();p=x.api.preview();x.approve(p);x.corrupt();fail(()=>x.api.apply(),/readback failed/,'uncertain readback stops');
  ck(!x.properties.CRM_PILOT_EXTEND_APPROVED_DIGEST&&!x.stats().lockHeld&&x.stats().valueWrites===1,'uncertain write cannot automatically retry');
+ x=setup();x.data['Импорт клиентов'].splice(1,2,['Три','Тест','','+12025550003','нет','нет',today]);
+ const strict=x.api.preview();ck(!strict.ready,'ordinary mode still blocked');
+ x.properties.CRM_PILOT_IMPORT_MODE='catalog_only';p=x.api.preview();ck(p.ready&&p.sourceEligible===0&&p.sourceCatalogOnly===1&&p.addedCatalogOnly===1&&p.digest!==strict.digest,'explicit catalog mode bound into digest');
+ x.approve(p);fail(()=>x.api.apply(),/Confirm authorized internal storage/,'storage attestation required');ck(x.stats().valueWrites===0&&x.stats().formatWrites===0,'no unapproved storage writes');
+ x.properties.CRM_PILOT_STORAGE_CONFIRMED='yes';const protectedCatalog=Object.keys(x.data).filter(k=>k!=='Клиенты').map(k=>[k,json(x.data[k])]);
+ const catalogApplied=x.api.apply(),catalogState=x.api.load(x.cfg).state;ck(catalogApplied.applied&&catalogApplied.addedCatalogOnly===1&&catalogState.contacts['pilot-000004'].eligible===false,'catalog apply restores unverified profile');
+ ck(x.data['Клиенты'][2].slice(8,10).join('|')==='unknown|unknown'&&protectedCatalog.every(([k,v])=>json(x.data[k])===v),'existing data and source untouched');
+ ck(!x.properties.CRM_PILOT_STORAGE_CONFIRMED&&!x.properties.CRM_PILOT_EXTEND_APPROVED_DIGEST&&!x.properties.CRM_PILOT_EXTEND_MAINTENANCE,'all approvals consumed');
+ ck(x.api.apply().noop&&x.stats().valueWrites===1,'repeat no write');
+ x=setup();x.data['Импорт клиентов'][1][0]='Другое';x.data['Импорт клиентов'][1][4]='нет';x.data['Импорт клиентов'][1][5]='нет';x.properties.CRM_PILOT_IMPORT_MODE='catalog_only';
+ const conflict=x.api.preview();ck(!conflict.ready&&conflict.identityConflicts===1,'catalog conflict fails closed');
+ x.properties.CRM_PILOT_CATALOG_SKIP_CONFLICTS='yes';p=x.api.preview();ck(p.ready&&p.skippedIdentityConflicts===1&&p.digest!==conflict.digest,'explicit skip bound to digest');
+ x.approve(p);x.properties.CRM_PILOT_STORAGE_CONFIRMED='yes';const skipApplied=x.api.apply();ck(skipApplied.applied&&skipApplied.skippedIdentityConflicts===1&&json(x.data['Клиенты'][1])===json(seed)&&!x.properties.CRM_PILOT_CATALOG_SKIP_CONFLICTS,'skip writes only new rows, no identity change, flag consumed');
+ x=setup();x.properties.CRM_PILOT_IMPORT_MODE='unknown';fail(()=>x.api.preview(),/Invalid import mode/,'unknown import mode rejected');
  return n;
 }
 if(require.main===module)console.log(JSON.stringify({passed:run(src)}));module.exports=run;

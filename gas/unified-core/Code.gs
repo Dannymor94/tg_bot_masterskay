@@ -618,7 +618,7 @@ function analyticsApply_(s,op){
     const r=op.record,c=r&&s.contacts[r.clientId];
     require_(r&&r.schema===(op.type==='interaction_v2'?2:1)&&typeof r.actionKey==='string'&&r.id==='i:'+r.actionKey&&
       actionKeyValid_(r.actionKey)&&r.actionKey.startsWith(r.actor+':'+r.clientId+':')&&
-      c&&c.owner===r.actor&&!Object.prototype.hasOwnProperty.call(s.interactions,r.id),'Invalid interaction identity');
+      c&&c.eligible!==false&&c.owner===r.actor&&!Object.prototype.hasOwnProperty.call(s.interactions,r.id),'Invalid interaction identity');
     require_(analyticsTime_(r.at)&&r.day===day_(r.at)&&['miniapp','chat'].includes(r.source)&&
       r.verification==='manual'&&AN_CHANNELS_.includes(r.channel)&&AN_ACTIONS_.includes(r.action)&&
       Array.isArray(r.selected)&&new Set(r.selected).size===r.selected.length&&
@@ -740,7 +740,7 @@ function followTaskValid_(s,t,r){
 function followApply_(s,op){
   if(op.type==='followup_v1'){
     const r=op.record,c=r&&s.contacts[r.clientId];
-    require_(r&&r.schema===1&&c&&c.owner===r.actor&&r.contactRev===c.rev&&r.id==='f:'+r.actor+':'+r.clientId+':'+r.contactRev&&
+    require_(r&&r.schema===1&&c&&c.eligible!==false&&c.owner===r.actor&&r.contactRev===c.rev&&r.id==='f:'+r.actor+':'+r.clientId+':'+r.contactRev&&
       !s.followupEvents[r.id]&&analyticsTime_(r.at)&&followEq_(r.before,s.followups[r.clientId]),'Invalid follow-up identity');
     require_(['schedule','reschedule','complete','cancel'].includes(r.disposition)&&
       ['schedule',...AN_ACTIONS_].includes(r.action)&&Array.isArray(r.selected)&&
@@ -844,7 +844,7 @@ function visitDay_(raw,today){
 }
 function visitCompare_(a,b){return (b.lastVisitDay||'').localeCompare(a.lastVisitDay||'');}
 function freeContacts_(s){
- const rows=Object.values(s.contacts).filter(c=>c.status==='new'&&!c.owner);
+ const rows=Object.values(s.contacts).filter(c=>c.status==='new'&&!c.owner&&c.eligible!==false);
  return s.mode==='PILOT'&&rows.some(c=>Object.prototype.hasOwnProperty.call(c,'lastVisitDay'))?rows.sort((a,b)=>visitCompare_(a,b)||a.id.localeCompare(b.id)):rows;
 }
 function visitInfo_(c,today){
@@ -858,9 +858,10 @@ function actionKeyValid_(id){return typeof id==='string'&&/^[1-9]\d{0,15}:(?:dem
 function pilotNameValid_(v,max=160){return typeof v==='string'&&v.length>0&&v.length<=max&&v===v.trim()&&!/[\x00-\x1f\x7f]/.test(v)&&!(/^[=+\-@']/.test(v));}
 function pilotProfile_(r){
  const name=str_(r[1]),firstName=str_(r[7]),phone=str_(r[2]);
- require_(pilotNameValid_(name)&&pilotNameValid_(firstName,80)&&name.split(/\s+/).includes(firstName.split(/\s+/)[0])&&/^\+?[1-9]\d{7,14}$/.test(phone)&&str_(r[8]).toLowerCase()==='да'&&str_(r[9]).toLowerCase()==='да','Invalid pilot profile or authorization');
+ const flags=[str_(r[8]).toLowerCase(),str_(r[9]).toLowerCase()],eligible=flags.every(v=>v==='да');
+  require_(pilotNameValid_(name)&&pilotNameValid_(firstName,80)&&name.split(/\s+/).includes(firstName.split(/\s+/)[0])&&/^\+?[1-9]\d{7,14}$/.test(phone)&&(eligible||flags.every(v=>v==='unknown')),'Invalid pilot profile or authorization');
  const lastVisitDay=r.length>=11?str_(r[10]):undefined;require_(lastVisitDay===undefined||lastVisitDay===''||followDay_(lastVisitDay),'Invalid seed visit day');
- return {firstName,fullName:name,phone:'+'+phone.replace(/^\+/,''),eligible:true,...(lastVisitDay===undefined?{}:{lastVisitDay})};
+ return {firstName,fullName:name,phone:'+'+phone.replace(/^\+/,''),eligible,...(lastVisitDay===undefined?{}:{lastVisitDay})};
 }
 
 function initial_(settings,contacts,scripts) {
@@ -893,17 +894,17 @@ function initial_(settings,contacts,scripts) {
 }
 function apply_(s,op) {
   if(op.type==='contact'){
-    require_(!!s.contacts[op.id],'Unknown contact');
+    require_(!!s.contacts[op.id]&&s.contacts[op.id].eligible!==false,'Unknown or unverified contact');
     require_(op.patch.rev===s.contacts[op.id].rev+1,'Contact revision conflict');
     // Visit date belongs to the immutable seed profile, not historical business patches (including old undo).
-    const patch=Object.assign({},op.patch);delete patch.lastVisitDay;
+    const patch=Object.assign({},op.patch);delete patch.lastVisitDay;delete patch.eligible;
     Object.assign(s.contacts[op.id],patch);
-  }else if(op.type==='plan'){require_(Array.isArray(op.plan.ids)&&!s.plans[op.key],'Duplicate day plan');
+  }else if(op.type==='plan'){require_(Array.isArray(op.plan.ids)&&op.plan.ids.every(id=>s.contacts[id]?.eligible!==false)&&!s.plans[op.key],'Duplicate day plan');
     if(op.plan.analytics){const a=op.plan.analytics;require_([1,2].includes(a.schema)&&a.configVersion===s.cfg.version&&
       (a.schema===1?a.campaignKey===analyticsCampaign_(s,a.configVersion).key:a.scope==='person_day'&&!Object.prototype.hasOwnProperty.call(a,'campaignKey'))&&op.plan.quota===s.cfg.quota,'Invalid analytics plan metadata');}
     s.plans[op.key]=copy_(op.plan);}
   else if(op.type==='plan_extend'){
-    const p=s.plans[op.key];require_(p&&s.contacts[op.id]&&!p.ids.includes(op.id),'Invalid plan extension');
+    const p=s.plans[op.key];require_(p&&s.contacts[op.id]&&s.contacts[op.id].eligible!==false&&!p.ids.includes(op.id),'Invalid plan extension');
     p.ids.push(op.id);
   }else if(op.type==='undo_set'){
     if(op.value===null)delete s.undo[op.actor];else s.undo[op.actor]=copy_(op.value);
@@ -913,7 +914,7 @@ function apply_(s,op) {
     s.activities=s.activities.filter(r=>!(r.actionKey===op.key&&r.actor===op.actor));
   }else if(['followup_v1','followup_void_v1'].includes(op.type))followApply_(s,op);
   else if(['interaction_v1','interaction_v2','interaction_void_v1'].includes(op.type))analyticsApply_(s,op);
-  else if(op.type==='activity') s.activities.push(op.record);
+  else if(op.type==='activity'){require_(s.contacts[op.record.id]?.eligible!==false,'Unverified contact activity');s.activities.push(op.record);}
   else if(op.type==='config'){
     require_(op.config.version===s.cfg.version+1,'Config revision conflict');
     analyticsValidateConfig_(s,op.config);
@@ -1000,9 +1001,11 @@ const STAGES={
   referral:{label:'Рекомендация',icon:'🟣',rank:2},
   objection:{label:'Сомнения',icon:'🟠',rank:2},
   result:{label:'Результат',icon:'✅',rank:5},
-  blocked:{label:'Исключён',icon:'⛔',rank:6}
+  blocked:{label:'Исключён',icon:'⛔',rank:6},
+  unverified:{label:'Допуск не подтверждён',icon:'⚪',rank:3}
 };
 function stage_(s,c,index){
+  if(c.eligible===false)return 'unverified';
   if(['optout','invalid'].includes(c.status))return 'blocked';
   if(c.status==='closed')return 'result';
   if(c.phase==='first')return 'write';
@@ -1152,6 +1155,7 @@ function nextAction_(c,d){
   return '';
 }
 function card_(s,c,a,d,more){
+  if(c.eligible===false)return inline_(c.fullName+'\nДопуск к коммуникациям не подтверждён.',[[btn_('К поиску','search')]]);
   const cfg=s.versions[c.version]||s.cfg,base='a:'+c.id+':'+c.rev+':',rows=[];
   const p=roster_(s,a,d),i=p?p.ids.indexOf(c.id):-1,blocked=['invalid','optout'].includes(c.status);
   const own=c.owner===a,canSend=own&&['claimed','ready'].includes(c.status)&&!(s.cfg.paused&&c.phase==='first');
@@ -1257,6 +1261,7 @@ function outcomes_(s,c,draft){
 }
 const CHANNELS={wa:'WhatsApp',tg:'Telegram',max:'MAX',call:'Телефон',other:'Другой канал'};
 function channels_(c,mode){
+  if(c.eligible===false)return inline_('Допуск к коммуникациям не подтверждён.',[[btn_('К поиску','search')]]);
   const base='a:'+c.id+':'+c.rev+':';
   return inline_(c.fullName+'\nПредпочтительный способ связи\n'+(c.channel||'Не выбран')+
     (mode==='PILOT'?'\nСкопируйте номер и свяжитесь вручную. Выбор канала не считается касанием.':'\nДЕМО: переходы и звонки отключены. Выбор канала не считается касанием.'),[
@@ -1493,6 +1498,7 @@ function plan_(s,event,now,staff,admins){
     emit({type:'plan',key,plan});return s.plans[key];
   }
   function claim(c){
+    require_(c.eligible!==false,'Unverified contact cannot be claimed');
     patch(c,{owner:a,status:'claimed',version:c.version||s.cfg.version,due:''});
     return card_(s,c,a,d,false);
   }
@@ -1529,7 +1535,7 @@ function plan_(s,event,now,staff,admins){
     const result=event.kind==='web'?dayList_(s,a,d):next();result.text='Следующее касание назначено: '+day_(due)+'\n\n'+result.text;return result;
   }
   function own(id,rev){
-    const c=s.contacts[id];return c&&c.owner===a&&c.rev===Number(rev)&&!['optout','invalid'].includes(c.status)?c:null;
+    const c=s.contacts[id];return c&&c.eligible!==false&&c.owner===a&&c.rev===Number(rev)&&!['optout','invalid'].includes(c.status)?c:null;
   }
   function afterActionView(kind,c){return credit||event.kind==='web'&&event.web.nextDueDay?{deferredView:kind,text:''}:kind==='next'?next():card_(s,c,a,d,false);}
   // Custom scheduling is part of the same business transition, not a second write.
@@ -1703,7 +1709,7 @@ function plan_(s,event,now,staff,admins){
     }
     else if(w.action==='take'){
       const c=s.contacts[w.contactId];
-      if(!c||c.rev!==w.rev||c.owner||c.status!=='new'||isPaused(c))code='STALE';
+      if(!c||c.eligible===false||c.rev!==w.rev||c.owner||c.status!=='new'||isPaused(c))code='STALE';
       else{
         clear();const active=current();
         if(active)patch(active,{status:active.phase==='first'?'queued':'ready',due:active.phase==='first'?'':now});
@@ -1822,12 +1828,13 @@ function plan_(s,event,now,staff,admins){
     else if(event.kind==='callback'&&p[0]==='o'){
       const c=s.contacts[p[1]];
       if(!c||c.rev!==Number(p[2]))r=stale();
+      else if(c.eligible===false&&!c.owner)r=card_(s,c,a,d,false);
       else if(c.owner===a&&!['optout','invalid'].includes(c.status))r=card_(s,c,a,d,false);
       else if(!c.owner&&c.status==='new')r=inline_(c.fullName+'\nСвободный контакт. Номер доступен после взятия в работу.',s.cfg.paused?[[btn_('К поиску','search')]]:[[btn_('Взять в работу','a:'+c.id+':'+c.rev+':take','primary')],[btn_('К поиску','search')]]);
       else r=stale();
     }else if(event.kind==='callback'&&p[0]==='a'){
       const k=p[3],candidate=s.contacts[p[1]];
-      const c=own(p[1],p[2])||(k==='take'&&candidate&&!candidate.owner&&candidate.status==='new'&&candidate.rev===Number(p[2])?candidate:null);
+      const c=own(p[1],p[2])||(k==='take'&&candidate&&candidate.eligible!==false&&!candidate.owner&&candidate.status==='new'&&candidate.rev===Number(p[2])?candidate:null);
       if(!c)r=stale();
       else if(k==='take'){
         if(!['queued','new'].includes(c.status)||isPaused(c))r=stale();
@@ -2030,6 +2037,7 @@ function pilotSource_(rows,options={}){
  const required=['Имя','Фамилия','Отчество','Телефон','Согласен на получение рассылок','Согласен на обработку персональных данных'],header=rows[0].map(str_),ix=required.map(k=>header.indexOf(k));
  require_(ix.every((i,j)=>i>=0&&header.lastIndexOf(required[j])===i),'Invalid source headers');
  const ranked=typeof options.visitHeader==='string'&&options.visitHeader.length>0,visitIndex=ranked?header.indexOf(options.visitHeader):-1;
+ const catalogOnly=options.catalogOnly===true;require_(!catalogOnly||ranked&&options.strict===true,'Catalog-only requires strict ranked source');
  if(ranked)require_(followDay_(options.today)&&visitIndex>=0&&header.lastIndexOf(options.visitHeader)===visitIndex&&!required.includes(options.visitHeader),'Invalid last-visit source column');
  const groups=Object.create(null),malformed=new Set(),summary={rows:0,invalid:0,deniedRows:0,duplicates:0,blockedNumbers:0,eligible:0,...(ranked?{invalidVisitRows:0,unknownVisitEligible:0,knownVisitEligible:0}:{})};
  for(const r of rows.slice(1)){
@@ -2038,23 +2046,27 @@ function pilotSource_(rows,options={}){
   const allowed=str_(r[ix[4]]).toLowerCase()==='да'&&str_(r[ix[5]]).toLowerCase()==='да';if(!allowed)summary.deniedRows++;
   if(!/^[+\d\s().-]+$/.test(raw)||!/^[1-9]\d{7,14}$/.test(phone)){summary.invalid++;if(options.strict&&/^[1-9]\d{7,14}$/.test(phone))malformed.add(phone);continue;}
   const lastVisitDay=ranked?visitDay_(r[visitIndex],options.today):undefined;if(ranked&&lastVisitDay===null)summary.invalidVisitRows++;
-  const ok=allowed&&lastVisitDay!==null&&pilotNameValid_(first,80)&&pilotNameValid_(name)&&[str_(r[ix[1]]),str_(r[ix[2]])].every(v=>!v||pilotNameValid_(v,80));
+  const ok=(allowed||catalogOnly)&&lastVisitDay!==null&&pilotNameValid_(first,80)&&pilotNameValid_(name)&&[str_(r[ix[1]]),str_(r[ix[2]])].every(v=>!v||pilotNameValid_(v,80));
   const g=groups[phone];if(g){summary.duplicates++;g.ok=g.ok&&ok&&g.name===name&&g.first===first;if(ranked&&lastVisitDay&&(lastVisitDay>(g.lastVisitDay||'')))g.lastVisitDay=lastVisitDay;}else groups[phone]={ok,name,first,phone,...(ranked?{lastVisitDay:lastVisitDay||''}:{})};
  }
- const eligible=Object.values(groups).filter(g=>g.ok&&!malformed.has(g.phone));summary.eligible=eligible.length;summary.blockedNumbers=new Set([...Object.keys(groups).filter(k=>!groups[k].ok),...malformed]).size;
- if(ranked){eligible.sort((a,b)=>visitCompare_(a,b)||a.phone.localeCompare(b.phone));summary.knownVisitEligible=eligible.filter(x=>x.lastVisitDay).length;summary.unknownVisitEligible=eligible.length-summary.knownVisitEligible;}
- return {summary,eligible,ranked,...(options.strict?{blockedPhones:[...new Set([...Object.keys(groups).filter(k=>!groups[k].ok),...malformed])]}:{})};
+ const candidates=Object.values(groups).filter(g=>g.ok&&!malformed.has(g.phone)),eligible=catalogOnly?[]:candidates;summary.eligible=eligible.length;summary.blockedNumbers=new Set([...Object.keys(groups).filter(k=>!groups[k].ok),...malformed]).size;
+ if(ranked){candidates.sort((a,b)=>visitCompare_(a,b)||a.phone.localeCompare(b.phone));summary.knownVisitEligible=eligible.filter(x=>x.lastVisitDay).length;summary.unknownVisitEligible=eligible.length-summary.knownVisitEligible;}
+ if(catalogOnly){summary.catalogOnly=candidates.length;summary.knownVisitCatalogOnly=candidates.filter(c=>c.lastVisitDay).length;summary.unknownVisitCatalogOnly=candidates.length-summary.knownVisitCatalogOnly;}
+ return {summary,eligible,ranked,...(catalogOnly?{catalogCandidates:candidates,catalogOnly:true}:{}),...(options.strict?{blockedPhones:[...new Set([...Object.keys(groups).filter(k=>!groups[k].ok),...malformed])]}:{})};
 }
 // r7.4 existing-workbook extension: editor-only; no fresh workbook, no history rewrite.
 // Source remains read-only. Only Clients A:K may change, with stable IDs and exact old A:J.
-function pilotExtendPlan_(rows,x,state,limit,today){
+function pilotExtendPlan_(rows,x,state,limit,today,skipCatalogConflicts=false){
+ require_(!skipCatalogConflicts||x.catalogOnly===true,'Identity conflict skip only for catalog-only mode');
  require_(x.ranked&&Array.isArray(x.blockedPhones)&&followDay_(today)&&Number.isSafeInteger(limit)&&limit>=1&&limit<=PILOT_INITIAL_LIMIT_,'Ranked extension requires explicit limit and source mapping');
  require_(Array.isArray(rows)&&rows.length>1&&rows.length<=PILOT_INITIAL_LIMIT_+1&&rows.every(r=>Array.isArray(r)&&r.length===11),'Invalid existing seed dimensions');
  require_(rows[0].slice(0,10).join('|')===PILOT_CLIENT_HEADER_.join('|')&&['','last_visit_day'].includes(rows[0][10]),'Invalid existing seed header');
  require_(rows[0][10]!==''||rows.slice(1).every(r=>r[10]===''),'Unmapped existing visit column');
  require_(state.mode==='PILOT'&&Object.keys(state.contacts).length===rows.length-1,'Existing seed/state mismatch');
- const out=[PILOT_CLIENT_HEADER_V2_.slice()],byPhone=new Map(),blocked=new Set(x.blockedPhones),source=new Map(x.eligible.map(c=>[c.phone,c]));
+ const candidates=x.catalogOnly?x.catalogCandidates:x.eligible;
+ const out=[PILOT_CLIENT_HEADER_V2_.slice()],byPhone=new Map(),blocked=new Set(x.blockedPhones),source=new Map(candidates.map(c=>[c.phone,c]));
  const summary={existing:rows.length-1,sourceRows:x.summary.rows,sourceEligible:x.summary.eligible,sourceDeniedRows:x.summary.deniedRows,sourceInvalidRows:x.summary.invalid,sourceDuplicates:x.summary.duplicates,sourceBlockedNumbers:x.summary.blockedNumbers,sourceUnknownVisit:x.summary.unknownVisitEligible,matched:0,datesUpdated:0,added:0,excludedExisting:0,blockedExisting:0,identityConflicts:0,invalidVisitRows:x.summary.invalidVisitRows,headerUpgrade:rows[0][10]==='',remainingNew:0};
+ if(x.catalogOnly)Object.assign(summary,{importMode:'catalog_only',sourceCatalogOnly:x.summary.catalogOnly,sourceUnknownVisit:x.summary.unknownVisitCatalogOnly,addedCatalogOnly:0,skippedIdentityConflicts:0});
  let maxId=0;
  for(const row of rows.slice(1)){
   const id=str_(row[0]),c=state.contacts[id],profile=pilotProfile_(row),phone=digits_(profile.phone);
@@ -2067,22 +2079,22 @@ function pilotExtendPlan_(rows,x,state,limit,today){
   else if(blocked.has(phone)){summary.blockedExisting++;}
   else if(match){
    summary.matched++;
-   if(match.name!==profile.fullName||match.first!==profile.firstName)summary.identityConflicts++;
+   if(match.name!==profile.fullName||match.first!==profile.firstName){summary.identityConflicts++;if(skipCatalogConflicts)summary.skippedIdentityConflicts++;}
    else if(match.lastVisitDay>row[10]){next[10]=match.lastVisitDay;summary.datesUpdated++;}
   }
   out.push(next);
  }
- const fresh=x.eligible.filter(c=>!byPhone.has(c.phone));
+ const fresh=candidates.filter(c=>!byPhone.has(c.phone));
  const count=Math.min(limit,fresh.length,PILOT_INITIAL_LIMIT_-summary.existing);
  require_(maxId+count<=999999,'Client ID range exhausted');
  for(const c of fresh.slice(0,count)){
-  out.push(['pilot-'+String(++maxId).padStart(6,'0'),c.name,c.phone,'new','',0,'',c.first,'да','да',c.lastVisitDay]);
+  out.push(['pilot-'+String(++maxId).padStart(6,'0'),c.name,c.phone,'new','',0,'',c.first,x.catalogOnly?'unknown':'да',x.catalogOnly?'unknown':'да',c.lastVisitDay]);
  }
- summary.added=count;summary.remainingNew=fresh.length-count;
+ summary.added=count;if(x.catalogOnly)summary.addedCatalogOnly=count;summary.remainingNew=fresh.length-count;
  summary.total=summary.existing+count;
- // A source with no eligible clients is not an authorized import, even for a header-only change.
- summary.ready=summary.sourceEligible>0&&summary.invalidVisitRows===0&&summary.blockedExisting===0&&summary.identityConflicts===0&&!(fresh.length&&count===0);
- if(summary.sourceEligible===0){summary.headerUpgrade=false;summary.changed=false;return {rows:rows.map(r=>r.slice()),summary};}
+ // No valid candidates in the explicitly selected mode means no mutation, even a header-only change.
+ summary.ready=candidates.length>0&&summary.invalidVisitRows===0&&summary.blockedExisting===0&&summary.identityConflicts===(summary.skippedIdentityConflicts||0)&&!(fresh.length&&count===0);
+ if(candidates.length===0){summary.headerUpgrade=false;summary.changed=false;return {rows:rows.map(r=>r.slice()),summary};}
  summary.changed=summary.headerUpgrade||summary.datesUpdated>0||count>0;
  return {rows:out,summary};
 }
@@ -2101,11 +2113,13 @@ function pilotExtendRead_(cfg,p){
  require_(tab&&tab.getLastRow()<=20000&&tab.getLastColumn()<=100,'Source unavailable or too large');
  const raw=tab.getDataRange().getDisplayValues(),today=day_(new Date().toISOString());
  const limit=Number(p.getProperty('CRM_PILOT_IMPORT_LIMIT'));
- const x=pilotSource_(raw,{visitHeader,today,strict:true}),plan=pilotExtendPlan_(rows,x,loaded.state,limit,today);
+ const importMode=p.getProperty('CRM_PILOT_IMPORT_MODE')||'authorized';require_(['authorized','catalog_only'].includes(importMode),'Invalid import mode');
+ const skipCatalogConflicts=p.getProperty('CRM_PILOT_CATALOG_SKIP_CONFLICTS')==='yes';
+ const x=pilotSource_(raw,{visitHeader,today,strict:true,catalogOnly:importMode==='catalog_only'}),plan=pilotExtendPlan_(rows,x,loaded.state,limit,today,skipCatalogConflicts);
  if(plan.summary.ready)pilotExtendStateCheck_(loaded.state,loadCRM_(cfg,plan.rows.slice(1)).state,plan.rows);
  require_(pilotExtendProtectedDigest_(book)===protectedDigest,'Protected sheets changed during preview');
- const digest=webDigest_({type:'existing-pilot-extension-v1',target:cfg.sheetId,sourceId,tabName,visitHeader,limit,today,raw,rows,protectedDigest});
- return {book,client,rows,loaded,plan,protectedDigest,digest,sourceTab:tab,sourceDigest:webDigest_(raw)};
+ const digest=webDigest_({type:'existing-pilot-extension-v1',importMode,skipCatalogConflicts,target:cfg.sheetId,sourceId,tabName,visitHeader,limit,today,raw,rows,protectedDigest});
+ return {book,client,rows,loaded,plan,protectedDigest,digest,sourceTab:tab,sourceDigest:webDigest_(raw),importMode,skipCatalogConflicts};
 }
 function pilotExtendProtectedDigest_(book){
  const names=['Настройки','Скрипты','История',LOG_SHEET,'Справочники','Меню'];
@@ -2135,12 +2149,14 @@ function applyCRMExistingPilotImport(){
   require_(x.plan.summary.ready,'Resolve import conflicts before applying');
   if(!x.plan.summary.changed){const result={...x.plan.summary,applied:false,noop:true};console.log(JSON.stringify(result));return result;}
   require_(p.getProperty('CRM_PILOT_EXTEND_APPROVED_DIGEST')===x.digest&&p.getProperty('CRM_PILOT_EXTEND_MAINTENANCE')==='yes','Approve exact preview and maintenance window');
+  if(x.importMode==='catalog_only')require_(p.getProperty('CRM_PILOT_STORAGE_CONFIRMED')==='yes','Confirm authorized internal storage separately');
   assertTestBot_(cfg);
   const unchanged=x.client.getRange(1,1,x.rows.length,11);
   require_(x.client.getLastRow()===x.rows.length&&x.client.getLastColumn()<=11&&unchanged.getFormulas().every(r=>r.every(v=>v===''))&&JSON.stringify(unchanged.getValues())===JSON.stringify(x.rows)&&pilotExtendProtectedDigest_(x.book)===x.protectedDigest,'Workbook changed after preview; refresh and approve again');
   require_(x.sourceTab.getLastRow()<=20000&&x.sourceTab.getLastColumn()<=100&&webDigest_(x.sourceTab.getDataRange().getDisplayValues())===x.sourceDigest,'Import source changed after preview; refresh and approve again');
   // Consume the approval before any write. Uncertain results require a fresh read-only preview.
   p.deleteProperty('CRM_PILOT_EXTEND_APPROVED_DIGEST');p.deleteProperty('CRM_PILOT_EXTEND_MAINTENANCE');
+  if(x.importMode==='catalog_only'){p.deleteProperty('CRM_PILOT_STORAGE_CONFIRMED');if(x.skipCatalogConflicts)p.deleteProperty('CRM_PILOT_CATALOG_SKIP_CONFLICTS');}
   const sh=x.client,rows=x.plan.rows,extra=rows.length-sh.getMaxRows();
   if(extra>0)sh.insertRowsAfter(sh.getMaxRows(),extra);
   sh.getRange(1,11,rows.length,1).setNumberFormat('@');
@@ -2220,7 +2236,7 @@ function prepareCRMPilotWorkbook(){
 function checkCRMLaunch(){
  const cfg=config_();assertTestBot_(cfg);
  const loaded=loadCRM_(cfg),p=PropertiesService.getScriptProperties(),info=telegram_(cfg,'getWebhookInfo');
- const result={release:CRM_BUILD_,apiRelease:CRM_RELEASE_,journal:journalCapacity_(loaded.history.getLastRow()),dynamicConfig:{version:loaded.state.dynamicConfig?.version||1,active:!!loaded.state.dynamicConfig},mode:cfg.mode,contacts:Object.keys(loaded.state.contacts).length,events:loaded.state.seen.size,staff:cfg.staff.length,admins:cfg.admins.length,
+ const result={release:CRM_BUILD_,apiRelease:CRM_RELEASE_,journal:journalCapacity_(loaded.history.getLastRow()),dynamicConfig:{version:loaded.state.dynamicConfig?.version||1,active:!!loaded.state.dynamicConfig},mode:cfg.mode,contacts:Object.keys(loaded.state.contacts).length,catalogOnly:Object.values(loaded.state.contacts).filter(c=>c.eligible===false).length,events:loaded.state.seen.size,staff:cfg.staff.length,admins:cfg.admins.length,
   endpointMatches:p.getProperty('CRM_WEBAPP_URL')===CRM_EXPECTED_API_,webhookMatches:info.url===webhookTarget_(cfg)||info.url===legacyTarget_(cfg),
   pendingUpdates:info.pending_update_count||0,web:p.getProperty('CRM_WEB_DEMO_ENABLED')==='yes',hub:chatCompactEnabled_(),analytics:analyticsEnabled_(),credit:creditEnabled_(),reminders:reminderPolicy_(p).enabled};
  console.log(JSON.stringify(result));return result;
@@ -2530,7 +2546,7 @@ function sessionAuth_(req,now,cfg,sign){
 }
 
 // Shared-core API. Disabled by default. No doGet or public HTML RPC.
-const WEB_PROTOCOL_='crm-demo-v1',CRM_RELEASE_='1.2.0-r7',CRM_BUILD_='1.2.0-r7.4.0';
+const WEB_PROTOCOL_='crm-demo-v1',CRM_RELEASE_='1.2.0-r7',CRM_BUILD_='1.2.0-r7.4.1';
 function webParse_(raw){
  if(typeof raw!=='string'||raw.length>14000)return null;
  let v;try{v=JSON.parse(raw);}catch(_){return null;}
@@ -2633,7 +2649,7 @@ function clientCatalog_(s,a,now,w){
  const d=day_(now),recent=new Map();
  for(const r of s.activities)if(['reply','interest','feedback','objection','referral','talked','booked','not_now'].includes(r.kind))recent.set(r.id,r);
  const all=Object.values(s.contacts).filter(c=>catalogScope_(c,a)&&
-   (w.scope==='all'||w.scope==='mine'&&c.owner===a||w.scope==='available'&&!c.owner)&&matches_(c,w.query));
+   (w.scope==='all'||w.scope==='mine'&&c.owner===a||w.scope==='available'&&!c.owner&&c.eligible!==false)&&matches_(c,w.query));
  const counts=Object.fromEntries(['all','due',...Object.keys(STAGES)].map(k=>[k,0])),rows=[];
  for(const c of all){
    const stage=stage_(s,c,recent),own=c.owner===a,blocked=['invalid','optout'].includes(c.status),closed=c.status==='closed';
@@ -2644,7 +2660,7 @@ function clientCatalog_(s,a,now,w){
    if(w.stage!=='all'&&(w.stage==='due'?!isDue:stage!==w.stage))continue;
    rows.push({id:c.id,rev:c.rev,name:c.fullName,stage:STAGES[stage].label,stageKey:stage,status:c.status,
      scope:own?'mine':'available',dueDay:own?dueDay:'',isDue,paused,...visitInfo_(c,d),
-     canOpen:own&&!blocked,canTake:!own&&!paused&&c.status==='new'&&!c.owner});
+     canOpen:own&&!blocked&&c.eligible!==false,canTake:!own&&!paused&&c.status==='new'&&!c.owner&&c.eligible!==false});
  }
  rows.sort((x,y)=>Number(y.isDue)-Number(x.isDue)||STAGES[x.stageKey].rank-STAGES[y.stageKey].rank||visitCompare_(x,y)||
    x.name.localeCompare(y.name,'ru')||x.id.localeCompare(y.id));
@@ -2683,7 +2699,7 @@ function taskTimeline_(s,c,a){
 function webSnapshot_(s,a,now,cardId,historyOffset=0){
  const d=day_(now),p=roster_(s,a,d),mine=mine_(s,a),active=mine.find(c=>c.status==='claimed'),v=stats_(s,d,a);
  const c=cardId?s.contacts[cardId]:active;
- const own=c&&c.owner===a&&!['optout','invalid'].includes(c.status)?c:null;
+ const own=c&&c.eligible!==false&&c.owner===a&&!['optout','invalid'].includes(c.status)?c:null;
  let card=null;
  if(own){
    const canRecord=['claimed','ready'].includes(own.status),canSend=canRecord&&!(s.cfg.paused&&own.phase==='first');
@@ -2901,7 +2917,7 @@ function webPlan_(loaded,a,request,now,staff,admins,digest,analyticsEnabled=fals
  if(w.action==='admin_config'&&!admins.includes(a))return {ok:false,code:'FORBIDDEN'};
  if(w.action==='admin_config'&&!analyticsEnabled)return {ok:false,code:'DISABLED'};
  if(['report','report_export'].includes(w.action)){if(s.seen.has(key))return {ok:false,code:'CONFLICT'};if(w.action==='report_export'&&!admins.includes(a))return {ok:false,code:'FORBIDDEN'};const r=reportRead_(s,a,w,now,staff,admins,analyticsEnabled);return w.action==='report_export'&&r.ok?{ok:true,reportExport:reportCsv_(r.report)}:r;}
- const snap=(id,offset=0)=>{const x=webSnapshot_(s,a,now,id,offset);if(s.dynamicConfig)x.dynamicConfig=dynConfigProjection_(s.dynamicConfig,admins.includes(a));x.capabilities.adminSettings=analyticsEnabled===true&&admins.includes(a)?1:0;if(x.capabilities.adminSettings)x.admin=adminProjection_(s,staff,admins);x.capabilities.catalogMore=1;x.capabilities.extraClients=creditEnabled===true&&creditPlan_(s,a,day_(now))?1:0;x.extra={available:s.cfg.paused?0:Object.values(s.contacts).filter(c=>c.status==='new'&&!c.owner).length,aboveGoal:Math.max(0,x.progress.count-x.progress.quota)};x.capabilities.structuredOutcomes=analyticsEnabled===true?1:0;x.capabilities.scheduling=analyticsEnabled===true?1:0;x.capabilities.atomicOutcome=analyticsEnabled===true?1:0;x.capabilities.reports=analyticsEnabled===true?1:0;x.capabilities.teamReports=analyticsEnabled===true&&admins.includes(a)?1:0;x.capabilities.reportFilters=analyticsEnabled===true?1:0;x.capabilities.reportExport=analyticsEnabled===true&&admins.includes(a)?1:0;if(analyticsEnabled===true)x.reportOptions=reportOptions_(s,a,staff,admins);if(x.card)x.card.canExclude=true;if(x.card)x.card.canSchedule=analyticsEnabled===true&&['claimed','ready','waiting','queued'].includes(x.card.status);if(analyticsEnabled===true&&x.card?.status==='waiting'&&x.card.phase!=='first')x.card.canRecord=true;return x;};
+ const snap=(id,offset=0)=>{const x=webSnapshot_(s,a,now,id,offset);if(s.dynamicConfig)x.dynamicConfig=dynConfigProjection_(s.dynamicConfig,admins.includes(a));x.capabilities.adminSettings=analyticsEnabled===true&&admins.includes(a)?1:0;if(x.capabilities.adminSettings)x.admin=adminProjection_(s,staff,admins);x.capabilities.catalogMore=1;x.capabilities.extraClients=creditEnabled===true&&creditPlan_(s,a,day_(now))?1:0;x.extra={available:s.cfg.paused?0:freeContacts_(s).length,aboveGoal:Math.max(0,x.progress.count-x.progress.quota)};x.capabilities.structuredOutcomes=analyticsEnabled===true?1:0;x.capabilities.scheduling=analyticsEnabled===true?1:0;x.capabilities.atomicOutcome=analyticsEnabled===true?1:0;x.capabilities.reports=analyticsEnabled===true?1:0;x.capabilities.teamReports=analyticsEnabled===true&&admins.includes(a)?1:0;x.capabilities.reportFilters=analyticsEnabled===true?1:0;x.capabilities.reportExport=analyticsEnabled===true&&admins.includes(a)?1:0;if(analyticsEnabled===true)x.reportOptions=reportOptions_(s,a,staff,admins);if(x.card)x.card.canExclude=true;if(x.card)x.card.canSchedule=analyticsEnabled===true&&['claimed','ready','waiting','queued'].includes(x.card.status);if(analyticsEnabled===true&&x.card?.status==='waiting'&&x.card.phase!=='first')x.card.canRecord=true;return x;};
  if(s.seen.has(key)){
    const r=s.webReceipts[key];
    if(!r||r.digest!==digest)return {ok:false,code:'CONFLICT'};
@@ -2919,7 +2935,7 @@ function webPlan_(loaded,a,request,now,staff,admins,digest,analyticsEnabled=fals
  if(w.action==='home')return {ok:true,snapshot:snap(null)};
  if(w.action==='catalog')return {ok:true,snapshot:snap(null),catalog:clientCatalog_(s,a,now,w)};
  if(w.action==='open'||w.action==='history'){
-   const c=s.contacts[w.contactId];if(!c||c.owner!==a||c.rev!==w.rev||['optout','invalid'].includes(c.status))return {ok:false,code:'STALE'};
+   const c=s.contacts[w.contactId];if(!c||c.eligible===false||c.owner!==a||c.rev!==w.rev||['optout','invalid'].includes(c.status))return {ok:false,code:'STALE'};
    return {ok:true,snapshot:snap(c.id,w.action==='history'?w.offset:0)};
  }
  const day=day_(now),newCredit=creditPlan_(s,a,day)||(!roster_(s,a,day)&&analyticsEnabled&&creditEnabled);
