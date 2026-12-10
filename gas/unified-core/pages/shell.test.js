@@ -26,6 +26,7 @@ async function run(src,html){
  const settle=async()=>{for(let i=0;i<30;i++)await Promise.resolve();};
  const c=api.mount(win);await settle();
  ck(calls===1&&!nodes.home.hidden&&!nodes.delight.hidden,'authenticated home');
+ ck(nodes['mode-footer'].textContent.includes('Демонстрационная')&&!nodes.sent,'demo footer and no separate sent action');
  ck(nodes['appearance-fallback'].hidden&&nodes['appearance-admin'].children.includes(nodes.settings),'appearance relocated to admin settings');
  ck(nodes['day-summary'].children.length===3&&nodes['day-plan'].children.length===3,'day groups rendered');
  const nBefore=calls;await c.act('open',outside);ck(c.read().snapshot.card.id===outside.id&&calls===nBefore+1,'off-plan card');c.navigate('home');nodes.start.click();await settle();ck(c.read().snapshot.card.id==='demo-01'&&calls===nBefore+2,'continue actual active');c.navigate('home');
@@ -38,7 +39,7 @@ async function run(src,html){
  nodes.font.click();ck(doc.documentElement.dataset.font==='large','font local');
  await c.act('open',plan[0]);ck(!nodes.card.hidden&&!nodes['compact-progress'].hidden&&nodes.delight.hidden,'compact card');
  nodes['card-back'].click();ck(!nodes.clients.hidden,'back to list');
- c.navigate('card');const beforeChoose=calls;nodes['pick-tg'].click();ck(c.read().channel==='tg'&&calls===beforeChoose&&nodes['selected-channel'].textContent.includes('Telegram'),'demo chooses without network');nodes.outcome.click();ck(!nodes['outcome-channel'].open&&nodes['outcome-channel-title'].textContent.includes('Telegram'),'selected channel collapsed in outcome');c.setChannel('');nodes.choices.children[0].click();ck(nodes.save.disabled&&nodes['save-hint'].textContent.includes('канал'),'missing channel explained');nodes['outcome-pick-wa'].click();ck(!nodes.save.disabled&&nodes['save-hint'].textContent==='','quick channel enables save');nodes.note.value='Synthetic';nodes.note.input();
+ c.navigate('card');const beforeChoose=calls;nodes['pick-tg'].click();ck(c.read().channel==='tg'&&calls===beforeChoose&&nodes['selected-channel'].textContent.includes('Telegram'),'demo chooses without network');nodes.outcome.click();ck(!nodes['outcome-channel'].open&&nodes['outcome-channel-title'].textContent.includes('Telegram'),'selected channel collapsed in outcome');c.setChannel('');nodes.choices.children[0].click();ck(nodes.save.disabled&&nodes['save-hint'].textContent.includes('канал'),'missing channel explained');nodes['outcome-pick-wa'].click();ck(!nodes.save.disabled&&nodes['save-hint'].textContent===''&&!nodes['save-stay'].hidden,'quick channel enables save and stay');nodes.note.value='Synthetic';nodes.note.input();
  const before=calls;nodes['nav-report'].click();ck(!nodes['draft-banner'].hidden&&closing&&calls===before,'draft retained across tab');
  nodes['return-draft'].click();ck(!nodes.outcomes.hidden&&nodes.note.value==='Synthetic','return to draft');
  mode='lost';nodes.save.click();await settle();ck(effects===0&&!nodes.retry.hidden&&nodes['nav-home'].disabled&&nodes['action-toast'].className.includes('bad'),'failed save no effect, retry offered');

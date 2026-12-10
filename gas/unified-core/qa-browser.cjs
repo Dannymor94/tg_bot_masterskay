@@ -147,11 +147,15 @@ async function main(){
    await page.goto(origin+'/index.html');await page.waitForFunction(()=>!document.getElementById('start').disabled);
    await page.locator('#start').click();await page.locator('#card').waitFor({state:'visible'});
    const first=await page.locator('#name').textContent(),before=journal.length;
+   ck(await page.locator('#sent').count()===0&&!(await page.locator('#mode-footer').textContent()).includes('Демонстрационная'),'single outcome action and correct pilot mode');
    await page.locator('#pick-tg').click();
    ck((await page.evaluate(()=>window.opened)).length===1&&journal.length===before,'Telegram opening not a write');
    ck(await page.locator('#pick-tg').getAttribute('aria-pressed')==='true','channel selected');
    await page.locator('#outcome').click();
    ck(await page.locator('#outcome-channel').getAttribute('open')===null,'already selected channel collapsed');
+   await page.getByRole('button',{name:'Написал, жду ответа',exact:true}).click();
+   ck(await page.locator('#save-stay').isHidden()&&await page.locator('#note-box').isHidden()&&journal.length===before,'send-only draft has no fabricated response or write');
+   await page.locator('#choices button').filter({hasText:'Написал, жду ответа'}).click();
    await page.locator('#outcome-channel-title').click();await page.locator('#outcome-pick-call').click();
    await page.locator('#choices button').filter({hasText:'Нет ответа'}).click();
    await page.locator('#outcome-channel-title').click();await page.locator('#outcome-pick-tg').click();
@@ -159,7 +163,7 @@ async function main(){
    await page.locator('#choices button').filter({hasText:'Нет ответа'}).click();
    await page.locator('#outcome-pick-tg').click();
    await page.locator('#choices button').filter({hasText:'Разговор состоялся'}).click();
-   ck(await page.locator('#tags-needs').isVisible(),'demand visible after conversation');
+   ck(await page.locator('#tags-needs').isVisible()&&await page.locator('#save-stay').isVisible(),'demand and explicit stay visible after conversation');
    await page.locator('#tag-list-needs button').filter({hasText:'Йога'}).click();
    await page.locator('#tag-list-needs-detail button').filter({hasText:'Вечер'}).click();
    ck(await page.locator('#tag-list-needs button').filter({hasText:'Йога'}).getAttribute('aria-pressed')==='true','explicit direction selected');
@@ -168,11 +172,11 @@ async function main(){
    const failed=calls.at(-1),rows=journal.length;
    ck(rows===before+1&&failed.session===token,'committed once before lost response');
    ck(failed.needs?.includes('yoga')&&failed.needs?.includes('evening'),'demand saved in existing command');
-   ck(failed.stay===false,'unchecked stay sent explicitly');
+   ck(failed.stay===false,'save and next sent explicitly');
    await page.locator('#retry').click();await page.locator('#retry').waitFor({state:'hidden'});
    await page.waitForFunction(()=>document.getElementById('status').textContent.includes('подтверждено'));
    ck(JSON.stringify(calls.at(-1))===JSON.stringify(failed)&&journal.length===rows,'exact replay no duplicate');
-   ck(await page.locator('#name').textContent()!==first,'unchecked stay advances to a distinct client');
+   ck(await page.locator('#name').textContent()!==first,'save and next advances to a distinct client');
    ck(!errors.length,'workflow JS errors: '+errors.join(';'));
    // Server plan now has the first contact recorded; test an existing waiting card through UI.
    await page.locator('#nav-home').click();await page.locator('#day-plan button').filter({hasText:first}).click();

@@ -76,3 +76,6 @@ button.danger{border:1px solid #a34a45;color:var(--text);background:color-mix(in
 
 /* r7.3.2: local appearance controls live in Settings for admins; staff retain the fallback. */
 #appearance-admin .settings{border:1px solid var(--control-line);background:var(--secondary);border-radius:12px;padding:8px 12px;margin:12px 0}#appearance-admin .settings summary{font-weight:600;font-size:1rem}#settings .font-control{width:100%;margin:0 0 8px;font-size:1rem;min-height:48px}#settings label[for=font]{min-height:32px}
+
+/* UX-SIMPLE A: local controls only, no journal schema change. */
+.home-diagnostics{margin:4px 0 10px}.home-diagnostics summary{font-size:.875rem;color:var(--hint);cursor:pointer;min-height:44px;display:flex;align-items:center}.home-diagnostics small{display:block}.copy-compact{flex:0 0 44px;font-size:1.15rem!important}.outcome-sent_only{grid-column:1/-1;order:-1}#choices .outcome-sent_only{--semantic:#34774e}#prepare-box summary{min-height:44px;display:flex;align-items:center;color:var(--hint);cursor:pointer}#save-stay{min-height:48px}#session-status:empty{display:none}
