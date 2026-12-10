@@ -9,10 +9,10 @@ async function run(api){
  ck(api.sessionNotice(deadline,(deadline-1)*1000).includes('1 мин'),'final minute rounds up');
  ck(api.sessionNotice(deadline,deadline*1000).includes('истекла')&&api.sessionNotice(deadline,(deadline+10)*1000).includes('проверьте историю'),'expired guidance without false confirmation');
  const navCfg={version:2,menu:[{id:'web.home',label:'Главная',order:20,active:true},{id:'web.clients',label:'База',order:10,active:true},{id:'web.admin',label:'Управление',order:30,active:true}]};
- ck(api.navModel({dynamicConfig:navCfg,capabilities:{adminSettings:0}}).map(x=>x.id+':'+x.label).join(',')==='clients:База,home:Главная','dynamic nav order labels hidden optional routes and role');
+ ck(api.navModel({dynamicConfig:navCfg,capabilities:{adminSettings:0}}).map(x=>x.id+':'+x.label).join(',')==='clients:База,home:Главная,admin:Настройки','dynamic nav order labels hidden optional routes and role');
  ck(api.navModel({dynamicConfig:navCfg,capabilities:{adminSettings:1}}).at(-1).id==='admin','admin retains required menu');
  ck(api.navModel({dynamicConfig:{...navCfg,menu:navCfg.menu.filter(x=>x.id!=='web.home')}})[0].label==='Сегодня','invalid menu defaults');
- ck(api.navModel({dynamicConfig:{...navCfg,menu:[...navCfg.menu,{id:'web.inject',label:'Unsafe',order:1,active:true}]}}).length===3,'unknown route defaults');
+ ck(api.navModel({dynamicConfig:{...navCfg,menu:[...navCfg.menu,{id:'web.inject',label:'Unsafe',order:1,active:true}]}}).length===4,'unknown route defaults');
  const dynamic={version:2,dictionaries:[{id:'need.pilates',group:'direction',label:'Пилатес',active:true},{id:'reason.parking',group:'reason',label:'Парковка',active:true}]};
  ck(api.tagModel({dynamicConfig:dynamic}).rows.map(x=>x.code).join(',')==='pilates,parking','only active server dictionary rows');
  ck(!api.tagModel({dynamicConfig:{...dynamic,dictionaries:[...dynamic.dictionaries,dynamic.dictionaries[0]]}}).valid,'duplicate dictionary fails closed');
@@ -103,7 +103,7 @@ async function run(api){
  adminMode='lost';await adm.act('admin_config');const frozenAdmin=JSON.stringify(commands.at(-1));adm.editAdmin('quota','12');ck(adm.read().pending&&adm.read().adminDraft.value==='15','admin lost response freezes edit');
  adminMode='ok';await adm.retry();ck(JSON.stringify(commands.at(-1))===frozenAdmin&&!adm.read().dirty&&adm.read().view==='admin'&&adm.read().snapshot.admin.version===2,'admin confirmed replay');
  adm.editAdmin('goal','New goal');adminMode='denied';await adm.act('admin_config');ck(adm.read().view==='home'&&!adm.read().snapshot.admin&&!adm.read().pending,'revoked admin cleared');
- adm.navigate('admin');ck(adm.read().view==='home','staff route blocked');
+ adm.navigate('admin');ck(adm.read().view==='home','staff admin route blocked');adm.navigate('preferences');ck(adm.read().view==='preferences'&&api.tabFor('preferences','home')==='admin','staff local preferences permitted');
  const expired=api.createController(async q=>q.action==='home'?{ok:true,requestId:q.requestId,snapshot:adminSnap()}:{ok:false,code:'AUTH',requestId:q.requestId},()=>String(++id).padStart(32,'0'),()=>{});await expired.act('home');expired.navigate('card');await expired.act('sent');await expired.act('next');ck(!expired.read().snapshot&&!expired.read().pending&&expired.read().view==='home','expired session clears sensitive state');
  ck(api.launchSection('#due')==='due'&&api.launchSection('#admin')==='admin'&&api.launchSection('#demo-01')===''&&api.launchSection('#staff')==='','only safe destinations');
  ck(api.workFinished({planCreated:true,progress:{count:10,quota:10},dayWorkspace:{schema:1,rows:[]}}),'completed day');ck(!api.workFinished({planCreated:true,progress:{count:10,quota:10},dayWorkspace:{schema:1,rows:[{group:'remaining',done:false}]}}),'extra work available');

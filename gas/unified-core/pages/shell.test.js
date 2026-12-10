@@ -64,11 +64,11 @@ async function run(src,html){
  ck(nodes['period-trend'].children.length===7&&nodes['period-members'].children.length===1&&!nodes['period-members-wrap'].hidden,'team detail and trend rendered');
  nodes['nav-home'].click();ck(!c.read().periodReport&&nodes['period-result'].hidden,'leave report clears data');
  const sc2=calls;nodes['sync-home'].click();await settle();ck(calls===sc2+1&&lastRequest.action==='home','explicit clean refresh');ck(!api.safeRefresh({...c.read(),dirty:true})&&!api.safeRefresh({...c.read(),pending:{}})&&!api.safeRefresh({...c.read(),view:'card'}),'no automatic refresh while editing or pending');
- const helperCalls=calls;await c.act('open',plan[0]);ck(!nodes['help-box'].hidden&&nodes['help-goal'].value==='feedback'&&nodes['help-text'].value==='Спасибо!','default goal');
- nodes['help-variant'].value='1';nodes['help-variant'].change();ck(nodes['help-text'].value==='Другой вариант','variant selected');
- nodes['help-text'].value='Адаптированный ответ';nodes['help-text'].input();await nodes['help-copy'].click();ck(copied==='Адаптированный ответ'&&calls===helperCalls+1&&!c.read().dirty&&effects===1,'copy no request or credit');ck(nodes['help-copy'].textContent.includes('Скопировано')&&nodes['help-copy'].dataset.copied==='yes','helper button acknowledgement');
+ const helperCalls=calls;await c.act('open',plan[0]);ck(!nodes['help-box'].hidden&&nodes['help-goal'].value===''&&nodes['help-text'].value==='Test','default current script');
+ nodes['help-goal'].value='feedback';nodes['help-goal'].change();ck(nodes['help-text'].value==='Спасибо!','select alternate goal');nodes['help-variant'].value='1';nodes['help-variant'].change();ck(nodes['help-text'].value==='Другой вариант','variant selected');
+ nodes['help-text'].value='Адаптированный ответ';nodes['help-text'].input();await nodes['copy-script'].click();ck(copied==='Адаптированный ответ'&&calls===helperCalls+1&&!c.read().dirty&&effects===1,'copy no request or credit');ck(nodes['copy-script'].textContent.includes('Скопировано')&&nodes['copy-script'].dataset.copied==='yes','helper button acknowledgement');
  c.navigate('home');c.navigate('card');ck(nodes['help-text'].value==='Адаптированный ответ','local text retained for same card');
- await c.act('open',outside);ck(nodes['help-text'].value==='Спасибо!','different client resets local text');
+ await c.act('open',outside);ck(nodes['help-text'].value==='Test','different client resets local text');
  c.navigate('home');nodes['nav-admin'].click();nodes['admin-field'].value='help_first';nodes['admin-field'].change();
  ck(!nodes['admin-import-box'].hidden&&nodes['admin-value'].value==='Первый'&&nodes['admin-value'].maxLength===1250,'library editor');
  const imports=calls;nodes['admin-import'].files=[{name:'variants.txt',size:40,text:async()=>'\uFEFFПривет\r\n\r\nКак дела?\r\n---\r\nДобрый день'}];await nodes['admin-import'].change();

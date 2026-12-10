@@ -62,10 +62,9 @@ async function main(){
      await page.locator('#font').click();await page.locator('#font').click();await page.locator('#font').click();
      ck(await page.locator('html').getAttribute('data-font')==='normal','font cycle preserved');
    }else{
-     ck(await page.locator('#appearance-fallback #settings').isVisible(),'staff appearance fallback');
-     await page.locator('#settings summary').click();
-     ck(await page.locator('#appearance-fallback #font').isVisible(),'staff font accessible');
-     await page.locator('#settings summary').click();
+     ck(!await page.locator('#appearance-fallback').isVisible(),'staff home free of appearance controls');
+     await page.locator('#nav-admin').click();
+     ck(await page.locator('#appearance-admin #font').isVisible()&&await page.locator('#admin-body').isHidden(),'staff preferences only, no admin data');
    }
    ck(calls.length===1,'appearance does not write or read server');
    await page.locator('#nav-report').click();
@@ -102,16 +101,16 @@ async function main(){
     ck(await page.locator('#report-export').isHidden(),'staff export hidden');
     ck(await page.locator('#report-team-option').getAttribute('hidden')!==null,'team option hidden');
    }
-   if(actor==='101')await page.locator('#nav-admin').click();
+   await page.locator('#nav-admin').click();
    if(await page.locator('#settings').getAttribute('open')===null)await page.locator('#settings summary').click();
    for(const theme of ['light','dark']){
-    if(actor==='101')await page.locator('#nav-admin').click();
+    await page.locator('#nav-admin').click();
     await page.locator('#theme').selectOption(theme);
     for(let i=0;i<4;i++){
-     if(actor==='101')await page.locator('#nav-admin').click();
+     await page.locator('#nav-admin').click();
      await page.locator('#font').click();
      ck(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth),'no settings horizontal overflow');
-     if(actor==='101'){await page.locator('#nav-report').click();await page.locator('#period-result').waitFor({state:'visible'});}
+     await page.locator('#nav-report').click();await page.locator('#period-result').waitFor({state:'visible'});
      ck(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth),'no report horizontal overflow');
      ck(await page.locator('#report-period').evaluate(e=>e.getBoundingClientRect().height>=44),'large report control');
     }
@@ -147,6 +146,7 @@ async function main(){
    await page.goto(origin+'/index.html');await page.waitForFunction(()=>!document.getElementById('start').disabled);
    await page.locator('#start').click();await page.locator('#card').waitFor({state:'visible'});
    const first=await page.locator('#name').textContent(),before=journal.length;
+   ck(await page.locator('#copy-script').count()===1&&await page.locator('#help-copy').count()===0,'one message copy action');
    ck(await page.locator('#sent').count()===0&&!(await page.locator('#mode-footer').textContent()).includes('Демонстрационная'),'single outcome action and correct pilot mode');
    await page.locator('#pick-tg').click();
    ck((await page.evaluate(()=>window.opened)).length===1&&journal.length===before,'Telegram opening not a write');
@@ -165,7 +165,7 @@ async function main(){
    await page.locator('#choices button').filter({hasText:'Разговор состоялся'}).click();
    ck(await page.locator('#tags-needs').isVisible()&&await page.locator('#save-stay').isVisible(),'demand and explicit stay visible after conversation');
    await page.locator('#tag-list-needs button').filter({hasText:'Йога'}).click();
-   await page.locator('#tag-list-needs-detail button').filter({hasText:'Вечер'}).click();
+   await page.locator('#needs-more summary').click();await page.locator('#tag-list-needs-detail button').filter({hasText:'Вечер'}).click();
    ck(await page.locator('#tag-list-needs button').filter({hasText:'Йога'}).getAttribute('aria-pressed')==='true','explicit direction selected');
    await page.locator('#note').fill('Синтетический тест');
    drop=true;await page.locator('#save').click();await page.locator('#retry').waitFor({state:'visible'});
