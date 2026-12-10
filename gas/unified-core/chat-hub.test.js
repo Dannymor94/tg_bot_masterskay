@@ -2,7 +2,7 @@
 const fs=require('node:fs'),path=require('node:path');
 const src=fs.readFileSync(path.join(__dirname,'Code.gs'),'utf8');
 function run(src){
- const api=new Function('console',src+'\nreturn {init:initial_,plan:plan_,hub:chatHub_,due:chatDue_,flag:chatCompactEnabled_,crm:selfTestCRM,spike:selfTestSpike};')({log:()=>{}});
+ const api=new Function('console',src+'\nreturn {init:initial_,plan:plan_,hub:chatHub_,due:chatDue_,flag:chatCompactEnabled_,crm:selfTestCRM,spike:selfTestSpike,seed:dynConfigSeed_,tables:dynConfigTables_,draft:dynDraft_};')({log:()=>{}});
  let n=0;const ck=(x,m)=>{if(!x)throw Error(m);n++};
  const settings={mode:'DEMO',storage:'event_log_v1',daily_goal:'3',follow_days:'3',campaign:'Test',goal:'Feedback'},contacts=Array.from({length:8},(_,i)=>['demo-'+String(i+1).padStart(2,'0'),'Демо '+(i+1),'','new','',0,'']),scripts=['first','reply','follow','referral','clarify'].map(k=>[k,1,k+' {name}']);
  const s=api.init(settings,contacts,scripts),staff=['101','202'],admins=['101'],now='2026-12-09T08:00:00.000Z';
@@ -36,6 +36,19 @@ function run(src){
  ck(rich('202','admin').response.text.includes('администратору'),'admin remains gated');
  ck(rich('202','legacy').response.markup.keyboard.flat().length===4,'legacy fallback retained');
  ck(keys(rich('202','report')).includes('home'),'old explicit report remains compatible');
+ const seed=api.seed(),tables=api.tables(seed);
+ tables.menu.find(r=>r[0]==='chat.open')[1]='Рабочее место';
+ tables.menu.find(r=>r[0]==='chat.open')[2]=50;
+ tables.menu.find(r=>r[0]==='chat.due')[3]=false;
+ tables.menu.find(r=>r[0]==='chat.reminders')[3]=false;
+ tables.menu.find(r=>r[0]==='chat.more')[2]=1;
+ s.dynamicConfig=api.draft(tables.dictionaries,tables.menu,seed);
+ const customized=rich('202','/start').response.markup.inline_keyboard.flat();
+ ck(customized.length===2&&customized[0].callback_data==='chat:more'&&customized[1].text==='Рабочее место'&&customized[1].web_app.url.endsWith('/crm-v12/'),'custom chat menu label order visibility fixed destinations');
+ ck(rich('101','/start').response.markup.inline_keyboard.flat().some(x=>x.callback_data==='admin'),'admin menu stays available');
+ ck(!customized.some(x=>x.callback_data==='admin'),'configured menu cannot grant admin');
+ ck(keys(rich('202','chat:more')).includes('legacy'),'configured menu retains fallback');
+ delete s.dynamicConfig;
  let flags={};const f=new Function('PropertiesService',src+'\nreturn chatCompactEnabled_;')({getScriptProperties:()=>({getProperty:k=>flags[k]})});
  ck(!f(),'default off');flags.CRM_CHAT_HUB_ENABLED='yes';ck(!f(),'requires web flag');flags.CRM_WEB_DEMO_ENABLED='yes';ck(f(),'both flags');
  return n;

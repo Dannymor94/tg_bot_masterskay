@@ -22,6 +22,24 @@ function continueTarget(snap){
  const row=dayRows(snap).find(r=>r.id===id&&r.canOpen);
  return row?{kind:'open',row}:{kind:'next'};
 }
+// Configuration affects labels/order/visibility only. Existing route handlers and
+// server capabilities still control all access.
+function navModel(snap){
+ const defaults=[['home','Сегодня'],['clients','Клиенты'],['report','Аналитика'],['admin','Настройки']];
+ const allowed=defaults.filter(([id])=>id!=='admin'||snap?.capabilities?.adminSettings===1);
+ const fallback=()=>allowed.map(([id,label],order)=>({id,label,order}));
+ const config=snap?.dynamicConfig,rows=config?.menu;
+ if(!Number.isSafeInteger(config?.version)||!Array.isArray(rows))return fallback();
+ const out=[],seen=new Set();
+ for(const x of rows){
+   if(typeof x?.id!=='string'||!x.id.startsWith('web.'))continue;
+   const id=x.id.slice(4);
+   if(!defaults.some(([k])=>k===id)||seen.has(id)||typeof x.label!=='string'||!x.label.trim()||x.label.length>40||!Number.isSafeInteger(x.order)||x.order<1||x.order>9999||x.active!==true)return fallback();
+   seen.add(id);if(allowed.some(([k])=>k===id))out.push({id,label:x.label,order:x.order});
+ }
+ if(!out.some(x=>x.id==='home')||allowed.some(([id])=>id==='admin')&&!out.some(x=>x.id==='admin'))return fallback();
+ return out.sort((a,b)=>a.order-b.order||(a.id<b.id?-1:a.id>b.id?1:0));
+}
 function tabFor(view,origin){return ['card','outcomes','schedule'].includes(view)?origin:view;}
 function fontSize(storage){try{const x=storage.getItem('masterskaya-font-v1');return sizes.includes(x)?x:'normal';}catch(_){return 'normal';}}
 function nextFont(size){return sizes[(sizes.indexOf(size)+1)%sizes.length];}
@@ -262,7 +280,8 @@ function mount(win){
   get('compact-progress').hidden=!snap||!['card','outcomes','schedule'].includes(s.view);
   get('draft-banner').hidden=!s.dirty||s.view===(s.adminDraft?'admin':s.schedule?'schedule':'outcomes');get('return-draft').textContent=s.schedule?'Вернуться к сроку':'Вернуться к отметке';get('return-draft').disabled=s.busy||!!s.pending;
   const tab=tabFor(s.view,s.origin);
-  get('nav-admin').hidden=snap?.capabilities?.adminSettings!==1;get('main-nav').dataset.admin=snap?.capabilities?.adminSettings===1?'yes':'no';
+  const nav=navModel(snap),navEl=get('main-nav');navEl.dataset.admin=snap?.capabilities?.adminSettings===1?'yes':'no';navEl.dataset.columns=String(nav.length);
+  for(const name of ['home','clients','report','admin']){const b=get('nav-'+name),entry=nav.find(x=>x.id===name);b.hidden=!entry;if(entry){const label=b.querySelector?.('span');if(label&&label.textContent!==entry.label)label.textContent=entry.label;if(b.style)b.style.order=String(nav.indexOf(entry));}}
   for(const name of ['home','clients','report','admin']){const b=get('nav-'+name);b.className=tab===name?'active':'';b.setAttribute('aria-current',tab===name?'page':'false');b.disabled=s.busy||!!s.pending||!snap||!!s.adminDraft&&name!=='admin'||name==='admin'&&(snap?.capabilities?.adminSettings!==1||s.dirty&&!s.adminDraft);}
   get('quick-search').disabled=s.busy||!!s.pending||!snap||!!s.adminDraft;get('card-back').disabled=s.busy||!!s.pending;
   
@@ -615,5 +634,5 @@ function mount(win){
  if(initData)handle(c.act('home')).then(()=>{const target=launchSection(win.location?.hash),s=c.read();if(!s.snapshot||s.stale||s.pending)return;if(target==='admin'&&s.snapshot.capabilities?.adminSettings===1)c.navigate('admin');else if(target==='due'){c.navigate('clients');get('catalog-scope').value='mine';get('catalog-stage').value='due';loadCatalog();}else if(target==='report'){c.navigate('report');if(s.snapshot.capabilities?.reports===1)loadReport();}});else notice('Откройте CRM через кнопку Telegram.','bad');
  return c;
 }
-return {release,uiRelease,canContact,contactDestination,recentSentChannel,dashboardModel,helpParse,helpChoice,launchSection,adminCommand,workFinished,sessionNotice,safeRefresh,actionBlock,reportFields,reportMatches,toggle,createController,mount,fontSize,nextFont,themePref,visibleClients,tabFor,dayRows,daySections,continueTarget,addDay,scheduleValid};
+return {release,uiRelease,canContact,contactDestination,recentSentChannel,dashboardModel,helpParse,helpChoice,launchSection,adminCommand,workFinished,sessionNotice,safeRefresh,actionBlock,reportFields,reportMatches,toggle,createController,mount,fontSize,nextFont,themePref,visibleClients,navModel,tabFor,dayRows,daySections,continueTarget,addDay,scheduleValid};
 });

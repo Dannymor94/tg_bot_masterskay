@@ -1333,7 +1333,14 @@ function chatHub_(s,a,now,reset,analytics=false,admin=false){
   '\n'+(q?'Есть разговоры, к которым пора вернуться.':'Один разговор за раз.')+
   '\n\nВ приложении — карточки, заметки и быстрый выбор результатов.';
  const rows=analytics?[[chatOpen_()],[chatOpen_('due','Пора связаться · '+q)],[btn_('Напоминания','chat:reminders'),btn_('Ещё','chat:more')],...(admin?[[btn_('Управление','admin')]]:[])]:[[chatOpen_()],[btn_('Пора связаться · '+q,'chat:due'),btn_('Отчёт','report')],[btn_('Резервный режим','legacy')]];
- const r=inline_(text,rows);
+ const configured=analytics&&s.dynamicConfig?dynConfigProjection_(s.dynamicConfig,admin).menu.filter(x=>x.id.startsWith('chat.')):null;
+ const build={
+   'chat.open':label=>chatOpen_('',label),'chat.due':label=>chatOpen_('due',label+' · '+q),
+   'chat.reminders':label=>btn_(label,'chat:reminders'),'chat.more':label=>btn_(label,'chat:more'),
+   'chat.admin':label=>btn_(label,'admin')
+ };
+ const actual=configured?configured.map(x=>[build[x.id](x.label)]):rows;
+ const r=inline_(text,actual);
  if(reset)r.resetKeyboard=true;
  return r;
 }

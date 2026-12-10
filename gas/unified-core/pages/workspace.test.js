@@ -8,6 +8,11 @@ async function run(api){
  ck(api.sessionNotice(deadline,(deadline-900)*1000).includes('15 мин'),'session warning threshold');
  ck(api.sessionNotice(deadline,(deadline-1)*1000).includes('1 мин'),'final minute rounds up');
  ck(api.sessionNotice(deadline,deadline*1000).includes('истекла')&&api.sessionNotice(deadline,(deadline+10)*1000).includes('проверьте историю'),'expired guidance without false confirmation');
+ const navCfg={version:2,menu:[{id:'web.home',label:'Главная',order:20,active:true},{id:'web.clients',label:'База',order:10,active:true},{id:'web.admin',label:'Управление',order:30,active:true}]};
+ ck(api.navModel({dynamicConfig:navCfg,capabilities:{adminSettings:0}}).map(x=>x.id+':'+x.label).join(',')==='clients:База,home:Главная','dynamic nav order labels hidden optional routes and role');
+ ck(api.navModel({dynamicConfig:navCfg,capabilities:{adminSettings:1}}).at(-1).id==='admin','admin retains required menu');
+ ck(api.navModel({dynamicConfig:{...navCfg,menu:navCfg.menu.filter(x=>x.id!=='web.home')}})[0].label==='Сегодня','invalid menu defaults');
+ ck(api.navModel({dynamicConfig:{...navCfg,menu:[...navCfg.menu,{id:'web.inject',label:'Unsafe',order:1,active:true}]}}).length===3,'unknown route defaults');
  let calls=[],id=0,mode='ok',nextCard={id:'demo-02',rev:2,name:'Демо Анна',canRecord:true};
  const card={id:'demo-01',rev:1,name:'Демо Мария',canRecord:true};
  const snap=(c,count)=>({mode:'DEMO',card:c,progress:{count,quota:10},undoKey:'101:demo-01:1'});
