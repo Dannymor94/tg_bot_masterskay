@@ -2,7 +2,7 @@
 (function(root,factory){const api=factory();if(typeof module==='object'&&module.exports)module.exports=api;else api.mount(root);})(typeof window==='object'?window:this,function(){
 'use strict';
 const API='https://script.google.com/macros/s/AKfycbxsNrbLKPw8nfgli-ZpqDexGPO7sc3eEZqkqf-ieq5wdS_A51jFZNndH7cvgCt0iekY0A/exec';
-const protocol='crm-demo-v1',release='1.2.0-r7',uiRelease='r7.4.0';
+const protocol='crm-demo-v1',release='1.2.0-r7',uiRelease='r7.4.1';
 const channels={wa:'WhatsApp',tg:'Telegram',max:'MAX',call:'Звонок',other:'Другой'};
 const sizes=['compact','normal','large','xlarge'];
 const themes=['system','light','dark'];
@@ -433,7 +433,7 @@ function mount(win){
     list.append(section);remaining-=g.rows.length;
   }
  }
- const catalogStages=[["all","Все этапы"],["due","Пора связаться"],["write","Нужно написать"],["waiting","Ждём ответа"],["replied","Есть ответ"],["interest","Есть интерес"],["feedback","Отзыв"],["referral","Рекомендация"],["objection","Сомнения"],["deferred","Не сейчас"],["result","Результат"],["blocked","Исключён"]];
+ const catalogStages=[["all","Все этапы"],["due","Пора связаться"],["write","Нужно написать"],["waiting","Ждём ответа"],["replied","Есть ответ"],["interest","Есть интерес"],["feedback","Отзыв"],["referral","Рекомендация"],["objection","Сомнения"],["deferred","Не сейчас"],["result","Результат"],["blocked","Исключён"],["unverified","Допуск не подтверждён"]];
  function catalogParams(offset=0){return {query:get('client-search').value.trim(),scope:get('catalog-scope').value||'all',stage:get('catalog-stage').value||'all',offset};}
  let catalogTimer=null;
  function cancelCatalogTimer(){if(catalogTimer!==null){clearTimeout(catalogTimer);catalogTimer=null;}}
@@ -465,7 +465,7 @@ function mount(win){
       for(const x of p.rows){
         const b=doc.createElement('button'),name=doc.createElement('span'),stage=doc.createElement('small');
         b.className='plan-row catalog-row stage-'+x.stageKey;name.textContent=x.name;
-        stage.textContent=[x.stage,visitLabel(x),x.scope==='available'?'Свободный контакт': 'Мой контакт',x.dueDay?'Срок: '+x.dueDay:'',x.paused?'На паузе':'',x.canTake?'Взять в работу':''].filter(Boolean).join(' · ');
+        stage.textContent=[x.stage,visitLabel(x),x.stageKey==='unverified'?'Только каталог':x.scope==='available'?'Свободный контакт':'Мой контакт',x.dueDay?'Срок: '+x.dueDay:'',x.paused?'На паузе':'',x.canTake?'Взять в работу':''].filter(Boolean).join(' · ');
         b.append(name,stage);b.disabled=disabled||changed||(!x.canOpen&&!x.canTake);
         if(x.canOpen)b.addEventListener('click',()=>handle(c.act('open',x)));
         else if(x.canTake)b.addEventListener('click',()=>{const take=()=>{const current=c.read(),q=catalogParams();if(current.view==='clients'&&current.catalog===p&&q.query===p.query&&q.scope===p.scope&&q.stage===p.stage)handle(c.act('take',x));};if(typeof tg?.showConfirm==='function'){try{tg.showConfirm('Взять в работу: '+x.name+'?',ok=>{if(ok&&!b.disabled)take();});return;}catch(_){}}if(typeof win.confirm==='function'&&win.confirm('Взять в работу: '+x.name+'?')&&!b.disabled)take();});
