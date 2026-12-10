@@ -2080,7 +2080,9 @@ function pilotExtendPlan_(rows,x,state,limit,today){
  }
  summary.added=count;summary.remainingNew=fresh.length-count;
  summary.total=summary.existing+count;
- summary.ready=summary.invalidVisitRows===0&&summary.blockedExisting===0&&summary.identityConflicts===0&&!(fresh.length&&count===0);
+ // A source with no eligible clients is not an authorized import, even for a header-only change.
+ summary.ready=summary.sourceEligible>0&&summary.invalidVisitRows===0&&summary.blockedExisting===0&&summary.identityConflicts===0&&!(fresh.length&&count===0);
+ if(summary.sourceEligible===0){summary.headerUpgrade=false;summary.changed=false;return {rows:rows.map(r=>r.slice()),summary};}
  summary.changed=summary.headerUpgrade||summary.datesUpdated>0||count>0;
  return {rows:out,summary};
 }
@@ -2614,6 +2616,18 @@ function catalogQuery_(w){
    Number.isSafeInteger(w.offset)&&w.offset>=0&&w.offset<=10000&&w.offset%(w.pageSize??CATALOG_PAGE_)===0&&
    (w.pageSize===undefined?w.generation===undefined:w.pageSize===10&&(w.offset===0?w.generation===undefined:typeof w.generation==='string'&&/^\d{4}-\d{2}-\d{2}:\d+$/.test(w.generation)));
 }
+// The journal revision alone cannot detect an in-place seed import or a visit-date change.
+// Fingerprint the actual ordered page set; two independent 32-bit accumulators are used
+// as a non-security change detector. Keep the existing day:digits wire grammar so that
+// old clients AND a rolled-back GAS can accept a stale token and safely reset pagination.
+function catalogGeneration_(s,d,rows){
+ const base=d+':'+s.seen.size;
+ if(s.mode!=='PILOT')return base;
+ const input=JSON.stringify(rows.map(r=>[r.id,r.lastVisitDay||'']));
+ let a=2166136261,b=5381;
+ for(let i=0;i<input.length;i++){const c=input.charCodeAt(i);a=Math.imul(a^c,16777619)>>>0;b=(Math.imul(b,33)^c)>>>0;}
+ return base+'9'+String(a).padStart(10,'0')+String(b).padStart(10,'0');
+}
 function clientCatalog_(s,a,now,w){
  require_(catalogQuery_(w),'Invalid catalog query');
  const d=day_(now),recent=new Map();
@@ -2634,7 +2648,7 @@ function clientCatalog_(s,a,now,w){
  }
  rows.sort((x,y)=>Number(y.isDue)-Number(x.isDue)||STAGES[x.stageKey].rank-STAGES[y.stageKey].rank||visitCompare_(x,y)||
    x.name.localeCompare(y.name,'ru')||x.id.localeCompare(y.id));
- const pageSize=w.pageSize??CATALOG_PAGE_,generation=d+':'+s.seen.size,reset=pageSize===10&&w.offset>0&&w.generation!==generation;
+ const pageSize=w.pageSize??CATALOG_PAGE_,generation=catalogGeneration_(s,d,rows),reset=pageSize===10&&w.offset>0&&w.generation!==generation;
  const offset=reset?0:Math.min(w.offset,Math.max(0,Math.floor((rows.length-1)/pageSize)*pageSize));
  return {schema:1,query:w.query,scope:w.scope,stage:w.stage,offset,pageSize,total:rows.length,
    ...(pageSize===10?{generation,reset}:{}),counts,rows:rows.slice(offset,offset+pageSize),hasPrevious:offset>0,hasNext:offset+pageSize<rows.length};
