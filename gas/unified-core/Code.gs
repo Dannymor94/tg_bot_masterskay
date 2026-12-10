@@ -2089,8 +2089,8 @@ function pilotExtendRead_(cfg,p){
  const rows=range.getValues(),protectedDigest=pilotExtendProtectedDigest_(book),loaded=loadCRM_(cfg);
  const sourceId=p.getProperty('CRM_IMPORT_SOURCE_ID')||cfg.sheetId,tabName=str_(p.getProperty('CRM_IMPORT_SOURCE_TAB')),visitHeader=str_(p.getProperty('CRM_IMPORT_LAST_VISIT_HEADER'));
  require_(sourceId!==p.getProperty('CRM_DEMO_SHEET_ID')&&tabName&&visitHeader,'Set explicit private source tab and visit column');
- // When the source is inside the working workbook, only the explicitly named import tab is permitted.
- if(sourceId===cfg.sheetId)require_(tabName==='Импорт клиентов','Use the dedicated Импорт клиентов source tab');
+ // An explicitly mapped source can be an existing non-operational tab of the SAME workbook.
+ if(sourceId===cfg.sheetId)require_(!['Клиенты','Настройки','Скрипты','История',LOG_SHEET,'Справочники','Меню'].includes(tabName),'Use a dedicated non-operational import source tab');
  const tab=SpreadsheetApp.openById(sourceId).getSheetByName(tabName);
  require_(tab&&tab.getLastRow()<=20000&&tab.getLastColumn()<=100,'Source unavailable or too large');
  const raw=tab.getDataRange().getDisplayValues(),today=day_(new Date().toISOString());
@@ -2099,7 +2099,7 @@ function pilotExtendRead_(cfg,p){
  if(plan.summary.ready)pilotExtendStateCheck_(loaded.state,loadCRM_(cfg,plan.rows.slice(1)).state,plan.rows);
  require_(pilotExtendProtectedDigest_(book)===protectedDigest,'Protected sheets changed during preview');
  const digest=webDigest_({type:'existing-pilot-extension-v1',target:cfg.sheetId,sourceId,tabName,visitHeader,limit,today,raw,rows,protectedDigest});
- return {book,client,rows,loaded,plan,protectedDigest,digest};
+ return {book,client,rows,loaded,plan,protectedDigest,digest,sourceTab:tab,sourceDigest:webDigest_(raw)};
 }
 function pilotExtendProtectedDigest_(book){
  const names=['Настройки','Скрипты','История',LOG_SHEET,'Справочники','Меню'];
@@ -2132,6 +2132,7 @@ function applyCRMExistingPilotImport(){
   assertTestBot_(cfg);
   const unchanged=x.client.getRange(1,1,x.rows.length,11);
   require_(x.client.getLastRow()===x.rows.length&&x.client.getLastColumn()<=11&&unchanged.getFormulas().every(r=>r.every(v=>v===''))&&JSON.stringify(unchanged.getValues())===JSON.stringify(x.rows)&&pilotExtendProtectedDigest_(x.book)===x.protectedDigest,'Workbook changed after preview; refresh and approve again');
+  require_(x.sourceTab.getLastRow()<=20000&&x.sourceTab.getLastColumn()<=100&&webDigest_(x.sourceTab.getDataRange().getDisplayValues())===x.sourceDigest,'Import source changed after preview; refresh and approve again');
   // Consume the approval before any write. Uncertain results require a fresh read-only preview.
   p.deleteProperty('CRM_PILOT_EXTEND_APPROVED_DIGEST');p.deleteProperty('CRM_PILOT_EXTEND_MAINTENANCE');
   const sh=x.client,rows=x.plan.rows,extra=rows.length-sh.getMaxRows();
