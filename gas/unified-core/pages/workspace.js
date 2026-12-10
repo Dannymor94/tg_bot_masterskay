@@ -2,7 +2,7 @@
 (function(root,factory){const api=factory();if(typeof module==='object'&&module.exports)module.exports=api;else api.mount(root);})(typeof window==='object'?window:this,function(){
 'use strict';
 const API='https://script.google.com/macros/s/AKfycbxsNrbLKPw8nfgli-ZpqDexGPO7sc3eEZqkqf-ieq5wdS_A51jFZNndH7cvgCt0iekY0A/exec';
-const protocol='crm-demo-v1',release='1.2.0-r7',uiRelease='r7.3';
+const protocol='crm-demo-v1',release='1.2.0-r7',uiRelease='r7.3.1';
 const channels={wa:'WhatsApp',tg:'Telegram',max:'MAX',call:'Звонок',other:'Другой'};
 const sizes=['compact','normal','large','xlarge'];
 const themes=['system','light','dark'];
@@ -231,7 +231,7 @@ function createController(send,id,notify){
    else if(['home','plan','extra','schedule'].includes(operation.action)){origin='home';view='home';clear();}
    else if(['open','take'].includes(operation.action)){if(['home','clients'].includes(view))origin=view;view=snapshot.card?'card':origin;clear();}
    else {view=snapshot.card?'card':'home';clear();}
-   return operation.action==='schedule'?{...r,savedSchedule:{dueDay:operation.dueDay,goal:operation.goal}}:r;
+   return operation.action==='schedule'?{...r,savedSchedule:{dueDay:operation.dueDay,goal:operation.goal}}:operation.action==='outcome'?{...r,previousCardId:operation.contactId}:r;
   }catch(_){return {ok:false,code:'UNKNOWN'};}
   finally{busy=false;changed();}
  }
@@ -597,7 +597,7 @@ function mount(win){
    if(receipt?.action==='schedule'&&r.savedSchedule){notice((r.replayed?'Сохранение ранее подтверждено':'Задача сохранена')+' · '+r.savedSchedule.dueDay+' · '+followGoals[r.savedSchedule.goal],'good',true);}
    else if(receipt&& !['next','plan','resume','schedule','take'].includes(receipt.action)){
     if(!r.replayed&&!['skip','optout','invalid'].includes(receipt.action)&&r.snapshot.progress.basis==='confirmed')effect(d=>d.confirmed({confirmed:true,eventId:receipt.id,before:receipt.before,after:receipt.after,quota:receipt.quota,outcomes:receipt.outcomes,undo:receipt.action==='undo'}));
-    notice(r.replayed?'Сохранение ранее подтверждено':receipt.action==='optout'?'Клиент исключён из общения':receipt.action==='invalid'?'Неверный номер отмечен':receipt.action==='undo'?'Отметка отменена':receipt.action==='skip'?'Отложено до завтра':receipt.action==='sent'?'Отправка отмечена'+(receipt.channel?' · '+channels[receipt.channel]:''):'Итог общения сохранён','good',true);
+    notice(r.replayed?'Сохранение ранее подтверждено':receipt.action==='optout'?'Клиент исключён из общения':receipt.action==='invalid'?'Неверный номер отмечен':receipt.action==='undo'?'Отметка отменена':receipt.action==='skip'?'Отложено до завтра':receipt.action==='sent'?'Отправка отмечена'+(receipt.channel?' · '+channels[receipt.channel]:''):'Итог общения сохранён'+(r.snapshot.card?(r.snapshot.card.id===r.previousCardId?' · текущая карточка':' · следующий клиент: '+r.snapshot.card.name):' · нет следующего клиента'),'good',true);
    }else notice(receipt?.action==='take'?'Клиент взят в работу':receipt?.action==='resume'?'Диалог открыт':receipt?.action==='plan'?'План сформирован':operation==='open'||operation==='next'?(r.snapshot.card?'Карточка открыта':'Нет доступных клиентов'):operation==='home'?'Данные обновлены':r.snapshot.card?'Готово':'Данные обновлены','good',!!receipt&&['take','resume','plan'].includes(receipt.action)||['open','next','home'].includes(operation));
   }else{
    const reasons={CONFIG_STALE:'Справочник изменился. Черновик сохранён. Проверьте варианты и подтвердите снова.',VERSION:'Версии интерфейса и GAS различаются. Обновите CRM после согласованной публикации.',FORBIDDEN:'Недостаточно прав для этого действия.',AUTH:'Вход истёк или доступ закрыт. Несохранённые данные не подтверждены. Откройте CRM заново и проверьте журнал перед повторной отметкой.',CAPACITY:'Журнал заполнен. Запись не выполнена; обратитесь к администратору.',BUSY:'Сервер занят. Повторите безопасно.',STALE:'Данные изменились. Обновите их; текущие изменения не сохранены.',CONFLICT:'Запрос конфликтует с предыдущим. Обновите карточку.',DISABLED:'Тестовый API ещё не включён.',REQUEST:'Запрос отклонён.',SERVER:'Сохранение не подтверждено. Повторите безопасно.',UNKNOWN:'Ответ потерян. Повторите безопасно.'};

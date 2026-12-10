@@ -147,9 +147,11 @@ async function main(){
    const failed=calls.at(-1),rows=journal.length;
    ck(rows===before+1&&failed.session===token,'committed once before lost response');
    ck(failed.needs?.includes('yoga')&&failed.needs?.includes('evening'),'demand saved in existing command');
+   ck(failed.stay===false,'unchecked stay sent explicitly');
    await page.locator('#retry').click();await page.locator('#retry').waitFor({state:'hidden'});
    await page.waitForFunction(()=>document.getElementById('status').textContent.includes('подтверждено'));
    ck(JSON.stringify(calls.at(-1))===JSON.stringify(failed)&&journal.length===rows,'exact replay no duplicate');
+   ck(await page.locator('#name').textContent()!==first,'unchecked stay advances to a distinct client');
    ck(!errors.length,'workflow JS errors: '+errors.join(';'));
    // Server plan now has the first contact recorded; test an existing waiting card through UI.
    await page.locator('#nav-home').click();await page.locator('#day-plan button').filter({hasText:first}).click();

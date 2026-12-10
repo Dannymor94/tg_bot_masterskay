@@ -2016,6 +2016,20 @@ function pilotSourceRead_(){
 function previewCRMPilotImport(){
  const x=pilotSourceRead_();console.log(JSON.stringify(x.summary));return x.summary;
 }
+// A fresh PILOT has no client history. Carry only the last accepted dictionary
+// and menu, rebased against the default seed; never read editable DEMO drafts.
+function dynPilotBootstrap_(sourceState,now){
+ const accepted=sourceState.dynamicConfig;
+ if(!accepted)return {config:dynConfigSeed_(),rows:[]};
+ const seed=dynConfigSeed_(),tables=dynConfigTables_(accepted);
+ const next=dynDraft_(tables.dictionaries,tables.menu,seed);
+ if(next.version===seed.version)return {config:seed,rows:[]};
+ require_(analyticsTime_(now),'Invalid pilot configuration time');
+ dynReplay_(seed,next);
+ const body=JSON.stringify({ops:[{type:'dynamic_config_v1',config:next}]});
+ require_(body.length<45000,'Event too large');
+ return {config:next,rows:[['d:'+next.version,now,'owner:config','','dynamic_config',1,body,'OK']]};
+}
 function prepareCRMPilotWorkbook(){
  const p=PropertiesService.getScriptProperties(),lock=LockService.getScriptLock();
  require_(lock.tryLock(5000),'CRM busy');
@@ -2028,6 +2042,7 @@ function prepareCRMPilotWorkbook(){
   const cfg=config_();assertTestBot_(cfg);
   const target=p.getProperty('CRM_PILOT_SHEET_ID'),book=SpreadsheetApp.openById(target);
   require_(book.getSheets().every(s=>s.getLastRow()===0),'Target must be a NEW empty private workbook');
+  const bootstrap=dynPilotBootstrap_(loadCRM_(cfg).state,new Date().toISOString());
   const source=SpreadsheetApp.openById(cfg.sheetId),settings=rows_(source.getSheetByName('Настройки'),3).map(r=>[str_(r[0]),str_(r[0])==='mode'?'PILOT':str_(r[1]),str_(r[2])]);
   require_(settings[0]?.[0]==='mode'&&settings[0]?.[1]==='PILOT','Expected settings ordering');
   const scripts=rows_(source.getSheetByName('Скрипты'),3);
@@ -2039,12 +2054,14 @@ function prepareCRMPilotWorkbook(){
   require_(settings.flat().every(safe)&&scripts.flat().every(safe),'Unsafe settings or script formula');
   const write=(name,rows)=>{const sh=book.getSheetByName(name)||book.insertSheet(name);const range=sh.getRange(1,1,rows.length,rows[0].length);range.setNumberFormat('@');range.setValues(rows);};
   write('Настройки',[['Ключ','Значение','Описание'],...settings]);write('Клиенты',[PILOT_CLIENT_HEADER_,...clients]);
-  write('Скрипты',[['key','version','text'],...scripts]);write('История',[HISTORY_HEADER]);write(LOG_SHEET,[['Update ID','Время UTC','Тип','Результат']]);
+  write('Скрипты',[['key','version','text'],...scripts]);write('История',[HISTORY_HEADER,...bootstrap.rows]);write(LOG_SHEET,[['Update ID','Время UTC','Тип','Результат']]);
+  dynSetupTables_(book,bootstrap.config);
   SpreadsheetApp.flush();
   const checked=loadCRM_({...cfg,sheetId:target,mode:'PILOT'}).state;
-  require_(Object.keys(checked.contacts).length===clients.length&&checked.seen.size===0,'Pilot readback failed; do not activate');
+  require_(Object.keys(checked.contacts).length===clients.length&&checked.seen.size===bootstrap.rows.length&&Object.keys(checked.interactions).length===0&&JSON.stringify(checked.dynamicConfig||dynConfigSeed_())===JSON.stringify(bootstrap.config),'Pilot readback failed; do not activate');
+  const draftCheck=dynReadDraft_(book,bootstrap.config);require_(draftCheck.version===bootstrap.config.version,'Pilot dictionary readback failed');
   p.deleteProperty('CRM_PILOT_IMPORT_APPROVED');
-  const result={prepared:true,imported:clients.length,eligible:x.summary.eligible,remaining:x.summary.eligible-clients.length,events:0,mode:'PILOT'};
+  const result={prepared:true,imported:clients.length,eligible:x.summary.eligible,remaining:x.summary.eligible-clients.length,events:checked.seen.size,dynamicConfig:{version:bootstrap.config.version,active:!!checked.dynamicConfig},mode:'PILOT'};
   console.log(JSON.stringify(result));return result;
  }finally{lock.releaseLock();}
 }
@@ -2361,7 +2378,7 @@ function sessionAuth_(req,now,cfg,sign){
 }
 
 // Shared-core API. Disabled by default. No doGet or public HTML RPC.
-const WEB_PROTOCOL_='crm-demo-v1',CRM_RELEASE_='1.2.0-r7',CRM_BUILD_='1.2.0-r7.3';
+const WEB_PROTOCOL_='crm-demo-v1',CRM_RELEASE_='1.2.0-r7',CRM_BUILD_='1.2.0-r7.3.1';
 function webParse_(raw){
  if(typeof raw!=='string'||raw.length>14000)return null;
  let v;try{v=JSON.parse(raw);}catch(_){return null;}

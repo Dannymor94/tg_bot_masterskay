@@ -2,7 +2,7 @@
 const fs=require('node:fs'),path=require('node:path');
 const src=fs.readFileSync(path.join(__dirname,'Code.gs'),'utf8');
 function run(src){
- const api=new Function(src+'\nreturn {init:initial_,parse:webParse_,web:webPlan_,plan:plan_,apply:apply_,row:analyticsCheckRow_,source:pilotSource_};')();
+ const api=new Function(src+'\nreturn {init:initial_,parse:webParse_,web:webPlan_,plan:plan_,apply:apply_,row:analyticsCheckRow_,source:pilotSource_,seed:dynConfigSeed_,tables:dynConfigTables_,draft:dynDraft_,bootstrap:dynPilotBootstrap_,applyConfig:dynJournalApply_};')();
  const settings={mode:'PILOT',storage:'event_log_v1',daily_goal:'2',follow_days:'3',campaign:'Original',goal:'Feedback'},contacts=Array.from({length:6},(_,i)=>['pilot-'+String(i+1).padStart(6,'0'),'Тест Имя '+(i+1),'12025550'+String(100+i),'new','',0,'','Имя','да','да']),scripts=['first','reply','follow','referral','clarify'].map(k=>[k,1,k+' {name}']);
  const init=()=>api.init(settings,contacts,scripts),s=init(),staff=['101','202'],admins=['101'],now='2026-12-09T12:00:00Z';let seq=0,n=0;const journal=[];
  const ck=(x,m)=>{if(!x)throw Error(m);n++;};
@@ -31,6 +31,23 @@ function run(src){
  ck(!go('101','sent',{contactId:d.id,rev:d.rev,channel:'wa'}).ok,'cross channel stale');
  const replay=init();for(const r of journal){const x=JSON.parse(r[6]);api.row(replay,x.ops,r[0],r[2],x.receipt);x.ops.forEach(o=>api.apply(replay,o));replay.seen.add(r[0]);if(x.receipt)replay.webReceipts[r[0]]=x.receipt;}
  ck(JSON.stringify(replay.contacts)===JSON.stringify(s.contacts)&&JSON.stringify(replay.interactions)===JSON.stringify(s.interactions),'mixed pilot journal replay');
+ const seed=api.seed(),table=api.tables(seed);
+ ck(api.bootstrap({},now).rows.length===0,'unconfigured source no migration event');
+ table.dictionaries.push(['need.pilates','direction','Пилатес',170,true]);
+ const v2=api.draft(table.dictionaries,table.menu,seed),edited=api.tables(v2);
+ edited.dictionaries.find(r=>r[0]==='need.yoga')[4]=false;
+ const v3=api.draft(edited.dictionaries,edited.menu,v2),sourceState={dynamicConfig:v3,interactions:{private:'not copied'}},before=JSON.stringify(sourceState);
+ const boot=api.bootstrap(sourceState,now);
+ ck(boot.rows.length===1&&boot.config.version===2&&JSON.stringify(sourceState)===before,'accepted configuration rebased without source mutation');
+ ck(boot.config.dictionaries.some(x=>x.id==='need.pilates'&&x.active)&&boot.config.dictionaries.some(x=>x.id==='need.yoga'&&!x.active),'custom and retired options preserved');
+ ck(!JSON.stringify(boot).includes('not copied'),'no source interactions copied');
+ const isolated=api.init({...settings,daily_goal:'1'},[contacts[0]],scripts),row2=boot.rows[0];
+ api.applyConfig(isolated,row2[0],row2[2],JSON.parse(row2[6]));isolated.seen.add(row2[0]);
+ ck(isolated.dynamicConfig.version===2&&Object.keys(isolated.contacts).length===1&&!Object.keys(isolated.interactions).length,'one-contact pilot with active dictionary and empty interaction history');
+ const runOne=(action,fields={})=>{const q=req(action,fields);return api.web({state:isolated},'101',q,now,['101'],['101'],JSON.stringify(q.command),true,true);};
+ const own=runOne('next').snapshot.card;
+ const recorded=runOne('outcome',{contactId:own.id,rev:own.rev,channel:'tg',selected:['talked'],note:'Synthetic test',stay:false,dictionaryVersion:2,needs:['pilates']});
+ ck(recorded.ok&&!recorded.snapshot.card&&Object.values(isolated.interactions)[0].needs[0]==='pilates','one-client pilot saves demand and returns home if no next');
  return n;
 }
 if(require.main===module)console.log(JSON.stringify({passed:run(src)}));module.exports=run;
