@@ -55,6 +55,7 @@ function run(src){
  }
  let x=setup(),p=x.api.preview();
  ck(p.ready&&p.added===1&&p.datesUpdated===1&&p.headerUpgrade,'preview old pilot');
+ {const y=setup();y.data['Импорт клиентов'].splice(1,2,['Три','Тест','','+12025550003','нет','нет',today]);const q=y.api.preview();ck(!q.ready&&!q.changed&&!q.headerUpgrade&&q.added===0&&q.sourceEligible===0,'zero eligible source not ready or changed');y.approve(q);fail(()=>y.api.apply(),/Resolve import conflicts/,'zero eligible apply rejected even with approval');ck(y.stats().valueWrites===0&&y.stats().formatWrites===0&&json(y.data['Клиенты'])===json(y.original['Клиенты']),'zero eligible no seed mutation');}
  ck(x.stats().valueWrites===0&&x.stats().formatWrites===0&&json(x.data)===json(x.original),'preview no mutations');
  ck(!json(p).includes('1202555')&&!json(x.logs).includes('Тест Один'),'preview logs aggregate only');
  fail(()=>x.api.apply(),/Approve exact/,'approval missing');
