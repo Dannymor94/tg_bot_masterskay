@@ -2,7 +2,7 @@
 const fs=require('node:fs'),path=require('node:path');
 const src=fs.readFileSync(path.join(__dirname,'Code.gs'),'utf8');
 function run(src){
- const api=new Function(src+'\nreturn {seed:dynConfigSeed_,tables:dynConfigTables_,draft:dynDraft_,project:dynConfigProjection_,read:dynReadDraft_,replay:dynReplay_,apply:dynJournalApply_,setup:dynSetupTables_,preview:dynPreview_,prepare:dynPrepareCommit_};')();
+ const api=new Function(src+'\nreturn {seed:dynConfigSeed_,tables:dynConfigTables_,draft:dynDraft_,project:dynConfigProjection_,read:dynReadDraft_,replay:dynReplay_,apply:dynJournalApply_,setup:dynSetupTables_,preview:dynPreview_,prepare:dynPrepareCommit_,commit:dynCommit_};')();
  let n=0;const ck=(x,m)=>{if(!x)throw Error(m);n++;};
  const denied=fn=>{try{fn();return false;}catch(_){return true;}};
  const seed=api.seed(),t=api.tables(seed),draft=(d=t.dictionaries,m=t.menu,p=seed)=>api.draft(d,m,p);
@@ -76,6 +76,15 @@ function run(src){
  ck(api.setup(book,seed).length===0&&writes===4,'setup idempotent and preserves edits');
  const invalidBook={getSheetByName:name=>name==='Меню'?mockSheet([['bad']]):null,insertSheet:()=>{throw Error('must not create');}};
  ck(denied(()=>api.setup(invalidBook,seed)),'validate existing sheet before creation');
+ const savedRows=[],journalState={cfg:{version:1},seen:new Set()};
+ const transport={state:journalState,history:{getLastRow:()=>savedRows.length+1,appendRow:r=>savedRows.push(r)}};
+ function reload(){const current={cfg:{version:1},seen:new Set()};for(const row of savedRows){api.apply(current,row[0],row[2],JSON.parse(row[6]));current.seen.add(row[0]);}return {...transport,state:current};}
+ const ts='2026-12-10T08:00:00.000Z',book2=fake(added,t.menu),hash2=api.preview(book2,journalState,sha).digest;
+ ck(denied(()=>api.commit(book2,transport,hash2,ts,sha,()=>{throw Error('uncertain flush')},reload))&&savedRows.length===1,'ambiguous flush retains committed event');
+ const recovered=api.commit(book2,reload(),hash2,ts,sha,()=>{},reload);
+ ck(!recovered.changed&&recovered.version===2&&savedRows.length===1,'retry after uncertain flush is no-op');
+ const book3=fake(renamed.dictionaries,renamed.menu),before3=reload(),hash3=api.preview(book3,before3.state,sha).digest;
+ ck(api.commit(book3,before3,hash3,ts,sha,()=>{},reload).version===3&&savedRows.length===2,'next config append readback');
  return n;
 }
 if(require.main===module)console.log(JSON.stringify({passed:run(src)}));module.exports=run;

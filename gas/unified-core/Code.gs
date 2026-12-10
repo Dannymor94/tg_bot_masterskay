@@ -443,12 +443,13 @@ function dynPreview_(book,state,hash){
 }
 function previewCRMDynamicConfig(){
   return dynWithEditorLock_((cfg,loaded,book)=>{
+    const props=PropertiesService.getScriptProperties();props.deleteProperty('CRM_DYNAMIC_CONFIG_PREVIEW');
     const p=dynPreview_(book,loaded.state,webDigest_);
+    props.setProperty('CRM_DYNAMIC_CONFIG_PREVIEW',JSON.stringify({sheetId:cfg.sheetId,digest:p.digest,currentVersion:p.currentVersion}));
     const {next,...safe}=p;console.log(JSON.stringify(safe));return safe;
   });
 }
-// Prepared commit only: caller must have the shared lock and explicit reviewed
-// digest. This helper is not reachable from a live route/editor entry point yet.
+// Caller must have the shared lock and the exact reviewed preview digest.
 function dynPrepareCommit_(book,loaded,approvedDigest,now,hash){
   const preview=dynPreview_(book,loaded.state,hash);
   if(!preview.changed)return {changed:false,version:preview.currentVersion};
@@ -465,6 +466,29 @@ function dynPrepareCommit_(book,loaded,approvedDigest,now,hash){
 
 // Dynamic tag facts use the immutable accepted dictionary revision. Legacy
 // taxonomy 1/2 records and command digests retain their original semantics.
+// Single append under the editor's shared ScriptLock. Never retry by creating
+// a new revision blindly: reload the journal and compare the current draft.
+function dynCommit_(book,loaded,approvedDigest,now,hash,flush,reload){
+  const prepared=dynPrepareCommit_(book,loaded,approvedDigest,now,hash);
+  if(!prepared.changed)return prepared;
+  loaded.history.appendRow(prepared.row);flush();
+  const actual=reload(),config=actual.state.dynamicConfig;
+  require_(actual.state.seen.has(prepared.row[0])&&config?.version===prepared.version&&
+    JSON.stringify(config)===JSON.stringify(JSON.parse(prepared.row[6]).ops[0].config),'Configuration readback failed; inspect journal before retry');
+  return {changed:true,version:prepared.version};
+}
+function applyCRMDynamicConfig(){
+  return dynWithEditorLock_((cfg,loaded,book)=>{
+    const props=PropertiesService.getScriptProperties();
+    require_(props.getProperty('CRM_DYNAMIC_CONFIG_ACTIVATION')==='yes','Сначала проверьте совместимое развёртывание r7.3 и Mini App');
+    let preview;try{preview=JSON.parse(props.getProperty('CRM_DYNAMIC_CONFIG_PREVIEW')||'null');}catch(_){}
+    require_(preview?.sheetId===cfg.sheetId&&/^[a-f0-9]{64}$/.test(preview.digest||''),'Сначала выполните previewCRMDynamicConfig');
+    const result=dynCommit_(book,loaded,preview.digest,new Date().toISOString(),webDigest_,()=>SpreadsheetApp.flush(),()=>loadCRM_(cfg));
+    props.deleteProperty('CRM_DYNAMIC_CONFIG_PREVIEW');
+    console.log(JSON.stringify({...result,mode:cfg.mode}));return result;
+  });
+}
+
 function dynTagShape_(selected,reasons,needs){
   const valid=xs=>Array.isArray(xs)&&xs.length<=160&&new Set(xs).size===xs.length&&xs.every(x=>typeof x==='string'&&/^[a-z][a-z0-9_]{0,39}$/.test(x));
   return valid(reasons)&&valid(needs)&&reasons.length+needs.length<=160&&
@@ -900,7 +924,7 @@ function loadCRM_(cfg){
   rows_(history,8).forEach(r=>{
     const key=String(r[0]),payload=JSON.parse(String(r[6]));
     require_(/^(u:[0-9]+|m:[1-9]\d{0,15}:[a-f0-9]{32}|d:[1-9]\d{0,8})$/.test(key)&&!state.seen.has(key)&&Array.isArray(payload.ops),'Invalid event');
-    if(key.startsWith('d:')){dynJournalApply_(state,key,String(r[2]),payload);state.seen.add(key);return;}
+    if(key.startsWith('d:')){require_(analyticsTime_(String(r[1]))&&r[3]===''&&r[4]==='dynamic_config'&&Number(r[5])===state.cfg.version&&r[7]==='OK','Invalid configuration row metadata');dynJournalApply_(state,key,String(r[2]),payload);state.seen.add(key);return;}
     if(key.startsWith('m:')){
       const parts=key.split(':'),receipt=payload.receipt;
       require_(receipt&&receipt.actor===parts[1]&&receipt.id===parts[2]&&/^[a-f0-9]{64}$/.test(receipt.digest)&&typeof receipt.action==='string','Invalid web receipt');
@@ -2027,7 +2051,7 @@ function prepareCRMPilotWorkbook(){
 function checkCRMLaunch(){
  const cfg=config_();assertTestBot_(cfg);
  const loaded=loadCRM_(cfg),p=PropertiesService.getScriptProperties(),info=telegram_(cfg,'getWebhookInfo');
- const result={release:CRM_BUILD_,apiRelease:CRM_RELEASE_,journal:journalCapacity_(loaded.history.getLastRow()),mode:cfg.mode,contacts:Object.keys(loaded.state.contacts).length,events:loaded.state.seen.size,staff:cfg.staff.length,admins:cfg.admins.length,
+ const result={release:CRM_BUILD_,apiRelease:CRM_RELEASE_,journal:journalCapacity_(loaded.history.getLastRow()),dynamicConfig:{version:loaded.state.dynamicConfig?.version||1,active:!!loaded.state.dynamicConfig},mode:cfg.mode,contacts:Object.keys(loaded.state.contacts).length,events:loaded.state.seen.size,staff:cfg.staff.length,admins:cfg.admins.length,
   endpointMatches:p.getProperty('CRM_WEBAPP_URL')===CRM_EXPECTED_API_,webhookMatches:info.url===webhookTarget_(cfg)||info.url===legacyTarget_(cfg),
   pendingUpdates:info.pending_update_count||0,web:p.getProperty('CRM_WEB_DEMO_ENABLED')==='yes',hub:chatCompactEnabled_(),analytics:analyticsEnabled_(),credit:creditEnabled_(),reminders:reminderPolicy_(p).enabled};
  console.log(JSON.stringify(result));return result;
@@ -2337,7 +2361,7 @@ function sessionAuth_(req,now,cfg,sign){
 }
 
 // Shared-core API. Disabled by default. No doGet or public HTML RPC.
-const WEB_PROTOCOL_='crm-demo-v1',CRM_RELEASE_='1.2.0-r7',CRM_BUILD_='1.2.0-r7.2';
+const WEB_PROTOCOL_='crm-demo-v1',CRM_RELEASE_='1.2.0-r7',CRM_BUILD_='1.2.0-r7.3';
 function webParse_(raw){
  if(typeof raw!=='string'||raw.length>14000)return null;
  let v;try{v=JSON.parse(raw);}catch(_){return null;}
