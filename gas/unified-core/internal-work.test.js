@@ -24,6 +24,7 @@ function run(src,ui){
  ck(!m.exports.contactDestination({snapshot:next.snapshot,view:'card'},'wa'),'unknown external destination blocked');
  const note=go('note',{contactId:c.id,rev:c.rev,note:'Synthetic note'});ck(note.ok&&note.snapshot.progress.count===0&&note.snapshot.card.lastNote==='Synthetic note','note no credit');c=note.snapshot.card;
  const outcome=go('outcome',{contactId:c.id,rev:c.rev,selected:['talked'],note:'Synthetic dialogue',stay:true,channel:'call'});ck(outcome.ok&&outcome.snapshot.progress.count===1,'manual fact');
+ const afterReply=outcome.snapshot.card;const logged=go('sent',{contactId:afterReply.id,rev:afterReply.rev,channel:'wa'});ck(logged.ok&&logged.snapshot.progress.count===1&&!st.contacts[afterReply.id].eligible,'actual manual send fact, no second credit or permission');
  const replay=a.init(settings,rows,scripts);for(const row of journal){const p=JSON.parse(row[6]);a.check(replay,p.ops,row[0],row[2],p.receipt);p.ops.forEach(o=>a.apply(replay,o));replay.seen.add(row[0]);replay.webReceipts[row[0]]=p.receipt;}
  ck(JSON.stringify(replay.contacts)===JSON.stringify(st.contacts)&&JSON.stringify(replay.plans)===JSON.stringify(st.plans),'journal replay');
  ck(Object.values(replay.contacts).every(c=>c.eligible===false),'flags immutable');
