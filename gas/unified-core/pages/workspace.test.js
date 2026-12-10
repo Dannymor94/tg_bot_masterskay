@@ -2,6 +2,12 @@
 const api=require('./workspace.js');
 async function run(api){
  let n=0;const ck=(v,m)=>{if(!v)throw Error(m);n++};
+ const deadline=1796846400;
+ ck(api.sessionNotice(0,deadline*1000)==='','no session banner without server session');
+ ck(api.sessionNotice(deadline,(deadline-901)*1000).includes('Рабочая сессия до'),'ordinary session deadline');
+ ck(api.sessionNotice(deadline,(deadline-900)*1000).includes('15 мин'),'session warning threshold');
+ ck(api.sessionNotice(deadline,(deadline-1)*1000).includes('1 мин'),'final minute rounds up');
+ ck(api.sessionNotice(deadline,deadline*1000).includes('истекла')&&api.sessionNotice(deadline,(deadline+10)*1000).includes('проверьте историю'),'expired guidance without false confirmation');
  let calls=[],id=0,mode='ok',nextCard={id:'demo-02',rev:2,name:'Демо Анна',canRecord:true};
  const card={id:'demo-01',rev:1,name:'Демо Мария',canRecord:true};
  const snap=(c,count)=>({mode:'DEMO',card:c,progress:{count,quota:10},undoKey:'101:demo-01:1'});
