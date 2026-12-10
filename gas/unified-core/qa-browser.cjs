@@ -102,12 +102,17 @@ async function main(){
     ck(await page.locator('#report-export').isHidden(),'staff export hidden');
     ck(await page.locator('#report-team-option').getAttribute('hidden')!==null,'team option hidden');
    }
-   await page.locator('#settings summary').click();
+   if(actor==='101')await page.locator('#nav-admin').click();
+   if(await page.locator('#settings').getAttribute('open')===null)await page.locator('#settings summary').click();
    for(const theme of ['light','dark']){
+    if(actor==='101')await page.locator('#nav-admin').click();
     await page.locator('#theme').selectOption(theme);
     for(let i=0;i<4;i++){
+     if(actor==='101')await page.locator('#nav-admin').click();
      await page.locator('#font').click();
-     ck(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth),'no document horizontal overflow');
+     ck(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth),'no settings horizontal overflow');
+     if(actor==='101'){await page.locator('#nav-report').click();await page.locator('#period-result').waitFor({state:'visible'});}
+     ck(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth),'no report horizontal overflow');
      ck(await page.locator('#report-period').evaluate(e=>e.getBoundingClientRect().height>=44),'large report control');
     }
    }
