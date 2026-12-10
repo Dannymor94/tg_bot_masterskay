@@ -68,6 +68,10 @@ function run(src){
  const another=a.plan(cp.rows,cx,cs,10,today);ck(another.summary.ready&&!another.summary.changed&&another.summary.added===0,'catalog import idempotent');
  const verified=a.source([header,srcRow(4,today,'да')],opts);const strictLater=a.plan(cp.rows,verified,cs,10,today);ck(strictLater.rows.find(r=>r[0]===un.id)[8]==='unknown','normal reimport never silently authorizes existing catalog');
  const bad=a.source([header,srcRow(4,today,'нет'),srcRow(4,today,'нет','Другой')],{...opts,catalogOnly:true});ck(bad.summary.catalogOnly===0&&bad.summary.blockedNumbers===1,'identity conflict rejected');
+ const cxConflict=a.source([header,srcRow(1,today,'нет','Другой'),srcRow(4,today,'нет')],{...opts,catalogOnly:true});
+ const blockedConflict=a.plan(rows,cxConflict,state,10,today);ck(!blockedConflict.summary.ready&&blockedConflict.summary.identityConflicts===1,'existing identity conflict blocks by default');
+ const skipped=a.plan(rows,cxConflict,state,10,today,true);ck(skipped.summary.ready&&skipped.summary.skippedIdentityConflicts===1&&skipped.summary.added===1&&JSON.stringify(skipped.rows[1])===JSON.stringify(rows[1]),'explicit catalog conflict skip preserves exact old identity and date');
+ fail(()=>a.plan(rows,x,state,10,today,true),'authorized mode cannot skip conflicts');
  const solo=a.init(settings,cp.rows.slice(4),scripts);const planOnly=a.tg(solo,{actor:'101',kind:'callback',input:'startday'},now,['101'],['101']);ck(solo.plans['101:'+today].ids.length===0&&Object.values(solo.contacts).every(c=>!c.owner),'catalog-only never fills plan');
  return n;
 }
