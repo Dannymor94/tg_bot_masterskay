@@ -463,6 +463,45 @@ function dynPrepareCommit_(book,loaded,approvedDigest,now,hash){
   return {changed:true,version:next.version,row:[key,now,'owner:config','','dynamic_config',loaded.state.cfg.version,body,'OK']};
 }
 
+// Dynamic tag facts use the immutable accepted dictionary revision. Legacy
+// taxonomy 1/2 records and command digests retain their original semantics.
+function dynTagShape_(selected,reasons,needs){
+  const valid=xs=>Array.isArray(xs)&&xs.length<=160&&new Set(xs).size===xs.length&&xs.every(x=>typeof x==='string'&&/^[a-z][a-z0-9_]{0,39}$/.test(x));
+  return valid(reasons)&&valid(needs)&&reasons.length+needs.length<=160&&
+    (!reasons.length||selected.some(x=>x==='objection'||x==='not_now'))&&
+    (!needs.length||selected.some(x=>['talked','reply','interest','feedback','objection','not_now'].includes(x)))&&
+    (!selected.includes('call_missed')||!reasons.length&&!needs.length);
+}
+function dynTagAllowed_(cfg,selected,reasons,needs){
+  if(!cfg||!dynTagShape_(selected,reasons,needs))return false;
+  const active=new Set(cfg.dictionaries.filter(x=>x.active).map(x=>x.id));
+  return reasons.every(x=>active.has('reason.'+x))&&needs.every(x=>active.has('need.'+x));
+}
+function dynTaxonomy_(rows,s){
+  function project(eligible,key,prefix,legacy){
+    const population=new Set(eligible.map(r=>r.clientId)),knownRows=eligible.filter(r=>r.schema===2&&r[key].length),known=new Set(knownRows.map(r=>r.clientId));
+    const entries=s.dynamicConfig.dictionaries.filter(x=>x.id.startsWith(prefix+'.'));
+    const available=(r,x)=>{
+      const code=x.id.slice(prefix.length+1);
+      if(r.taxonomyVersion===3)return !!s.dynamicVersions?.[r.dictionaryVersion]?.dictionaries.some(v=>v.id===x.id&&v.active);
+      return Object.prototype.hasOwnProperty.call(legacy,code)&&!(key==='needs'&&r.taxonomyVersion===1&&Object.prototype.hasOwnProperty.call(AN_NEEDS_EXTRA_,code));
+    };
+    return {eligibleClients:population.size,knownClients:known.size,unknownClients:population.size-known.size,coverage:population.size?known.size/population.size:null,
+      byCode:Object.fromEntries(entries.map(x=>{
+        const code=x.id.slice(prefix.length+1),offered=knownRows.filter(r=>available(r,x)),denominator=new Set(offered.map(r=>r.clientId)).size,
+          clients=new Set(offered.filter(r=>r[key].includes(code)).map(r=>r.clientId)).size;
+        return [code,{label:x.label,clients,denominator,rate:denominator?clients/denominator:null,version:3,active:x.active}];
+      }))};
+  }
+  return {version:3,reasons:project(rows.filter(r=>r.facts.objection||r.facts.notNow),'reasons','reason',AN_REASONS_),
+    needs:project(rows.filter(r=>r.facts.dialogue||r.facts.reply||r.facts.interest||r.facts.feedback||r.facts.objection||r.facts.notNow),'needs','need',AN_NEEDS_)};
+}
+function dynHistoricalLabel_(s,r,prefix,code,legacy){
+  if(r.taxonomyVersion!==3)return legacy[code];
+  const entry=s.dynamicVersions?.[r.dictionaryVersion]?.dictionaries.find(x=>x.id===prefix+'.'+code);
+  require_(!!entry,'Unknown historical dictionary label');return entry.label;
+}
+
 function analyticsTags_(selected,reasons,needs,version=2){
   const valid=(xs,v)=>Array.isArray(xs)&&xs.length<=Object.keys(v).length&&new Set(xs).size===xs.length&&xs.every(x=>typeof x==='string'&&Object.prototype.hasOwnProperty.call(v,x));
   return valid(reasons,AN_REASONS_)&&valid(needs,version===1?AN_NEEDS_V1_:AN_NEEDS_)&&
@@ -471,7 +510,8 @@ function analyticsTags_(selected,reasons,needs,version=2){
     (!selected.includes('call_missed')||!reasons.length&&!needs.length);
 }
 function analyticsOrderedTags_(xs,v){return Object.keys(v).filter(k=>xs.includes(k));}
-function analyticsTaxonomy_(rows){
+function analyticsTaxonomy_(rows,s){
+  if(s?.dynamicConfig)return dynTaxonomy_(rows,s);
   function project(eligible,key,v){
     const population=new Set(eligible.map(r=>r.clientId));
     const knownRows=eligible.filter(r=>r.schema===2&&r[key].length);
@@ -504,7 +544,9 @@ function analyticsValidateConfig_(s,next){
     i.id===old.key&&(i.transition==='continue'&&next.campaign===s.cfg.campaign||i.transition==='rename'&&next.campaign!==s.cfg.campaign);
   require_(valid,'Invalid campaign identity');
 }
-function analyticsRecordTags_(r){
+function analyticsRecordTags_(r,s){
+  if(r.schema===2&&r.taxonomyVersion===3)return r.source==='miniapp'&&r.action==='multi'&&Number.isSafeInteger(r.dictionaryVersion)&&r.dictionaryVersion===s?.dynamicConfig?.version&&dynTagAllowed_(s.dynamicConfig,r.selected,r.reasons,r.needs)&&JSON.stringify(r.reasons)===JSON.stringify(r.reasons.slice().sort())&&JSON.stringify(r.needs)===JSON.stringify(r.needs.slice().sort());
+  if(Object.prototype.hasOwnProperty.call(r,'dictionaryVersion'))return false;
   if(r.schema===1)return Array.isArray(r.reasons)&&r.reasons.length===0&&!Object.prototype.hasOwnProperty.call(r,'needs')&&!Object.prototype.hasOwnProperty.call(r,'taxonomyVersion');
   return [1,2].includes(r.taxonomyVersion)&&analyticsTags_(r.selected,r.reasons,r.needs,r.taxonomyVersion)&&
     JSON.stringify(r.reasons)===JSON.stringify(analyticsOrderedTags_(r.reasons,AN_REASONS_))&&
@@ -513,7 +555,7 @@ function analyticsRecordTags_(r){
 }
 function analyticsTagEvidence_(intent,r){
   return r.schema===1?!Object.prototype.hasOwnProperty.call(intent,'taxonomyVersion'):
-    intent.taxonomyVersion===r.taxonomyVersion&&JSON.stringify(intent.reasons)===JSON.stringify(r.reasons)&&JSON.stringify(intent.needs)===JSON.stringify(r.needs);
+    intent.taxonomyVersion===r.taxonomyVersion&&intent.dictionaryVersion===r.dictionaryVersion&&JSON.stringify(intent.reasons)===JSON.stringify(r.reasons)&&JSON.stringify(intent.needs)===JSON.stringify(r.needs);
 }
 
 function analyticsCampaign_(s,v){
@@ -545,7 +587,7 @@ function analyticsMake_(s,event,before,after,action,selected,records,now,key){
     campaignLabel:campaign.label,configVersion:v,scriptPhase:before.phase,channel,action,selected:flags,
     facts:analyticsFacts_(action,flags),note:records.find(r=>r.kind==='note')?.note||'',
     reasons:event.kind==='web'&&action==='multi'?(event.web.reasons||[]):[],needs:event.kind==='web'&&action==='multi'?(event.web.needs||[]):[],
-    taxonomyVersion:2,nextDue:after.due||'',statusAfter:after.status};
+    taxonomyVersion:event.kind==='web'&&action==='multi'&&event.web.dictionaryVersion?3:2,...(event.kind==='web'&&action==='multi'&&event.web.dictionaryVersion?{dictionaryVersion:event.web.dictionaryVersion}:{}),nextDue:after.due||'',statusAfter:after.status};
 }
 function analyticsApply_(s,op){
   if(['interaction_v1','interaction_v2'].includes(op.type)){
@@ -563,7 +605,7 @@ function analyticsApply_(s,op){
     require_(campaign.key===r.campaignKey&&campaign.label===r.campaignLabel&&r.facts&&
       Object.keys(r.facts).length===Object.keys(f).length&&Object.keys(f).every(k=>r.facts[k]===f[k])&&
       (!f.missedCall||r.channel==='call')&&(!f.sent||r.channel!=='call')&&
-      typeof r.note==='string'&&r.note.length<=240&&analyticsRecordTags_(r)&&
+      typeof r.note==='string'&&r.note.length<=240&&analyticsRecordTags_(r,s)&&
       r.statusAfter===c.status&&r.nextDue===(c.due||'')&&
       ['first','follow','reply','referral','clarify'].includes(r.scriptPhase),'Invalid interaction metadata');
     const e=s.activities.filter(x=>x.actionKey===r.actionKey&&x.actor===r.actor&&x.id===r.clientId);
@@ -629,7 +671,7 @@ function analyticsPeriod_(s,filter){
     attempts:count(r=>r.facts.attempt),messagesSent:count(r=>r.facts.sent),confirmedClients:metric('confirmedContact'),
     attemptedClients:metric('attempt'),repliedClients:metric('reply'),interestClients:metric('interest'),
     feedbackClients:metric('feedback'),bookingReportedClients:metric('bookingReported'),missedCallAttempts:count(r=>r.facts.missedCall),
-    channels,taxonomy:analyticsTaxonomy_(rows),plan:noQuota?null:{quota,achieved,knownPersonDays:known.length,unknownPersonDays:unknown,
+    channels,taxonomy:analyticsTaxonomy_(rows,s),plan:noQuota?null:{quota,achieved,knownPersonDays:known.length,unknownPersonDays:unknown,
       basis:mixedBasis?'mixed':allCampaignPlan?'person_day':'campaign_epoch',unmatchedConfirmedPersonDays:unmatched,rate:quota&&!mixedBasis&&unknown===0&&legacy.length===0&&unmatched===0?achieved/quota:null},
     quality:{legacyActivityRows:filter.campaignKey||filter.channel?null:legacy.length,
       legacyClients:filter.campaignKey||filter.channel?null:new Set(legacy.map(r=>r.id)).size,
@@ -1508,7 +1550,7 @@ function plan_(s,event,now,staff,admins){
     const reversible=['multi','sent','skip','call_missed','reply','interest','feedback','referral','objection','talked','booked','not_now','closed'];
     const before=copy_(c),start=ops.length;
     actionKey=a+':'+c.id+':'+c.rev;
-    if(event.analyticsEnabled===true&&AN_ACTIONS_.includes(k))analyticsIntent={action:k,source:event.kind==='web'?'miniapp':'chat',phase:before.phase,selected:k==='multi'?AN_OUTCOMES_.filter(x=>draft.selected.includes(x)):[],taxonomyVersion:2,
+    if(event.analyticsEnabled===true&&AN_ACTIONS_.includes(k))analyticsIntent={action:k,source:event.kind==='web'?'miniapp':'chat',phase:before.phase,selected:k==='multi'?AN_OUTCOMES_.filter(x=>draft.selected.includes(x)):[],taxonomyVersion:event.kind==='web'&&k==='multi'&&event.web.dictionaryVersion?3:2,...(event.kind==='web'&&k==='multi'&&event.web.dictionaryVersion?{dictionaryVersion:event.web.dictionaryVersion}:{}),
       reasons:event.kind==='web'&&k==='multi'?(event.web.reasons||[]):[],needs:event.kind==='web'&&k==='multi'?(event.web.needs||[]):[]};
     let result=actionCore(c,k,draft);
     const count=ops.slice(start).filter(op=>op.type==='activity'&&op.record.actionKey===actionKey).length;
@@ -2305,7 +2347,7 @@ function webParse_(raw){
  const fields={home:[],next:[],plan:[],admin_config:['version','field','value'],extra:['count'],report:['scope','period'],report_export:['scope','period'],catalog:['query','scope','stage','offset'],history:['contactId','rev','offset'],take:['contactId','rev'],open:['contactId','rev'],resume:['contactId','rev'],schedule:['contactId','rev','dueDay','goal'],optout:['contactId','rev'],invalid:['contactId','rev'],sent:['contactId','rev','channel'],skip:['contactId','rev'],
    outcome:['contactId','rev','selected','note','stay','channel'],undo:['undoKey']};
  if(typeof v.action!=='string'||!Object.prototype.hasOwnProperty.call(fields,v.action))return null;
- const extras=(v.action==='catalog'?['pageSize','generation']:v.action==='outcome'?['reasons','needs']:['report','report_export'].includes(v.action)?['from','to','campaignKey','channel','employee']:[]).filter(k=>Object.prototype.hasOwnProperty.call(v,k));
+ const extras=(v.action==='catalog'?['pageSize','generation']:v.action==='outcome'?['reasons','needs','dictionaryVersion']:['report','report_export'].includes(v.action)?['from','to','campaignKey','channel','employee']:[]).filter(k=>Object.prototype.hasOwnProperty.call(v,k));
  const hasRelease=Object.prototype.hasOwnProperty.call(v,'release');
  if(hasRelease&&v.release!==CRM_RELEASE_)return null;
  const hasSession=Object.prototype.hasOwnProperty.call(v,'session');
@@ -2326,11 +2368,11 @@ function webParse_(raw){
    if(!Array.isArray(v.selected)||!v.selected.length||v.selected.length>WEB_OUTCOME_KEYS_.length||new Set(v.selected).size!==v.selected.length||
      v.selected.some(x=>!WEB_OUTCOME_KEYS_.includes(x))||(v.selected.includes('call_missed')&&(v.selected.length!==1||v.channel!=='call'))||
      (v.selected.includes('booked')&&v.selected.includes('not_now'))||typeof v.note!=='string'||v.note.length>240||typeof v.stay!=='boolean'||
-     !analyticsTags_(v.selected,extras.includes('reasons')?v.reasons:[],extras.includes('needs')?v.needs:[]))return null;
+     !(extras.includes('dictionaryVersion')?Number.isSafeInteger(v.dictionaryVersion)&&v.dictionaryVersion>=2&&v.dictionaryVersion<=999999999&&dynTagShape_(v.selected,extras.includes('reasons')?v.reasons:[],extras.includes('needs')?v.needs:[]):analyticsTags_(v.selected,extras.includes('reasons')?v.reasons:[],extras.includes('needs')?v.needs:[])))return null;
  }
  // Canonical operation identity excludes short-lived authentication; selected order is semantically irrelevant.
  const command={action:v.action};fields[v.action].forEach(k=>command[k]=k==='selected'?WEB_OUTCOME_KEYS_.filter(x=>v.selected.includes(x)):v[k]);
- if(v.action==='outcome'){if(v.reasons?.length)command.reasons=analyticsOrderedTags_(v.reasons,AN_REASONS_);if(v.needs?.length)command.needs=analyticsOrderedTags_(v.needs,AN_NEEDS_);}
+ if(v.action==='outcome'){if(v.dictionaryVersion)command.dictionaryVersion=v.dictionaryVersion;if(v.reasons?.length)command.reasons=v.dictionaryVersion?v.reasons.slice().sort():analyticsOrderedTags_(v.reasons,AN_REASONS_);if(v.needs?.length)command.needs=v.dictionaryVersion?v.needs.slice().sort():analyticsOrderedTags_(v.needs,AN_NEEDS_);}
  if(['catalog','report','report_export'].includes(v.action))extras.forEach(k=>command[k]=v[k]);
  return {requestId:v.requestId,initData:v.initData,command,release:v.release||'',session:v.session||''};
 }
@@ -2411,7 +2453,7 @@ function cardHistory_(s,c,a,offset=0){
    if(r.clientId!==c.id||r.actor!==a)continue;
    rows.push({day:r.day,at:r.at,label:r.action==='sent'?'Отправка отмечена':r.action==='multi'?r.selected.map(outcomeLabel_).join(' · '):ACTION[r.action]||r.action,
      note:r.note||'',channel:CHANNELS[r.channel]||'Не указан',basis:'explicit',corrected:!!s.interactionVoids[r.id],confirmedContact:r.facts.confirmedContact,version:r.configVersion,
-     reasons:(r.reasons||[]).map(k=>AN_REASONS_[k]),needs:(r.needs||[]).map(k=>AN_NEEDS_[k]),key:r.id});
+     reasons:(r.reasons||[]).map(k=>dynHistoricalLabel_(s,r,'reason',k,AN_REASONS_)),needs:(r.needs||[]).map(k=>dynHistoricalLabel_(s,r,'need',k,AN_NEEDS_)),key:r.id});
  }
  for(const [i,r] of s.activities.entries()){
    if(r.id!==c.id||r.actor!==a||mapped.has(r.actionKey))continue;
@@ -2659,7 +2701,11 @@ function webPlan_(loaded,a,request,now,staff,admins,digest,analyticsEnabled=fals
    return {ok:true,replayed:true,receipt:r,snapshot:snap(retained)};
  }
  if(w.action==='extra'&&(!creditEnabled||!creditPlan_(s,a,day_(now))))return {ok:false,code:'DISABLED'};
- if((w.reasons?.length||w.needs?.length||w.selected?.includes('reply')||w.action==='schedule')&&analyticsEnabled!==true)return {ok:false,code:'DISABLED'};
+ if((w.dictionaryVersion||w.reasons?.length||w.needs?.length||w.selected?.includes('reply')||w.action==='schedule')&&analyticsEnabled!==true)return {ok:false,code:'DISABLED'};
+ if(w.action==='outcome'){
+   if(w.dictionaryVersion){if(w.dictionaryVersion!==s.dynamicConfig?.version)return {ok:false,code:'CONFIG_STALE'};if(!dynTagAllowed_(s.dynamicConfig,w.selected,w.reasons||[],w.needs||[]))return {ok:false,code:'REQUEST'};}
+   else if(s.dynamicConfig&&(w.reasons?.length||w.needs?.length))return {ok:false,code:'CONFIG_STALE'};
+ }
  if(w.action==='home')return {ok:true,snapshot:snap(null)};
  if(w.action==='catalog')return {ok:true,snapshot:snap(null),catalog:clientCatalog_(s,a,now,w)};
  if(w.action==='open'||w.action==='history'){
