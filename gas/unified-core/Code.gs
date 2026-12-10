@@ -1292,6 +1292,7 @@ function applyCRMStaffChange(){
  const p=PropertiesService.getScriptProperties(),lock=LockService.getScriptLock();
  require_(lock.tryLock(5000),'CRM busy');
  try{
+   require_(p.getProperty('CRM_WORK_MAINTENANCE')!=='yes','CRM maintenance blocks staff changes');
    const raw=p.getProperty('CRM_STAFF_CHANGE_JSON');require_(raw&&raw.length<=8000,'No staged staff change');
    const cfg=config_(),change=JSON.parse(raw),values=staffChange_(cfg,change);
    p.setProperties(values,false);
@@ -1528,11 +1529,11 @@ function plan_(s,event,now,staff,admins){
     if(urgent.length){extendPlan(urgent[0]);return claim(urgent[0]);}
     if(candidates.length)return claim(candidates[0]);
     if(t.size<plan.quota&&!s.cfg.paused){
-      const free=freeContacts_(s)[0];
+      const free=freeContacts_(s).find(c=>s.mode!=='PILOT'||c.eligible!==false||plan.ids.length<plan.quota);
       if(free){extendPlan(free);return claim(free);}
     }
     return mission_(s,a,d,t.size>=plan.quota?'На сегодня достаточно. Даже заботе нужен отдых.':
-      'Список на сегодня пройден. У каждого свой ритм.');
+      s.mode==='PILOT'&&plan.ids.length>=plan.quota&&plan.ids.some(id=>s.contacts[id]?.eligible===false)?'Внутренний список на сегодня пройден. Новые задачи можно выбрать вручную в каталоге.':'Список на сегодня пройден. У каждого свой ритм.');
   }
   function stale(){return menu_('Карточка устарела. Откройте раздел снова.');}
   function scheduleFollow(c,due,goal){
@@ -2634,7 +2635,7 @@ function dayWorkspace_(s,a,now){
  const priority=rows.filter(r=>r.inPlan||r.done),extra=rows.filter(r=>!r.inPlan&&!r.done);
  const shown=new Set([...priority,...extra.slice(0,100)].map(r=>r.id));
  return {schema:1,day:d,planCreated:!!p,planSize:priority.filter(r=>r.inPlan).length,
-  planDone:priority.filter(r=>r.inPlan&&r.done).length,contacted:touched.size,...(s.mode==='PILOT'?{internalOnly:priority.filter(r=>r.inPlan&&r.communicationUnverified&&!['excluded','done'].includes(r.group)).length}:{}),
+  planDone:priority.filter(r=>r.inPlan&&r.done).length,contacted:touched.size,...(s.mode==='PILOT'?{internalOnly:priority.filter(r=>r.inPlan&&r.communicationUnverified&&!['excluded','done'].includes(r.group)).length,internalAutoLimitReached:!!p&&p.ids.length>=p.quota&&!rows.some(r=>!r.paused&&['active','overdue','today','remaining'].includes(r.group)&&(!r.done||r.group==='active'))&&!freeContacts_(s).some(c=>c.eligible!==false)}:{}),
   groups:summary,activeId:rows.find(r=>r.group==='active')?.id||null,rows:rows.filter(r=>shown.has(r.id)),hiddenOffPlan:Math.max(0,extra.length-100)};
 }
 
@@ -2992,10 +2993,13 @@ function webCRM_(e,cfg){
    cfg=config_();const auth=sessionAuth_(req,Math.floor(Date.now()/1000),cfg,c=>miniSign_(c,cfg.token));if(auth?.actor!==a)return reply({ok:false,code:'AUTH'});
    if(PropertiesService.getScriptProperties().getProperty('CRM_WEB_DEMO_ENABLED')!=='yes')return reply({ok:false,code:'DISABLED'});
    if(cfg.mode==='PILOT'&&req.release!==CRM_RELEASE_)return reply({ok:false,code:'VERSION'});
-   const gate=workTransportGate_(cfg,req,PropertiesService.getScriptProperties());if(gate)return reply({ok:false,code:gate});
-   const loaded=loadCRM_(cfg),result=webPlan_(loaded,a,req,new Date().toISOString(),cfg.staff,cfg.admins,webDigest_(req.command),analyticsEnabled_(),creditEnabled_());
-   if(result.row){if(journalCapacity_(loaded.history.getLastRow()).full)return reply({ok:false,code:'CAPACITY'});loaded.history.appendRow(result.row);SpreadsheetApp.flush();}
-   if(result.snapshot)result.snapshot.journal=journalCapacity_(loaded.history.getLastRow());
+   const props=PropertiesService.getScriptProperties(),maintenance=cfg.mode==='PILOT'&&props.getProperty('CRM_WORK_MAINTENANCE')==='yes';
+   const gate=workTransportGate_(cfg,req,props);if(gate&&gate!=='DISABLED')return reply({ok:false,code:gate});
+   const loaded=loadCRM_(cfg);
+   if(gate==='DISABLED'&&!loaded.state.seen.has('m:'+a+':'+req.requestId))return reply({ok:false,code:'DISABLED',maintenance:true});
+   const result=webPlan_(loaded,a,req,new Date().toISOString(),cfg.staff,cfg.admins,webDigest_(req.command),analyticsEnabled_(),creditEnabled_());
+   if(result.row){if(maintenance)return reply({ok:false,code:'DISABLED',maintenance:true});if(journalCapacity_(loaded.history.getLastRow()).full)return reply({ok:false,code:'CAPACITY'});loaded.history.appendRow(result.row);SpreadsheetApp.flush();}
+   if(result.snapshot){result.snapshot.journal=journalCapacity_(loaded.history.getLastRow());result.snapshot.workMaintenance=maintenance;}
    delete result.row;
    if(result.receipt){const r=result.receipt;result.receipt={id:r.id,action:r.action,before:r.before,after:r.after,quota:r.quota,outcomes:r.outcomes,channel:r.channel||null};}
    return reply({...result,session:auth.session,sessionExpires:auth.expires,build:CRM_BUILD_});
