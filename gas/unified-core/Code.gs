@@ -284,6 +284,77 @@ const AN_REASONS_=Object.freeze({time:'Не хватает времени',sched
 const AN_NEEDS_V1_=Object.freeze({schedule:'Удобное время',format:'Другой формат занятий',beginner:'Начальный уровень',group:'Групповые занятия',individual:'Индивидуальные занятия',online:'Онлайн',other:'Другое'});
 const AN_NEEDS_EXTRA_=Object.freeze({"morning":"Утро","daytime":"День","evening":"Вечер","weekdays":"Будни","weekends":"Выходные","yoga":"Йога","meditation":"Медитация","breathwork":"Дыхательные практики","relaxation":"Расслабление / восстановление"});
 const AN_NEEDS_=Object.freeze({...AN_NEEDS_V1_,...AN_NEEDS_EXTRA_});
+
+// CONFIG-DYNAMIC phase 1: pure versioned draft validation. No live reader/writer activation.
+const DYN_DICT_HEADER_=Object.freeze(['ID','Группа','Название','Порядок','Активно']);
+const DYN_MENU_HEADER_=Object.freeze(['ID','Название','Порядок','Активно']);
+const DYN_GROUPS_=Object.freeze(['direction','format','time','need','reason']);
+const DYN_MENU_=Object.freeze({
+  'web.home':{label:'Сегодня',required:true,role:'staff'},
+  'web.clients':{label:'Клиенты',required:false,role:'staff'},
+  'web.report':{label:'Аналитика',required:false,role:'staff'},
+  'web.admin':{label:'Настройки',required:true,role:'admin'},
+  'chat.open':{label:'Открыть CRM',required:true,role:'staff'},
+  'chat.due':{label:'Пора связаться',required:false,role:'staff'},
+  'chat.reminders':{label:'Напоминания',required:false,role:'staff'},
+  'chat.more':{label:'Ещё',required:true,role:'staff'},
+  'chat.admin':{label:'Управление',required:true,role:'admin'}
+});
+function dynConfigSeed_(){
+  const direction=['yoga','meditation','breathwork','relaxation'],format=['format','beginner','group','individual','online'],time=['schedule','morning','daytime','evening','weekdays','weekends'];
+  const dict=Object.entries(AN_NEEDS_).map(([k,label],i)=>({id:'need.'+k,group:direction.includes(k)?'direction':format.includes(k)?'format':time.includes(k)?'time':'need',label,order:(i+1)*10,active:true}));
+  Object.entries(AN_REASONS_).forEach(([k,label],i)=>dict.push({id:'reason.'+k,group:'reason',label,order:(i+1)*10,active:true}));
+  const menu=Object.entries(DYN_MENU_).map(([id,m],i)=>({id,label:m.label,order:(i+1)*10,active:true}));
+  return {schema:1,version:1,dictionaries:dict,menu};
+}
+function dynLabel_(value,max){
+  return typeof value==='string'&&value===value.trim()&&value.length>0&&value.length<=max&&!/[\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]/.test(value)&&!/^[-+=@']/.test(value);
+}
+function dynOrder_(v){return Number.isSafeInteger(v)&&v>=1&&v<=9999;}
+function dynActive_(v){return v===true||v==='да'?true:v===false||v==='нет'?false:null;}
+function dynRows_(rows,header,max){
+  require_(Array.isArray(rows)&&rows.length>=1&&rows.length<=max+1&&Array.isArray(rows[0])&&rows[0].length===header.length&&rows[0].every((v,i)=>v===header[i]),'Некорректные заголовки или размер справочника');
+  return rows.slice(1).filter(r=>Array.isArray(r)&&r.some(v=>v!==''&&v!==null));
+}
+function dynDraft_(dictRows,menuRows,previous){
+  const prev=previous||dynConfigSeed_(),dict=[],menu=[],ids=new Set(),labels=new Set();
+  require_(prev.schema===1&&Number.isSafeInteger(prev.version)&&prev.version>=1,'Некорректная версия конфигурации');
+  const before=new Map(prev.dictionaries.map(x=>[x.id,x]));
+  for(const r of dynRows_(dictRows,DYN_DICT_HEADER_,160)){
+    require_(r.length===5,'Неверное число столбцов справочника');
+    const [id,group,label,order,rawActive]=r,active=dynActive_(rawActive);
+    require_(typeof id==='string'&&/^(need|reason)\.[a-z][a-z0-9_]{0,39}$/.test(id)&&DYN_GROUPS_.includes(group)&&(id.startsWith('reason.')===(group==='reason')),'Некорректный ID или группа');
+    require_(!ids.has(id)&&dynLabel_(label,80)&&dynOrder_(order)&&active!==null,'Дубликат или неверное значение справочника');
+    require_(!before.has(id)||before.get(id).group===group,'Нельзя менять группу существующего ID');
+    const key=group+':'+label.toLocaleLowerCase('ru');require_(!active||!labels.has(key),'Повтор активного названия в группе');
+    ids.add(id);if(active)labels.add(key);dict.push({id,group,label,order,active});
+  }
+  require_([...before.keys()].every(id=>ids.has(id)),'Старые ID нельзя удалять; снимите отметку Активно');
+  const menuIds=new Set(),menuLabels=new Set();
+  for(const r of dynRows_(menuRows,DYN_MENU_HEADER_,Object.keys(DYN_MENU_).length)){
+    require_(r.length===4,'Неверное число столбцов меню');
+    const [id,label,order,rawActive]=r,active=dynActive_(rawActive);
+    require_(typeof id==='string'&&Object.prototype.hasOwnProperty.call(DYN_MENU_,id)&&!menuIds.has(id)&&dynLabel_(label,40)&&dynOrder_(order)&&active!==null,'Некорректный пункт меню');
+    require_(!DYN_MENU_[id].required||active,'Обязательный пункт меню нельзя скрыть');
+    const key=id.split('.')[0]+':'+label.toLocaleLowerCase('ru');require_(!active||!menuLabels.has(key),'Повтор активного названия меню');
+    menuIds.add(id);if(active)menuLabels.add(key);menu.push({id,label,order,active});
+  }
+  require_(Object.keys(DYN_MENU_).every(id=>menuIds.has(id)),'Нельзя удалять пункты меню');
+  const byId=(a,b)=>a.id<b.id?-1:a.id>b.id?1:0;
+  dict.sort(byId);menu.sort(byId);
+  const oldDict=prev.dictionaries.slice().sort(byId),oldMenu=prev.menu.slice().sort(byId);
+  const unchanged=JSON.stringify(dict)===JSON.stringify(oldDict)&&JSON.stringify(menu)===JSON.stringify(oldMenu);
+  return {schema:1,version:prev.version+(unchanged?0:1),dictionaries:dict,menu};
+}
+function dynConfigTables_(config){
+  return {dictionaries:[DYN_DICT_HEADER_.slice(),...config.dictionaries.map(x=>[x.id,x.group,x.label,x.order,x.active])],menu:[DYN_MENU_HEADER_.slice(),...config.menu.map(x=>[x.id,x.label,x.order,x.active])]};
+}
+function dynConfigProjection_(config,isAdmin){
+  const sort=(a,b)=>a.order-b.order||(a.id<b.id?-1:a.id>b.id?1:0);
+  return {version:config.version,dictionaries:config.dictionaries.filter(x=>x.active).slice().sort(sort).map(copy_),
+    menu:config.menu.filter(x=>x.active&&(DYN_MENU_[x.id].role!=='admin'||isAdmin===true)).slice().sort(sort).map(copy_)};
+}
+
 function analyticsTags_(selected,reasons,needs,version=2){
   const valid=(xs,v)=>Array.isArray(xs)&&xs.length<=Object.keys(v).length&&new Set(xs).size===xs.length&&xs.every(x=>typeof x==='string'&&Object.prototype.hasOwnProperty.call(v,x));
   return valid(reasons,AN_REASONS_)&&valid(needs,version===1?AN_NEEDS_V1_:AN_NEEDS_)&&

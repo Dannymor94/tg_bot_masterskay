@@ -1,0 +1,19 @@
+# CONFIG-DYNAMIC — CRM r7.3 candidate, plan and phase 1
+2026-12-10. Approved scope CFG-01..09. Current running r7.2 remains unchanged; r7.2.1 demand UI CI 48515454223 success, not deployed. Work only source branch crm-miniapp-gas; no active workbook writes or deployment.
+## Architecture
+Sheets are draft configuration, not executable logic. Two owner-editable sheets: Справочники (ID, Группа, Название, Порядок, Активно), Меню (ID, Название, Порядок, Активно). Checkbox booleans or да/нет; group codes direction/format/time/need/reason; stable need.* or reason.* IDs, group immutable, retirement not deletion; new rows create new options. Menu permits only predefined commands/routes, cannot edit role, URL, callback or required recovery entries. Existing seed derived from fixed V2 taxonomy, not invented studio offerings. No roles/permissions in editable cells. Scripts/settings retain existing versioned logic; direct editing historical seed sheets not allowed.
+For activation: owner creates sheets only in selected DEMO/copy after separate confirmation, preview validates full range including formulas and errors, explicit apply under shared ScriptLock appends immutable configuration revision into journal. Draft sheets editable; last valid accepted revision is authoritative, invalid draft must not disable CRM. No direct sheet edits change accepted data until Apply; never use cache as authoritative. Publish on refresh; cache optional and version keyed. Keep previous reader compatibility until no new journal events; after new events rollback uses compatible reader.
+Historical analytics: preserve V1/V2 event semantics; implement additive taxonomy V3 or equivalent immutable event metadata (version + selected stable IDs, labels at capture, availability scope). Validate new selections against active accepted revision at write; stale draft should retain values, request refresh/review, not silently lose choices. Replay and exact retry must not depend on current draft rows or current labels. Reports group by stable ID, count unique clients, distinct denominators for options not available in earlier revisions; historical detail shows recorded label. Incompatible semantic change requires new ID. No arbitrary business outcome/transition from Sheets. Existing channel destinations and rights stay fixed. New option IDs must pass explicit server validation, not only UI.
+## Tasks
+| ID | Status | Acceptance |
+|---|---|---|
+| CFG-01 | candidate | pure seed, stable IDs, revision validation, deterministic projection, menu allowlist, labels/order/activity, unit tests |
+| CFG-02 | pending | owner-only explicit DEMO setup, formula-aware read/preview, validate workbook identity, protected technical columns, no overwriting existing sheets; migration backup/readback |
+| CFG-03 | pending | expose active direction/format/time/needs from accepted version, multiple selections, server validates current version |
+| CFG-04 | pending | editable reasons, history and report parity, safe rejection of unknown/disabled IDs |
+| CFG-05 | pending | use projection in compact Telegram hub and Mini App nav; retain fixed roles/commands/required routes and legacy |
+| CFG-06 | pending | versioned append under shared lock, stale config handling, fail-safe last valid revision, refresh/no auto-write |
+| CFG-07 | pending | additive taxonomy, preserve prior receipts/history, denominators, correction/replay |
+| CFG-08 | partial | pure validation now; real formula/range/permissions and concurrent apply tests pending |
+| CFG-09 | partial | unit tests now; mixed history, real planner/transport, Chromium and isolated sheet acceptance pending |
+Phase 1 functions are deliberately not called by current GAS routes. Do not send this partial candidate for manual GAS install. After phase 2/3 exact-head CI and independent review, supply one complete Code.gs and safe manual DEMO instructions. No customer data or real worksheet access in this phase.
