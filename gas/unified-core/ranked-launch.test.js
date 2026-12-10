@@ -23,6 +23,21 @@ function run(src,js){
  const go=(a,action,fields={})=>{const q=api.parse(JSON.stringify({protocol:'crm-demo-v1',release:'1.2.0-r7',initData:'synthetic',requestId:(++id).toString(16).padStart(32,'0'),action,...fields}));const r=api.web({state:s},a,q,now,staff,admins,JSON.stringify(q.command),true,true);if(r.row){journal.push(r.row);s.seen.add(r.row[0]);s.webReceipts[r.row[0]]=JSON.parse(r.row[6]).receipt;}return r;};
  const expected=api.free(s).map(c=>c.id),catalog=go('101','catalog',{query:'',scope:'available',stage:'all',offset:0,pageSize:10}).catalog;
  ck(catalog.total===2200&&catalog.rows.map(c=>c.id).join(',')===expected.slice(0,10).join(','),'catalog sorted, bounded');
+ // Same journal revision, seed additions and date-only refresh must invalidate a paginated list.
+ const query={query:'',scope:'available',stage:'all',offset:0,pageSize:10},page=api.catalog(s,'101',now,query);
+ const stable=api.catalog(s,'101',now,{...query,offset:10,generation:page.generation});
+ ck(!stable.reset&&stable.offset===10&&stable.generation===page.generation&&stable.rows.every(r=>!page.rows.some(p=>p.id===r.id)),'unchanged seed supports pagination');
+ const updated=clients.map(r=>r.slice());updated[0][10]=today;
+ const refresh=api.init(settings,updated,scripts),datedPage=api.catalog(refresh,'101',now,{...query,offset:10,generation:page.generation});
+ ck(datedPage.reset&&datedPage.offset===0&&datedPage.rows[0].id===updated[0][0]&&datedPage.generation!==page.generation,'date-only refresh resets stale page');
+ const added=api.init(settings,[...clients,['pilot-009999','Новый Имя','12025559999','new','',0,'','Имя','да','да',today]],scripts);
+ const addedPage=api.catalog(added,'101',now,{...query,offset:10,generation:page.generation});
+ ck(addedPage.reset&&addedPage.offset===0&&addedPage.total===2201&&addedPage.rows[0].id==='pilot-009999','new seed resets stale page');
+ const oldToken=today+':0',legacy=api.catalog(s,'101',now,{...query,offset:10,generation:oldToken});
+ ck(legacy.reset&&legacy.offset===0&&/^\d{4}-\d{2}-\d{2}:\d+$/.test(page.generation),'legacy token accepted and reset, wire grammar preserved');
+ const parsed=api.parse(JSON.stringify({protocol:'crm-demo-v1',release:'1.2.0-r7',initData:'synthetic',requestId:'a'.repeat(32),action:'catalog',...query,offset:10,generation:page.generation}));
+ ck(parsed?.command.generation===page.generation,'new token accepted by wire parser');
+
  const a=go('101','next').snapshot,b=go('202','next').snapshot;
  ck(a.card.id===expected[0]&&b.card.id===expected[10]&&a.plan.every(p=>!b.plan.some(q=>q.id===p.id)),'hottest allocation, two staff no overlap');
  ck(a.card.lastVisitDay===x.eligible[0].lastVisitDay&&a.card.warmth==='very_warm','card visit projection');
