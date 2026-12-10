@@ -930,7 +930,7 @@ function rows_(sheet,width){
   require_(n<=CRM_JOURNAL_LIMIT_+1,'CRM sheet capacity reached');
   return n<2?[]:sheet.getRange(2,1,n-1,width).getValues().filter(r=>r.some(v=>v!==''));
 }
-function loadCRM_(cfg){
+function loadCRM_(cfg,seedOverride){
   const spike=demoLog_(cfg),book=SpreadsheetApp.openById(cfg.sheetId),settings=Object.create(null);
   rows_(book.getSheetByName('Настройки'),3).forEach(r=>{
     require_(!Object.prototype.hasOwnProperty.call(settings,r[0]),'Duplicate setting');
@@ -944,7 +944,8 @@ function loadCRM_(cfg){
     require_(header.slice(0,10).join('|')===PILOT_CLIENT_HEADER_.join('|')&&(header[10]===''||header[10]==='last_visit_day'),'Invalid pilot client header');
     clientWidth=header[10]==='last_visit_day'?11:10;
   }
-  const state=initial_(settings,rows_(clients,clientWidth),rows_(book.getSheetByName('Скрипты'),3));
+  // The extension preview may replay the same immutable journal against a proposed seed in memory.
+  const state=initial_(settings,seedOverride===undefined?rows_(clients,clientWidth):seedOverride,rows_(book.getSheetByName('Скрипты'),3));
   const history=book.getSheetByName('История');
   require_(history&&history.getRange(1,1,1,8).getValues()[0].join('|')===HISTORY_HEADER.join('|'),'Invalid journal header');
   rows_(history,8).forEach(r=>{
@@ -2049,7 +2050,7 @@ function pilotExtendPlan_(rows,x,state,limit,today){
  require_(rows[0][10]!==''||rows.slice(1).every(r=>r[10]===''),'Unmapped existing visit column');
  require_(state.mode==='PILOT'&&Object.keys(state.contacts).length===rows.length-1,'Existing seed/state mismatch');
  const out=[PILOT_CLIENT_HEADER_V2_.slice()],byPhone=new Map(),blocked=new Set(x.blockedPhones),source=new Map(x.eligible.map(c=>[c.phone,c]));
- const summary={existing:rows.length-1,sourceEligible:x.summary.eligible,matched:0,datesUpdated:0,added:0,excludedExisting:0,blockedExisting:0,identityConflicts:0,invalidVisitRows:x.summary.invalidVisitRows,headerUpgrade:rows[0][10]==='',remainingNew:0};
+ const summary={existing:rows.length-1,sourceRows:x.summary.rows,sourceEligible:x.summary.eligible,sourceDeniedRows:x.summary.deniedRows,sourceInvalidRows:x.summary.invalid,sourceDuplicates:x.summary.duplicates,sourceBlockedNumbers:x.summary.blockedNumbers,sourceUnknownVisit:x.summary.unknownVisitEligible,matched:0,datesUpdated:0,added:0,excludedExisting:0,blockedExisting:0,identityConflicts:0,invalidVisitRows:x.summary.invalidVisitRows,headerUpgrade:rows[0][10]==='',remainingNew:0};
  let maxId=0;
  for(const row of rows.slice(1)){
   const id=str_(row[0]),c=state.contacts[id],profile=pilotProfile_(row),phone=digits_(profile.phone);
@@ -2085,7 +2086,7 @@ function pilotExtendRead_(cfg,p){
  require_(client&&client.getLastColumn()<=11&&client.getMaxColumns()>=11&&client.getLastRow()>=2&&client.getLastRow()<=PILOT_INITIAL_LIMIT_+1,'Unexpected client sheet dimensions');
  const range=client.getRange(1,1,client.getLastRow(),11);
  require_(range.getFormulas().every(r=>r.every(v=>v==='')),'Client seed formulas are not allowed');
- const rows=range.getValues(),loaded=loadCRM_(cfg);
+ const rows=range.getValues(),protectedDigest=pilotExtendProtectedDigest_(book),loaded=loadCRM_(cfg);
  const sourceId=p.getProperty('CRM_IMPORT_SOURCE_ID')||cfg.sheetId,tabName=str_(p.getProperty('CRM_IMPORT_SOURCE_TAB')),visitHeader=str_(p.getProperty('CRM_IMPORT_LAST_VISIT_HEADER'));
  require_(sourceId!==p.getProperty('CRM_DEMO_SHEET_ID')&&tabName&&visitHeader,'Set explicit private source tab and visit column');
  // When the source is inside the working workbook, only the explicitly named import tab is permitted.
@@ -2095,13 +2096,14 @@ function pilotExtendRead_(cfg,p){
  const raw=tab.getDataRange().getDisplayValues(),today=day_(new Date().toISOString());
  const limit=Number(p.getProperty('CRM_PILOT_IMPORT_LIMIT'));
  const x=pilotSource_(raw,{visitHeader,today,strict:true}),plan=pilotExtendPlan_(rows,x,loaded.state,limit,today);
- const protectedDigest=pilotExtendProtectedDigest_(book);
+ if(plan.summary.ready)pilotExtendStateCheck_(loaded.state,loadCRM_(cfg,plan.rows.slice(1)).state,plan.rows);
+ require_(pilotExtendProtectedDigest_(book)===protectedDigest,'Protected sheets changed during preview');
  const digest=webDigest_({type:'existing-pilot-extension-v1',target:cfg.sheetId,sourceId,tabName,visitHeader,limit,today,raw,rows,protectedDigest});
  return {book,client,rows,loaded,plan,protectedDigest,digest};
 }
 function pilotExtendProtectedDigest_(book){
- const names=['Настройки','Скрипты','История',LOG_SHEET];
- return webDigest_(names.map(n=>{const sh=book.getSheetByName(n);require_(sh,'Missing protected CRM sheet');return [n,sh.getDataRange().getValues(),sh.getDataRange().getFormulas()];}));
+ const names=['Настройки','Скрипты','История',LOG_SHEET,'Справочники','Меню'];
+ return webDigest_(names.map((n,i)=>{const sh=book.getSheetByName(n);if(i>=4&&!sh)return [n,null];require_(sh,'Missing protected CRM sheet');const range=sh.getDataRange();return [n,range.getValues(),range.getFormulas()];}));
 }
 function pilotExtendStateCheck_(before,after,rows){
  const oldKeys=Object.keys(before.contacts),nextKeys=Object.keys(after.contacts);
@@ -2128,6 +2130,8 @@ function applyCRMExistingPilotImport(){
   if(!x.plan.summary.changed){const result={...x.plan.summary,applied:false,noop:true};console.log(JSON.stringify(result));return result;}
   require_(p.getProperty('CRM_PILOT_EXTEND_APPROVED_DIGEST')===x.digest&&p.getProperty('CRM_PILOT_EXTEND_MAINTENANCE')==='yes','Approve exact preview and maintenance window');
   assertTestBot_(cfg);
+  const unchanged=x.client.getRange(1,1,x.rows.length,11);
+  require_(x.client.getLastRow()===x.rows.length&&x.client.getLastColumn()<=11&&unchanged.getFormulas().every(r=>r.every(v=>v===''))&&JSON.stringify(unchanged.getValues())===JSON.stringify(x.rows)&&pilotExtendProtectedDigest_(x.book)===x.protectedDigest,'Workbook changed after preview; refresh and approve again');
   // Consume the approval before any write. Uncertain results require a fresh read-only preview.
   p.deleteProperty('CRM_PILOT_EXTEND_APPROVED_DIGEST');p.deleteProperty('CRM_PILOT_EXTEND_MAINTENANCE');
   const sh=x.client,rows=x.plan.rows,extra=rows.length-sh.getMaxRows();
