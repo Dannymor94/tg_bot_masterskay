@@ -70,6 +70,24 @@ function run(src){
  ck(transport.post({parameters:{key:[props.CRM_WEBHOOK_SECRET]},postData:{type:'application/json',contents:JSON.stringify(update)}})==='OK','legacy webhook');
  ck(transport.load(transport.cfg()).state.seen.has('u:77')&&network>0,'mixed replay via actual loader');
  ck(transport.post({postData:{type:'application/json',contents:JSON.stringify(update)}})==='OK'&&appends===4,'unauthenticated webhook no write');
+ // CAP-01 capacity transport: real loader and planner, mock spreadsheet; no live data/network.
+ data['История'].splice(1);appends=0;props.CRM_WEB_DEMO_ENABLED='yes';props.CRM_ANALYTICS_V1_ENABLED='yes';
+ const capStart=call('next',{},'d'.repeat(32));ck(capStart.ok&&appends===1,'capacity fixture starts');
+ const capFields={contactId:capStart.snapshot.card.id,rev:capStart.snapshot.card.rev};
+ const fill=n=>{while(data['История'].length-1<n){const i=data['История'].length;data['История'].push(['u:'+(100000+i),now,'tg:101','','view',1,JSON.stringify({ops:[]}),'OK']);}};
+ const timings=[];
+ for(const n of [100,1000,8999,9000,9999]){
+   fill(n);const times=[];
+   for(let i=0;i<5;i++){const t=process.hrtime.bigint(),q=call('home');times.push(Number(process.hrtime.bigint()-t)/1e6);ck(q.ok&&q.snapshot.journal.used===n&&q.snapshot.journal.warning===(n>=9000)&&!q.snapshot.journal.full,'capacity read '+n);}
+   times.sort((a,b)=>a-b);timings.push({rows:n,medianMs:+times[2].toFixed(2),maxOf5Ms:+times[4].toFixed(2)});
+ }
+ const last=call('sent',capFields,'e'.repeat(32));ck(last.ok&&last.snapshot.journal.used===10000&&last.snapshot.journal.full&&appends===2,'last permissible write');
+ const full=call('home');ck(full.ok&&full.snapshot.journal.full&&full.snapshot.journal.used===10000,'full journal still readable');
+ const capRetry=call('sent',capFields,'e'.repeat(32));ck(capRetry.ok&&capRetry.replayed&&appends===2,'full journal receipt retry');
+ const capCard=last.snapshot.card;ck(capCard&&capCard.canRecord,'capacity next fixture');
+ const deniedWrite=call('sent',{contactId:capCard.id,rev:capCard.rev},'f'.repeat(32));ck(!deniedWrite.ok&&deniedWrite.code==='CAPACITY'&&appends===2,'capacity blocks new valid write');
+ fill(10001);ck(call('home').code==='SERVER'&&appends===2,'overfull journal fails closed');
+ console.log(JSON.stringify({capacityMock:{samples:timings,scope:'local JS + in-memory sheet; not real GAS latency'}}));
  const s2=init(),x=(actor,r)=>api.web({state:s2},actor,r,now,staff,admins,digest);
  const p2=x('101',req('plan',{},'b'.repeat(32)));ck(p2.snapshot.planCreated&&p2.snapshot.plan.length===3&&p2.snapshot.progress.count===0,'plan without contact');
  const c2=p2.snapshot.plan[1],opened=x('101',req('open',{contactId:c2.id,rev:c2.rev}));ck(opened.snapshot.card.id===c2.id&&!opened.row&&opened.snapshot.card.canResume,'open planned card read only');
