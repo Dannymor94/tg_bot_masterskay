@@ -164,6 +164,11 @@ async function main(){
    await page.locator('#outcome-pick-tg').click();
    await page.locator('#choices button').filter({hasText:'Разговор состоялся'}).click();
    ck(await page.locator('#tags-needs').isVisible()&&await page.locator('#save-stay').isVisible(),'demand and explicit stay visible after conversation');
+   ck(await page.locator('#extra-choices').isHidden()&&await page.locator('#tag-list-needs-detail').isHidden(),'optional fields initially folded');
+   await page.locator('#extra-outcomes summary').click();await page.locator('#extra-choices button').filter({hasText:'Получен отзыв'}).click();await page.locator('#extra-outcomes summary').click();ck((await page.locator('#extra-outcomes-label').textContent()).includes('1'),'collapsed result still counted');
+   await page.setViewportSize({width:320,height:800});
+   for(const font of ['compact','normal','large','xlarge']){await page.evaluate(v=>document.documentElement.dataset.font=v,font);ck(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth&&['save','save-stay','outcome-due-mode','note'].every(id=>{const r=document.getElementById(id).getBoundingClientRect();return r.left>=0&&r.right<=innerWidth&&r.height>=44;})),'320px outcome controls accessible '+font);}
+   await page.evaluate(()=>document.documentElement.dataset.font='normal');await page.setViewportSize({width:390,height:800});
    await page.locator('#tag-list-needs button').filter({hasText:'Йога'}).click();
    await page.locator('#needs-more summary').click();await page.locator('#tag-list-needs-detail button').filter({hasText:'Вечер'}).click();
    ck(await page.locator('#tag-list-needs button').filter({hasText:'Йога'}).getAttribute('aria-pressed')==='true','explicit direction selected');
@@ -197,7 +202,8 @@ async function main(){
    await page.locator('#save').click();
    await page.waitForFunction(()=>document.getElementById('status').textContent.includes('Справочник изменился'));
    ck(await page.locator('#note').inputValue()==='Черновик до смены справочника'&&await page.locator('#save').isDisabled()&&journal.length===last,'stale dictionary retains draft and blocks save');
-   await page.getByRole('button',{name:'Недоступно: yoga · снять отметку'}).click();
+   ck(await page.locator('#unavailable-tags').isVisible()&&await page.getByRole('button',{name:'Недоступно: yoga · снять отметку'}).isVisible(),'retired tag visible outside collapsed details');
+   await page.getByRole('button',{name:'Недоступно: yoga · снять отметку'}).click();ck(await page.locator('#unavailable-tags').isHidden(),'retired-tag warning clears after removal');
    await page.locator('#tag-list-needs button').filter({hasText:'Пилатес'}).click();
    await page.locator('#save').click();
    await page.waitForFunction(()=>document.getElementById('status').textContent.includes('сохран'));
@@ -214,10 +220,12 @@ async function main(){
    await page.waitForFunction(()=>document.getElementById('client-list').children.length===1&&document.getElementById('client-list').querySelector('button')&&!document.getElementById('client-list').querySelector('button').disabled);
    ck(calls.length===searchBefore+1&&calls.at(-1).action==='catalog'&&calls.at(-1).query==='Анна'&&journal.length===journalBefore,'debounced final query, one read and no mutation');
    await page.locator('#nav-home').click();await page.locator('#start').click();await page.locator('#card').waitFor({state:'visible'});
+   await page.evaluate(()=>{window.flowClicks=[];document.addEventListener('click',e=>{const b=e.target.closest('button');if(b)window.flowClicks.push(b.id||b.textContent.trim());},true);});
    await page.locator('#pick-tg').click();await page.locator('#outcome').click();
    await page.getByRole('button',{name:'Написал, жду ответа',exact:true}).click();
    await page.locator('#note').fill('Синтетическая заметка к отправке');await page.locator('#outcome-due-mode').selectOption('7');await page.locator('#outcome-next-goal').selectOption('feedback');
    const sendBefore=journal.length;drop=true;await page.locator('#save').click();await page.locator('#retry').waitFor({state:'visible'});
+   ck((await page.evaluate(()=>window.flowClicks)).join('|')==='pick-tg|outcome|Написал, жду ответа|save','four explicit button clicks from card through send and save; note/date/goal are input events');
    const frozen=calls.at(-1),interaction=Object.values(state.interactions).at(-1);
    ck(frozen.action==='sent'&&frozen.channel==='tg'&&!('selected' in frozen)&&journal.length===sendBefore+1&&interaction.action==='sent'&&interaction.note==='Синтетическая заметка к отправке'&&frozen.nextDueDay==='2026-12-16'&&state.followups[interaction.clientId].goal==='feedback'&&state.followups[interaction.clientId].due==='2026-12-15T21:00:00.000Z','manual sent and deadline recorded exactly once');
    await page.locator('#retry').click();await page.locator('#retry').waitFor({state:'hidden'});await page.locator('#home').waitFor({state:'visible'});

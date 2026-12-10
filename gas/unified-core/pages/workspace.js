@@ -221,7 +221,7 @@ function createController(send,id,notify){
      if(!Array.isArray(next.history)||next.history.length>20||next.historyPage.total!==old.historyPage.total)throw Error('history page changed');
      snapshot={...r.snapshot,card:{...next,history:[...old.history,...next.history]}};pending=null;stale=false;return r;
    }
-   if(operation.action==='schedule'&&(r.receipt?.id!==operation.requestId||r.receipt.action!=='schedule'))throw Error('schedule receipt');
+   if(['sent','outcome','schedule'].includes(operation.action)&&(r.receipt?.id!==operation.requestId||r.receipt.action!==operation.action))throw Error('write receipt');
    if(operation.action==='admin_config'&&(r.receipt?.id!==operation.requestId||r.receipt.action!=='admin_config'||!r.snapshot.admin||r.snapshot.admin.version<=operation.version))throw Error('config receipt');
    if(operation.action==='catalog'){
      const p=r.catalog,old=catalog;
@@ -333,7 +333,7 @@ function mount(win){
    get('prepare-box').hidden=!!snap.planCreated;get('prepare').disabled=disabled||s.dirty;
    renderDay(s);
    renderClients(s);
-   get('plan-empty').textContent=dayRows(snap).length?'':snap.planCreated?'Нет доступных клиентов.':'Сформируйте список, чтобы увидеть всех клиентов на сегодня.';
+   get('plan-empty').textContent=dayRows(snap).length?'':snap.planCreated?'Нет доступных клиентов.':'Нажмите «Начать общение» — план сформируется автоматически.';
    get('channel-metrics').replaceChildren();for(const [k,label] of [...Object.entries(channels),['unknown','Не указан']]){const r=doc.createElement('div'),l=doc.createElement('span'),v=doc.createElement('strong');r.className='metric';l.textContent=label;v.textContent=String(snap.report.channels?.[k]??0);r.append(l,v);get('channel-metrics').append(r);}
    get('metrics').replaceChildren();for(const [k,label] of [['sent','Первичные касания'],['follow','Продолжения'],['answers','Ответы'],['interest','Есть интерес'],['feedback','Отзывы'],['booked','Записи'],['missed','Нет ответа на звонок']]){const r=doc.createElement('div'),l=doc.createElement('span'),v=doc.createElement('strong');r.className='metric';l.textContent=label;v.textContent=String(snap.report[k]);r.append(l,v);get('metrics').append(r);}
   }
@@ -359,7 +359,7 @@ function mount(win){
   for(const key of ['channel-card','channel-outcome']){get(key).value=s.channel;get(key).disabled=disabled;}for(const k of Object.keys(channels))for(const prefix of ['pick-','outcome-pick-']){const b=get(prefix+k);b.className='small channel-'+k+(s.channel===k?' on':'');b.setAttribute('aria-pressed',String(s.channel===k));b.disabled=disabled||!(card?.canRecord||prefix==='pick-'&&canContact(snap));}
   get('selected-channel').textContent=s.channel?'Выбран канал: '+channels[s.channel]:'';get('outcome-channel-title').textContent=s.channel?'Канал: '+channels[s.channel]+' · изменить':'Выберите канал общения';if(switched||!s.channel)get('outcome-channel').open=!s.channel;
   if(get('note').value!==s.draft.note)get('note').value=s.draft.note;get('note-box').hidden=sentOnly(s.draft)&&!s.draft.note&&!atomicOutcome(s);
-  const showFollow=atomicOutcome(s)&&!!s.draft.selected.length&&!s.draft.selected.includes('booked');get('outcome-followup').hidden=!showFollow;get('outcome-due-mode').value=s.draft.dueMode;get('outcome-custom-due').hidden=s.draft.dueMode!=='custom';get('outcome-goal-box').hidden=s.draft.dueMode==='auto';get('outcome-due-day').min=snap?.day||'';get('outcome-due-day').max=addDay(snap?.day,90);get('outcome-due-day').value=s.draft.dueDay;get('outcome-next-goal').value=s.draft.nextGoal;for(const id of ['outcome-due-mode','outcome-due-day','outcome-next-goal'])get(id).disabled=disabled||!showFollow;get('outcome-due-hint').textContent=s.draft.dueMode==='auto'?'Система сохранит срок по правилам кампании и выбранному результату.':'Дата и цель сохранятся вместе с итогом. Следующее общение будет запланировано, карточка закроется.';
+  const showFollow=atomicOutcome(s)&&!!s.draft.selected.length&&!s.draft.selected.includes('booked');get('outcome-followup').hidden=!showFollow;get('outcome-due-mode').value=s.draft.dueMode;get('outcome-custom-due').hidden=s.draft.dueMode!=='custom';get('outcome-goal-box').hidden=s.draft.dueMode==='auto';get('outcome-due-day').min=snap?.day||'';get('outcome-due-day').max=addDay(snap?.day,90);get('outcome-due-day').value=s.draft.dueDay;get('outcome-next-goal').value=s.draft.nextGoal;for(const id of ['outcome-due-mode','outcome-due-day','outcome-next-goal'])get(id).disabled=disabled||!showFollow;get('outcome-due-hint').textContent=s.draft.dueMode==='auto'?'Срок по правилам кампании и выбранному результату.':customOutcomeDue(s)?'Следующее общение: '+customOutcomeDue(s).nextDueDay.split('-').reverse().join('.')+' · '+followGoals[s.draft.nextGoal]+'. Сохранится вместе с итогом.':'Укажите корректную дату.';
   get('note').readOnly=disabled;get('reset').disabled=disabled;get('cancel').disabled=s.busy||!!s.pending;get('reset').hidden=!s.dirty;const model=tagModel(snap),unavailable=['reasons','needs'].some(k=>s.draft[k].some(v=>!model.rows.some(x=>x.kind===k&&x.code===v)));const block=actionBlock(s,'outcome')||(!model.valid?'Некорректный справочник. Обратитесь к администратору.':unavailable?'Снимите отметки с недоступных вариантов.':'');get('save').disabled=!!block;get('save-stay').hidden=!canStay(s);get('save-stay').disabled=!!block;get('save-hint').textContent=block;
   get('save').textContent=s.busy?'Сохраняем…':!s.channel?'Выберите канал':!s.draft.selected.length?'Выберите результат':'Сохранить и далее';
   if(switched){try{win.scrollTo(0,scrollPositions[s.view]||0);}catch(_){}}
@@ -637,9 +637,10 @@ function mount(win){
  let tagSignature=null;
  function rebuildTags(s){
    const model=tagModel(s.snapshot),rows=model.rows.slice();
-   for(const kind of ['reasons','needs'])for(const code of s.draft[kind])if(!rows.some(x=>x.kind===kind&&x.code===code))rows.push({kind,code,label:'Недоступно: '+code+' · снять отметку',group:kind==='reasons'?'reason':'need'});
+   for(const kind of ['reasons','needs'])for(const code of s.draft[kind])if(!rows.some(x=>x.kind===kind&&x.code===code))rows.push({kind,code,label:'Недоступно: '+code+' · снять отметку',group:'unavailable'});
+   get('unavailable-tags').hidden=!rows.some(x=>x.group==='unavailable');
    const signature=JSON.stringify(rows);if(signature===tagSignature)return;tagSignature=signature;
-   const targets={direction:'tag-list-needs',format:'tag-list-needs-format',time:'tag-list-needs-detail',need:'tag-list-needs-other',reason:'tag-list-reasons'};
+   const targets={direction:'tag-list-needs',format:'tag-list-needs-format',time:'tag-list-needs-detail',need:'tag-list-needs-other',reason:'tag-list-reasons',unavailable:'tag-list-unavailable'};
    for(const id of Object.values(targets))get(id).replaceChildren();tagButtons.length=0;
    for(const x of rows){const b=doc.createElement('button');b.type='button';b.textContent=x.label;b.addEventListener('click',()=>c.tag(x.kind,x.code));tagButtons.push([x.kind,x.code,b]);get(targets[x.group]).append(b);}
  }

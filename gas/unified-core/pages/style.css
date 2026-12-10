@@ -84,3 +84,5 @@ button.danger{border:1px solid #a34a45;color:var(--text);background:color-mix(in
 
 /* UX-SIMPLE C: progressively disclosed fields and one local message editor. */
 #script-box textarea{min-height:96px}#script-box select{width:100%;min-height:44px;font:inherit;background:var(--control-bg);color:var(--text);border:1px solid var(--control-line);border-radius:8px;padding:8px}#extra-outcomes summary,#needs-more summary,#script-box details summary,#reason-drilldown summary,#need-drilldown summary{min-height:44px;display:flex;align-items:center;cursor:pointer}#extra-choices button{--semantic:#466b83;border:2px solid var(--semantic);background:color-mix(in srgb,var(--semantic) 12%,var(--bg));color:var(--text)}#extra-choices button.on{background:var(--semantic);color:white}#extra-choices .outcome-interest{--semantic:#2f7047}#extra-choices .outcome-feedback{--semantic:#62519a}#extra-choices .outcome-objection{--semantic:#98571d}#extra-choices .outcome-referral{--semantic:#8d407e}
+
+#unavailable-tags{border:2px solid #986025}#unavailable-tags p{font-size:.875rem}#tag-list-unavailable button.on{border-color:#986025;background:#85531e;color:#fff}
