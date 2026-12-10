@@ -2,7 +2,7 @@
 (function(root,factory){const api=factory();if(typeof module==='object'&&module.exports)module.exports=api;else api.mount(root);})(typeof window==='object'?window:this,function(){
 'use strict';
 const API='https://script.google.com/macros/s/AKfycbxsNrbLKPw8nfgli-ZpqDexGPO7sc3eEZqkqf-ieq5wdS_A51jFZNndH7cvgCt0iekY0A/exec';
-const protocol='crm-demo-v1',release='1.2.0-r7',uiRelease='r7.2';
+const protocol='crm-demo-v1',release='1.2.0-r7',uiRelease='r7.3';
 const channels={wa:'WhatsApp',tg:'Telegram',max:'MAX',call:'Звонок',other:'Другой'};
 const sizes=['compact','normal','large','xlarge'];
 const themes=['system','light','dark'];
@@ -22,11 +22,40 @@ function continueTarget(snap){
  const row=dayRows(snap).find(r=>r.id===id&&r.canOpen);
  return row?{kind:'open',row}:{kind:'next'};
 }
+// Configuration affects labels/order/visibility only. Existing route handlers and
+// server capabilities still control all access.
+function navModel(snap){
+ const defaults=[['home','Сегодня'],['clients','Клиенты'],['report','Аналитика'],['admin','Настройки']];
+ const allowed=defaults.filter(([id])=>id!=='admin'||snap?.capabilities?.adminSettings===1);
+ const fallback=()=>allowed.map(([id,label],order)=>({id,label,order}));
+ const config=snap?.dynamicConfig,rows=config?.menu;
+ if(!Number.isSafeInteger(config?.version)||!Array.isArray(rows))return fallback();
+ const out=[],seen=new Set();
+ for(const x of rows){
+   if(typeof x?.id!=='string'||!x.id.startsWith('web.'))continue;
+   const id=x.id.slice(4);
+   if(!defaults.some(([k])=>k===id)||seen.has(id)||typeof x.label!=='string'||!x.label.trim()||x.label.length>40||!Number.isSafeInteger(x.order)||x.order<1||x.order>9999||x.active!==true)return fallback();
+   seen.add(id);if(allowed.some(([k])=>k===id))out.push({id,label:x.label,order:x.order});
+ }
+ if(!out.some(x=>x.id==='home')||allowed.some(([id])=>id==='admin')&&!out.some(x=>x.id==='admin'))return fallback();
+ return out.sort((a,b)=>a.order-b.order||(a.id<b.id?-1:a.id>b.id?1:0));
+}
 function tabFor(view,origin){return ['card','outcomes','schedule'].includes(view)?origin:view;}
 function fontSize(storage){try{const x=storage.getItem('masterskaya-font-v1');return sizes.includes(x)?x:'normal';}catch(_){return 'normal';}}
 function nextFont(size){return sizes[(sizes.indexOf(size)+1)%sizes.length];}
 const items=[['talked','Разговор состоялся'],['call_missed','Нет ответа'],['interest','Есть интерес'],['booked','Запись оформлена'],['feedback','Получен отзыв'],['objection','Сомнения'],['not_now','Не сейчас'],['referral','Рекомендация'],['reply','Получен ответ']];
 const tags={reasons:{time:'Не хватает времени',schedule:'Неудобное расписание',price:'Стоимость',location:'Расположение',format:'Формат занятий',not_relevant:'Сейчас не актуально',other:'Другое'},needs:{schedule:'Удобное время',format:'Другой формат занятий',beginner:'Начальный уровень',group:'Групповые занятия',individual:'Индивидуальные занятия',online:'Онлайн',other:'Другое',...{"morning":"Утро","daytime":"День","evening":"Вечер","weekdays":"Будни","weekends":"Выходные","yoga":"Йога","meditation":"Медитация","breathwork":"Дыхательные практики","relaxation":"Расслабление / восстановление"}}};
+function tagModel(snap){
+ const groups={direction:['yoga','meditation','breathwork','relaxation'],format:['format','beginner','group','individual','online'],time:['schedule','morning','daytime','evening','weekdays','weekends']};
+ if(!snap?.dynamicConfig)return {valid:true,version:null,rows:Object.entries(tags).flatMap(([kind,values])=>Object.entries(values).map(([code,label])=>({kind,code,label,group:kind==='reasons'?'reason':Object.keys(groups).find(g=>groups[g].includes(code))||'need'})))};
+ const c=snap.dynamicConfig,rows=[],seen=new Set(),invalid={valid:false,version:null,rows:[]};
+ if(!Number.isSafeInteger(c.version)||c.version<2||!Array.isArray(c.dictionaries)||c.dictionaries.length>160)return invalid;
+ for(const x of c.dictionaries){
+   if(typeof x?.id!=='string'||!/^(need|reason)\.[a-z][a-z0-9_]{0,39}$/.test(x.id)||seen.has(x.id)||!['direction','format','time','need','reason'].includes(x.group)||x.id.startsWith('reason.')!==(x.group==='reason')||typeof x.label!=='string'||!x.label.trim()||x.label.length>80||x.active!==true)return invalid;
+   seen.add(x.id);rows.push({kind:x.group==='reason'?'reasons':'needs',code:x.id.split('.')[1],label:x.label,group:x.group});
+ }
+ return {valid:true,version:c.version,rows};
+}
 function tagAllowed(k,selected){return !selected.includes('call_missed')&&selected.some(x=>(k==='reasons'?['objection','not_now']:['talked','reply','interest','feedback','objection','not_now']).includes(x));}
 const followGoals={follow:'Вернуться к разговору',reply:'Уточнить ответ',schedule:'Подобрать занятие',feedback:'Получить обратную связь',other:'Другое'};
 function addDay(d,n){if(typeof d!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(d)||!Number.isFinite(Date.parse(d))||new Date(d).toISOString().slice(0,10)!==d)return '';return new Date(Date.parse(d)+n*86400000).toISOString().slice(0,10);}
@@ -143,7 +172,7 @@ function createController(send,id,notify){
  function editSchedule(k,v){if(busy||pending||stale||view!=='schedule'||!schedule)return;if(k==='dueDay'&&typeof v==='string'&&v.length<=10||k==='goal'&&Object.prototype.hasOwnProperty.call(followGoals,v)){schedule={...schedule,[k]:v};changed();}}
  function cancelSchedule(){if(!busy&&!pending&&!stale&&schedule){schedule=null;view='card';changed();}}
  function select(k){if(busy||pending||stale||view!=='outcomes'||!items.some(x=>x[0]===k)||(k==='call_missed'&&channel!=='call')||(k==='reply'&&snapshot?.capabilities?.structuredOutcomes!==1))return;draft=pruneDraft({...draft,selected:toggle(draft.selected,k)});changed();}
- function tag(k,v){if(busy||pending||stale||view!=='outcomes'||snapshot?.capabilities?.structuredOutcomes!==1||!Object.prototype.hasOwnProperty.call(tags,k)||!Object.prototype.hasOwnProperty.call(tags[k],v)||!tagAllowed(k,draft.selected))return;draft={...draft,[k]:draft[k].includes(v)?draft[k].filter(x=>x!==v):[...draft[k],v]};changed();}
+ function tag(k,v){if(busy||pending||stale||view!=='outcomes'||snapshot?.capabilities?.structuredOutcomes!==1||!Object.prototype.hasOwnProperty.call(tags,k)||!tagAllowed(k,draft.selected))return;const picked=draft[k].includes(v);if(!picked&&!tagModel(snapshot).rows.some(x=>x.kind===k&&x.code===v))return;draft={...draft,[k]:picked?draft[k].filter(x=>x!==v):[...draft[k],v]};changed();}
  function edit(k,v){if(busy||pending||stale||view!=='outcomes')return;if(k==='note'&&typeof v==='string'&&v.length<=240)draft={...draft,note:v};if(k==='stay'&&typeof v==='boolean')draft={...draft,stay:v};changed();}
  function setChannel(v){if(busy||pending||stale||!['card','outcomes'].includes(view)||!(snapshot?.card?.canRecord||view==='card'&&canContact(snapshot))||!Object.prototype.hasOwnProperty.call(channels,v)&&v!=='')return false;if(v!=='call'&&draft.selected.includes('call_missed'))return false;channel=v;changed();return true;}
  async function execute(command){
@@ -158,6 +187,12 @@ function createController(send,id,notify){
    const r=await send(operation);
    if(!r||r.requestId!==operation.requestId||typeof r.ok!=='boolean')throw Error('response');
    if(!r.ok){
+    if(r.code==='CONFIG_STALE'){
+      pending=null;const fresh=r.snapshot;
+      if(operation.action==='outcome'&&fresh?.card?.id===snapshot?.card?.id&&fresh.card.rev===snapshot.card.rev&&tagModel(fresh).valid&&tagModel(fresh).version!==null){snapshot=fresh;stale=false;view='outcomes';}
+      else stale=true;
+      return r;
+    }
     if(r.code==='AUTH'){snapshot=null;catalog=null;periodReport=null;pending=null;clear();channel='';view='home';stale=false;return r;}
     if(['report','report_export'].includes(operation.action)&&['AUTH','FORBIDDEN'].includes(r.code)){pending=null;periodReport=null;}
     if(operation.action==='admin_config'&&['AUTH','FORBIDDEN'].includes(r.code)){pending=null;adminDraft=null;snapshot={...snapshot,admin:null,capabilities:{...snapshot.capabilities,adminSettings:0}};view='home';}
@@ -219,7 +254,11 @@ function createController(send,id,notify){
   if(['optout','invalid'].includes(action)&&view==='card'&&c?.canExclude)return execute({action,contactId:c.id,rev:c.rev});
   if(action==='undo'&&snapshot?.undoKey)return execute({action,undoKey:snapshot.undoKey});
   if(!c||!c.canRecord)return null;
-  if(action==='outcome'&&draft.selected.length&&channel)return execute({action,contactId:c.id,rev:c.rev,selected:[...draft.selected],note:draft.note,stay:draft.stay,channel,...(draft.reasons.length?{reasons:[...draft.reasons]}:{}),...(draft.needs.length?{needs:[...draft.needs]}:{})});
+  if(action==='outcome'&&draft.selected.length&&channel){
+   const model=tagModel(snapshot);
+   if(!model.valid||['reasons','needs'].some(k=>draft[k].some(v=>!model.rows.some(x=>x.kind===k&&x.code===v))))return null;
+   return execute({action,contactId:c.id,rev:c.rev,selected:[...draft.selected],note:draft.note,stay:draft.stay,channel,...(model.version?{dictionaryVersion:model.version}:{}),...(draft.reasons.length?{reasons:[...draft.reasons]}:{}),...(draft.needs.length?{needs:[...draft.needs]}:{})});
+  }
   if(action==='sent'&&c.canSend!==false&&channel&&channel!=='call')return execute({action,contactId:c.id,rev:c.rev,channel});
   if(action==='skip'&&c.status!=='waiting')return execute({action,contactId:c.id,rev:c.rev});
   return null;
@@ -262,7 +301,8 @@ function mount(win){
   get('compact-progress').hidden=!snap||!['card','outcomes','schedule'].includes(s.view);
   get('draft-banner').hidden=!s.dirty||s.view===(s.adminDraft?'admin':s.schedule?'schedule':'outcomes');get('return-draft').textContent=s.schedule?'Вернуться к сроку':'Вернуться к отметке';get('return-draft').disabled=s.busy||!!s.pending;
   const tab=tabFor(s.view,s.origin);
-  get('nav-admin').hidden=snap?.capabilities?.adminSettings!==1;get('main-nav').dataset.admin=snap?.capabilities?.adminSettings===1?'yes':'no';
+  const nav=navModel(snap),navEl=get('main-nav');navEl.dataset.admin=snap?.capabilities?.adminSettings===1?'yes':'no';navEl.dataset.columns=String(nav.length);
+  for(const name of ['home','clients','report','admin']){const b=get('nav-'+name),entry=nav.find(x=>x.id===name);b.hidden=!entry;if(entry){const label=b.querySelector?.('span');if(label&&label.textContent!==entry.label)label.textContent=entry.label;if(b.style)b.style.order=String(nav.indexOf(entry));}}
   for(const name of ['home','clients','report','admin']){const b=get('nav-'+name);b.className=tab===name?'active':'';b.setAttribute('aria-current',tab===name?'page':'false');b.disabled=s.busy||!!s.pending||!snap||!!s.adminDraft&&name!=='admin'||name==='admin'&&(snap?.capabilities?.adminSettings!==1||s.dirty&&!s.adminDraft);}
   get('quick-search').disabled=s.busy||!!s.pending||!snap||!!s.adminDraft;get('card-back').disabled=s.busy||!!s.pending;
   
@@ -294,13 +334,14 @@ function mount(win){
   if(!card){for(const k of ['name','phone','script','card-next','card-note','outcome-name','schedule-name','stage','script-version'])get(k).textContent='';get('history').replaceChildren();get('task-timeline').replaceChildren();}
   if(s.schedule){const f=s.schedule;get('schedule-name').textContent=card?.name||'';get('schedule-current').textContent=card?.nextDueDay?'Текущий срок: '+card.nextDueDay:'';get('schedule-original').textContent=card?.followup?.originalDue?'Первоначальный срок: '+new Date(Date.parse(card.followup.originalDue)+10800000).toISOString().slice(0,10):'';get('schedule-date').min=snap.day;get('schedule-date').max=addDay(snap.day,90);get('schedule-date').value=f.dueDay;get('schedule-goal').value=f.goal;for(const n of [0,1,3,7,30]){const b=get('schedule-d'+n);b.setAttribute('aria-pressed',String(f.dueDay===addDay(snap.day,n)));b.className='small'+(f.dueDay===addDay(snap.day,n)?' on':'');b.disabled=disabled;}get('schedule-date').disabled=get('schedule-goal').disabled=disabled;get('schedule-save').disabled=disabled||!scheduleValid(snap,f);get('schedule-save').textContent=s.busy?'Сохраняем…':'Сохранить задачу';get('schedule-cancel').disabled=disabled;get('schedule-hint').textContent=scheduleValid(snap,f)?'Дата по Москве. Назначение не считается касанием.':'Выберите изменённый срок или цель (не более 90 дней вперёд).';}
   for(const [i,b] of buttons.entries()){const on=s.draft.selected.includes(items[i][0]);b.className='outcome-'+items[i][0]+(on?' on':'');b.textContent=(on?'✓ ':'')+items[i][1];b.setAttribute('aria-pressed',String(on));b.hidden=items[i][0]==='reply'&&snap?.capabilities?.structuredOutcomes!==1;b.disabled=disabled||(items[i][0]==='call_missed'&&s.channel!=='call');}
+  rebuildTags(s);
   for(const k of Object.keys(tags))get('tags-'+k).hidden=snap?.capabilities?.structuredOutcomes!==1||!tagAllowed(k,s.draft.selected);
   for(const [k,v,b] of tagButtons){const on=s.draft[k].includes(v);b.className=on?'on':'';b.setAttribute('aria-pressed',String(on));b.disabled=disabled||!tagAllowed(k,s.draft.selected);}
   get('outcome-summary').textContent=s.draft.selected.length?'Выбрано результатов: '+s.draft.selected.length+(s.draft.selected.some(k=>k==='talked'||k==='reply')?' · касание учитывается один раз':' · без подтверждения общения касание не засчитывается в новой методике'):'Выберите то, что действительно произошло.';
   for(const key of ['channel-card','channel-outcome']){get(key).value=s.channel;get(key).disabled=disabled;}for(const k of Object.keys(channels))for(const prefix of ['pick-','outcome-pick-']){const b=get(prefix+k);b.className='small channel-'+k+(s.channel===k?' on':'');b.setAttribute('aria-pressed',String(s.channel===k));b.disabled=disabled||!(card?.canRecord||prefix==='pick-'&&canContact(snap));}
   get('selected-channel').textContent=s.channel?'Выбран канал: '+channels[s.channel]:'';get('outcome-channel-title').textContent=s.channel?'Канал: '+channels[s.channel]+' · изменить':'Выберите канал общения';if(switched||!s.channel)get('outcome-channel').open=!s.channel;
   if(get('note').value!==s.draft.note)get('note').value=s.draft.note;get('stay').checked=s.draft.stay;
-  get('note').readOnly=disabled;get('stay').disabled=get('reset').disabled=disabled;get('cancel').disabled=s.busy||!!s.pending;get('reset').hidden=!s.dirty;const block=actionBlock(s,'outcome');get('save').disabled=!!block;get('save-hint').textContent=block;
+  get('note').readOnly=disabled;get('stay').disabled=get('reset').disabled=disabled;get('cancel').disabled=s.busy||!!s.pending;get('reset').hidden=!s.dirty;const model=tagModel(snap),unavailable=['reasons','needs'].some(k=>s.draft[k].some(v=>!model.rows.some(x=>x.kind===k&&x.code===v)));const block=actionBlock(s,'outcome')||(!model.valid?'Некорректный справочник. Обратитесь к администратору.':unavailable?'Снимите отметки с недоступных вариантов.':'');get('save').disabled=!!block;get('save-hint').textContent=block;
   get('save').textContent=s.busy?'Сохраняем…':!s.channel?'Выберите канал':!s.draft.selected.length?'Выберите результат':'Подтвердить';
   if(switched){try{win.scrollTo(0,scrollPositions[s.view]||0);}catch(_){}}
   try{if(s.pending||s.dirty)tg?.enableClosingConfirmation?.();else tg?.disableClosingConfirmation?.();}catch(_){}
@@ -559,12 +600,20 @@ function mount(win){
     notice(r.replayed?'Сохранение ранее подтверждено':receipt.action==='optout'?'Клиент исключён из общения':receipt.action==='invalid'?'Неверный номер отмечен':receipt.action==='undo'?'Отметка отменена':receipt.action==='skip'?'Отложено до завтра':receipt.action==='sent'?'Отправка отмечена'+(receipt.channel?' · '+channels[receipt.channel]:''):'Итог общения сохранён','good',true);
    }else notice(receipt?.action==='take'?'Клиент взят в работу':receipt?.action==='resume'?'Диалог открыт':receipt?.action==='plan'?'План сформирован':operation==='open'||operation==='next'?(r.snapshot.card?'Карточка открыта':'Нет доступных клиентов'):operation==='home'?'Данные обновлены':r.snapshot.card?'Готово':'Данные обновлены','good',!!receipt&&['take','resume','plan'].includes(receipt.action)||['open','next','home'].includes(operation));
   }else{
-   const reasons={VERSION:'Версии интерфейса и GAS различаются. Обновите CRM после согласованной публикации.',FORBIDDEN:'Недостаточно прав для этого действия.',AUTH:'Вход истёк или доступ закрыт. Несохранённые данные не подтверждены. Откройте CRM заново и проверьте журнал перед повторной отметкой.',CAPACITY:'Журнал заполнен. Запись не выполнена; обратитесь к администратору.',BUSY:'Сервер занят. Повторите безопасно.',STALE:'Данные изменились. Обновите их; текущие изменения не сохранены.',CONFLICT:'Запрос конфликтует с предыдущим. Обновите карточку.',DISABLED:'Тестовый API ещё не включён.',REQUEST:'Запрос отклонён.',SERVER:'Сохранение не подтверждено. Повторите безопасно.',UNKNOWN:'Ответ потерян. Повторите безопасно.'};
+   const reasons={CONFIG_STALE:'Справочник изменился. Черновик сохранён. Проверьте варианты и подтвердите снова.',VERSION:'Версии интерфейса и GAS различаются. Обновите CRM после согласованной публикации.',FORBIDDEN:'Недостаточно прав для этого действия.',AUTH:'Вход истёк или доступ закрыт. Несохранённые данные не подтверждены. Откройте CRM заново и проверьте журнал перед повторной отметкой.',CAPACITY:'Журнал заполнен. Запись не выполнена; обратитесь к администратору.',BUSY:'Сервер занят. Повторите безопасно.',STALE:'Данные изменились. Обновите их; текущие изменения не сохранены.',CONFLICT:'Запрос конфликтует с предыдущим. Обновите карточку.',DISABLED:'Тестовый API ещё не включён.',REQUEST:'Запрос отклонён.',SERVER:'Сохранение не подтверждено. Повторите безопасно.',UNKNOWN:'Ответ потерян. Повторите безопасно.'};
    notice(reasons[r.code]||'Действие не подтверждено.','bad',true);
   }
  }
  items.forEach(([k,label])=>{const b=doc.createElement('button');b.type='button';b.textContent=label;b.addEventListener('click',()=>{c.select(k);effect(d=>d.selection());});buttons.push(b);get('choices').append(b);});
- for(const [k,values] of Object.entries(tags))for(const [v,label] of Object.entries(values)){const b=doc.createElement('button');b.type='button';b.textContent=label;b.addEventListener('click',()=>c.tag(k,v));tagButtons.push([k,v,b]);get(k==='needs'&&['morning','daytime','evening','weekdays','weekends','yoga','meditation','breathwork','relaxation'].includes(v)?'tag-list-needs-detail':'tag-list-'+k).append(b);}
+ let tagSignature=null;
+ function rebuildTags(s){
+   const model=tagModel(s.snapshot),rows=model.rows.slice();
+   for(const kind of ['reasons','needs'])for(const code of s.draft[kind])if(!rows.some(x=>x.kind===kind&&x.code===code))rows.push({kind,code,label:'Недоступно: '+code+' · снять отметку',group:kind==='reasons'?'reason':'need'});
+   const signature=JSON.stringify(rows);if(signature===tagSignature)return;tagSignature=signature;
+   const targets={direction:'tag-list-needs',format:'tag-list-needs-format',time:'tag-list-needs-detail',need:'tag-list-needs-other',reason:'tag-list-reasons'};
+   for(const id of Object.values(targets))get(id).replaceChildren();tagButtons.length=0;
+   for(const x of rows){const b=doc.createElement('button');b.type='button';b.textContent=x.label;b.addEventListener('click',()=>c.tag(x.kind,x.code));tagButtons.push([x.kind,x.code,b]);get(targets[x.group]).append(b);}
+ }
  get('report-scope').value='mine';get('report-period').value='month';for(const k of ['report-campaign','report-channel','report-employee'])get(k).value='';
  c=createController(send,id,render);
  get('admin-field').value='goal';get('admin-field').addEventListener('change',()=>renderAdmin(c.read()));get('admin-value').addEventListener('input',()=>c.editAdmin(get('admin-field').value,get('admin-value').value));get('admin-save').addEventListener('click',()=>handle(c.act('admin_config')));get('admin-cancel').addEventListener('click',()=>c.cancelAdmin());get('nav-admin').addEventListener('click',()=>c.navigate('admin'));
@@ -615,5 +664,5 @@ function mount(win){
  if(initData)handle(c.act('home')).then(()=>{const target=launchSection(win.location?.hash),s=c.read();if(!s.snapshot||s.stale||s.pending)return;if(target==='admin'&&s.snapshot.capabilities?.adminSettings===1)c.navigate('admin');else if(target==='due'){c.navigate('clients');get('catalog-scope').value='mine';get('catalog-stage').value='due';loadCatalog();}else if(target==='report'){c.navigate('report');if(s.snapshot.capabilities?.reports===1)loadReport();}});else notice('Откройте CRM через кнопку Telegram.','bad');
  return c;
 }
-return {release,uiRelease,canContact,contactDestination,recentSentChannel,dashboardModel,helpParse,helpChoice,launchSection,adminCommand,workFinished,sessionNotice,safeRefresh,actionBlock,reportFields,reportMatches,toggle,createController,mount,fontSize,nextFont,themePref,visibleClients,tabFor,dayRows,daySections,continueTarget,addDay,scheduleValid};
+return {release,uiRelease,canContact,contactDestination,recentSentChannel,dashboardModel,helpParse,helpChoice,launchSection,adminCommand,workFinished,sessionNotice,safeRefresh,actionBlock,reportFields,reportMatches,toggle,createController,mount,fontSize,nextFont,themePref,visibleClients,navModel,tagModel,tabFor,dayRows,daySections,continueTarget,addDay,scheduleValid};
 });
