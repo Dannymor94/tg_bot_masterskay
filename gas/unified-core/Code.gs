@@ -656,10 +656,12 @@ function apply_(s,op) {
     if(op.value===null)delete s.pending[op.actor];else s.pending[op.actor]=op.value;
   }else throw new Error('Unknown journal operation');
 }
+const CRM_JOURNAL_LIMIT_=10000;
+function journalCapacity_(lastRow){const used=Math.max(0,lastRow-1);return {used,limit:CRM_JOURNAL_LIMIT_,warning:used>=9000,full:used>=CRM_JOURNAL_LIMIT_};}
 function rows_(sheet,width){
   require_(!!sheet,'Missing sheet');
   const n=sheet.getLastRow();
-  require_(n<=10001,'Demo event capacity reached');
+  require_(n<=CRM_JOURNAL_LIMIT_+1,'CRM sheet capacity reached');
   return n<2?[]:sheet.getRange(2,1,n-1,width).getValues().filter(r=>r.some(v=>v!==''));
 }
 function loadCRM_(cfg){
@@ -1660,6 +1662,11 @@ function doPost(e){
     const loaded=loadCRM_(cfg),s=loaded.state;history=loaded.history;
     const id='u:'+event.id;
     if(s.seen.has(id)||rows_(loaded.spike,4).some(r=>String(r[0])===String(event.id)))return ack_();
+    if(journalCapacity_(history.getLastRow()).full){
+      if(event.kind==='callback')try{telegram_(cfg,'answerCallbackQuery',{callback_query_id:event.callback,text:'Журнал заполнен. Обратитесь к администратору.',show_alert:true});}catch(_){}
+      else try{telegram_(cfg,'sendMessage',{chat_id:event.chat,text:'Журнал заполнен. Новые действия остановлены; обратитесь к администратору.',protect_content:true});}catch(_){}
+      return ack_();
+    }
     const now=new Date().toISOString(),plan=plan_(s,event,now,cfg.staff,cfg.admins);
     response=plan.response;
     const activity=plan.ops.find(x=>x.type==='activity'),change=plan.ops.find(x=>x.type==='contact');
@@ -1791,7 +1798,7 @@ function prepareCRMPilotWorkbook(){
 function checkCRMLaunch(){
  const cfg=config_();assertTestBot_(cfg);
  const loaded=loadCRM_(cfg),p=PropertiesService.getScriptProperties(),info=telegram_(cfg,'getWebhookInfo');
- const result={release:CRM_RELEASE_,mode:cfg.mode,contacts:Object.keys(loaded.state.contacts).length,events:loaded.state.seen.size,staff:cfg.staff.length,admins:cfg.admins.length,
+ const result={release:CRM_BUILD_,apiRelease:CRM_RELEASE_,journal:journalCapacity_(loaded.history.getLastRow()),mode:cfg.mode,contacts:Object.keys(loaded.state.contacts).length,events:loaded.state.seen.size,staff:cfg.staff.length,admins:cfg.admins.length,
   endpointMatches:p.getProperty('CRM_WEBAPP_URL')===CRM_EXPECTED_API_,webhookMatches:info.url===webhookTarget_(cfg)||info.url===legacyTarget_(cfg),
   pendingUpdates:info.pending_update_count||0,web:p.getProperty('CRM_WEB_DEMO_ENABLED')==='yes',hub:chatCompactEnabled_(),analytics:analyticsEnabled_(),credit:creditEnabled_(),reminders:reminderPolicy_(p).enabled};
  console.log(JSON.stringify(result));return result;
@@ -2075,8 +2082,33 @@ function miniSign_(check,token){
  return Utilities.computeHmacSha256Signature(bytes(check),secret).map(b=>('0'+(b&255).toString(16)).slice(-2)).join('');
 }
 
-// V1.0 shared-core API. Disabled by default; DEMO only. No doGet or public HTML RPC.
-const WEB_PROTOCOL_='crm-demo-v1',CRM_RELEASE_='1.2.0-r7';
+
+// Session is fixed at 8h from the verified Telegram login, not sliding.
+// HMAC domain separated, bound to signed initData, current workbook/mode and webhook secret.
+// Token alone is insufficient; every request rechecks Telegram signature and staff membership.
+const CRM_SESSION_SECONDS_=8*60*60;
+function sessionIdentity_(raw,now,cfg,sign){
+ const p=miniParse_(raw);if(!p)return null;
+ const f=p.fields,issued=Number(f.auth_date);
+ if(!Number.isSafeInteger(issued)||issued>now+30||!miniEqual_(f.hash,sign(p.check)))return null;
+ try{const u=JSON.parse(f.user);if(!Number.isSafeInteger(u.id)||u.id<=0||u.is_bot||!cfg.staff.includes(String(u.id)))return null;
+ return {actor:String(u.id),issued,hash:f.hash};}catch(_){return null;}
+}
+function sessionToken_(i,cfg,sign){
+ const expires=i.issued+CRM_SESSION_SECONDS_,head='v1.'+expires;
+ return head+'.'+sign(JSON.stringify(['crm-session-v1',head,i.actor,i.hash,cfg.mode,cfg.sheetId,cfg.secret]));
+}
+function sessionAuth_(req,now,cfg,sign){
+ const i=sessionIdentity_(req.initData,now,cfg,sign);if(!i)return null;
+ const expires=i.issued+CRM_SESSION_SECONDS_,fresh=now-i.issued<=600;
+ const expected=sessionToken_(i,cfg,sign);
+ if(req.session&&(!miniEqual_(req.session,expected)||now>=expires))return null;
+ if(!fresh&&!req.session)return null;
+ return {actor:i.actor,session:expected,expires};
+}
+
+// Shared-core API. Disabled by default. No doGet or public HTML RPC.
+const WEB_PROTOCOL_='crm-demo-v1',CRM_RELEASE_='1.2.0-r7',CRM_BUILD_='1.2.0-r7.2';
 function webParse_(raw){
  if(typeof raw!=='string'||raw.length>14000)return null;
  let v;try{v=JSON.parse(raw);}catch(_){return null;}
@@ -2089,7 +2121,9 @@ function webParse_(raw){
  const extras=(v.action==='catalog'?['pageSize','generation']:v.action==='outcome'?['reasons','needs']:['report','report_export'].includes(v.action)?['from','to','campaignKey','channel','employee']:[]).filter(k=>Object.prototype.hasOwnProperty.call(v,k));
  const hasRelease=Object.prototype.hasOwnProperty.call(v,'release');
  if(hasRelease&&v.release!==CRM_RELEASE_)return null;
- const keys=['protocol','initData','requestId','action'].concat(fields[v.action],extras,hasRelease?['release']:[]);
+ const hasSession=Object.prototype.hasOwnProperty.call(v,'session');
+ if(hasSession&&(typeof v.session!=='string'||!/^v1\.\d{1,12}\.[a-f0-9]{64}$/.test(v.session)))return null;
+ const keys=['protocol','initData','requestId','action'].concat(fields[v.action],extras,hasRelease?['release']:[],hasSession?['session']:[]);
  if(Object.keys(v).length!==keys.length||!keys.every(k=>Object.prototype.hasOwnProperty.call(v,k)))return null;
  if(fields[v.action].includes('contactId')&&(typeof v.contactId!=='string'||!clientIdValid_(v.contactId)||!Number.isSafeInteger(v.rev)||v.rev<0))return null;
  if(v.action==='undo'&&(typeof v.undoKey!=='string'||!actionKeyValid_(v.undoKey)))return null;
@@ -2111,7 +2145,7 @@ function webParse_(raw){
  const command={action:v.action};fields[v.action].forEach(k=>command[k]=k==='selected'?WEB_OUTCOME_KEYS_.filter(x=>v.selected.includes(x)):v[k]);
  if(v.action==='outcome'){if(v.reasons?.length)command.reasons=analyticsOrderedTags_(v.reasons,AN_REASONS_);if(v.needs?.length)command.needs=analyticsOrderedTags_(v.needs,AN_NEEDS_);}
  if(['catalog','report','report_export'].includes(v.action))extras.forEach(k=>command[k]=v[k]);
- return {requestId:v.requestId,initData:v.initData,command,release:v.release||''};
+ return {requestId:v.requestId,initData:v.initData,command,release:v.release||'',session:v.session||''};
 }
 function webDigest_(command){
  return Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256,JSON.stringify(command),Utilities.Charset.UTF_8)
@@ -2217,7 +2251,7 @@ function webSnapshot_(s,a,now,cardId,historyOffset=0){
    const canRecord=['claimed','ready'].includes(own.status),canSend=canRecord&&!(s.cfg.paused&&own.phase==='first');
    const history=cardHistory_(s,own,a,historyOffset),task=s.followups[own.id],due=task?.due||own.due||'';
    card={id:own.id,rev:own.rev,name:own.fullName,phone:own.phone,stage:STAGES[stage_(s,own)].label,
-     status:own.status,phase:own.phase,due:own.due,followup:s.followups[own.id]?copy_(s.followups[own.id]):null,canRecord,canSend,canResume:['queued','waiting','ready'].includes(own.status)&&!(s.cfg.paused&&own.phase==='first'),
+     status:own.status,phase:own.phase,canContact:['claimed','ready','waiting'].includes(own.status)&&!(s.cfg.paused&&own.phase==='first'),due:own.due,followup:s.followups[own.id]?copy_(s.followups[own.id]):null,canRecord,canSend,canResume:['queued','waiting','ready'].includes(own.status)&&!(s.cfg.paused&&own.phase==='first'),
      script:canSend?templateFor_(s,own).text:'',scriptVersion:own.version,...(!['closed','invalid','optout'].includes(own.status)&&!(s.cfg.paused&&own.phase==='first')?{help:helpProjection_(s,own,task)}:{}),nextDueDay:due?day_(due):'',nextGoal:task?FU_GOALS_[task.goal]:'',lastNote:history.latestNote,lastInteraction:history.last,taskTimeline:taskTimeline_(s,own,a),
      history:history.rows,historyPage:{schema:1,offset:history.offset,pageSize:history.pageSize,total:history.total,hasNext:history.hasNext}};
  }
@@ -2469,18 +2503,19 @@ function webCRM_(e,cfg){
  if(PropertiesService.getScriptProperties().getProperty('CRM_WEB_DEMO_ENABLED')!=='yes')return reply({ok:false,code:'DISABLED'});
  let lock,locked=false;
  try{
-   const a=webActor_(req.initData,Math.floor(Date.now()/1000),cfg.staff,c=>miniSign_(c,cfg.token));
-   if(!a)return reply({ok:false,code:'AUTH'});
+   const initialAuth=sessionAuth_(req,Math.floor(Date.now()/1000),cfg,c=>miniSign_(c,cfg.token));
+   if(!initialAuth)return reply({ok:false,code:'AUTH'});const a=initialAuth.actor;
    lock=LockService.getScriptLock();locked=lock.tryLock(1500);
    if(!locked)return reply({ok:false,code:'BUSY'});
-   cfg=config_();if(webActor_(req.initData,Math.floor(Date.now()/1000),cfg.staff,c=>miniSign_(c,cfg.token))!==a)return reply({ok:false,code:'AUTH'});
+   cfg=config_();const auth=sessionAuth_(req,Math.floor(Date.now()/1000),cfg,c=>miniSign_(c,cfg.token));if(auth?.actor!==a)return reply({ok:false,code:'AUTH'});
    if(PropertiesService.getScriptProperties().getProperty('CRM_WEB_DEMO_ENABLED')!=='yes')return reply({ok:false,code:'DISABLED'});
    if(cfg.mode==='PILOT'&&req.release!==CRM_RELEASE_)return reply({ok:false,code:'VERSION'});
    const loaded=loadCRM_(cfg),result=webPlan_(loaded,a,req,new Date().toISOString(),cfg.staff,cfg.admins,webDigest_(req.command),analyticsEnabled_(),creditEnabled_());
-   if(result.row){loaded.history.appendRow(result.row);SpreadsheetApp.flush();}
+   if(result.row){if(journalCapacity_(loaded.history.getLastRow()).full)return reply({ok:false,code:'CAPACITY'});loaded.history.appendRow(result.row);SpreadsheetApp.flush();}
+   if(result.snapshot)result.snapshot.journal=journalCapacity_(loaded.history.getLastRow());
    delete result.row;
    if(result.receipt){const r=result.receipt;result.receipt={id:r.id,action:r.action,before:r.before,after:r.after,quota:r.quota,outcomes:r.outcomes,channel:r.channel||null};}
-   return reply(result);
+   return reply({...result,session:auth.session,sessionExpires:auth.expires,build:CRM_BUILD_});
  }catch(_){return reply({ok:false,code:'SERVER'});}
  finally{if(locked)lock.releaseLock();}
 }

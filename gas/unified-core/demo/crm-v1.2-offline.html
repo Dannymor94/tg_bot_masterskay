@@ -71,10 +71,10 @@ button.danger{border:1px solid #a34a45;color:var(--text);background:color-mix(in
 /* R7.1 — compact contact actions, accessible labels and current channel. */
 .contact-shortcuts{grid-template-columns:repeat(4,minmax(0,1fr));gap:5px}.contact-shortcuts button{display:flex;flex-direction:column;justify-content:center;align-items:center;gap:4px;padding:8px 3px;min-height:64px;font-size:.75rem;line-height:1.15;overflow-wrap:anywhere;--channel-color:#64849c;border-color:var(--channel-color)}.contact-shortcuts button svg{width:24px;height:24px;flex-shrink:0;color:var(--channel-color)}.contact-shortcuts .channel-wa{--channel-color:#34a96a}.contact-shortcuts .channel-tg{--channel-color:#459eda}.contact-shortcuts .channel-max{--channel-color:#8b7bda}.contact-shortcuts button.on{background:color-mix(in srgb,var(--channel-color) 25%,var(--bg));border-color:var(--channel-color);color:var(--text);box-shadow:inset 0 0 0 1px var(--channel-color)}.contact-shortcuts button.on span::after{content:' ✓'}.contact-shortcuts #pick-other{grid-column:1/-1;min-height:44px;font-size:.875rem;flex-direction:row}.contact-shortcuts #pick-other.on::after{content:' ✓'}#selected-channel{margin:8px 0 2px}#selected-channel:empty{display:none}#contact-mode{margin:4px 0}.outcome-channel summary{min-height:44px;display:flex;align-items:center;font-weight:600;cursor:pointer}.outcome-channel summary::after{content:'›';margin-left:auto}.outcome-channel[open] summary::after{content:'⌄'}.outcome-channel .channel-quick{margin-top:5px}#extra-card-actions{margin-top:8px}@media(max-width:350px){.contact-shortcuts{grid-template-columns:repeat(2,minmax(0,1fr))}}:root[data-font=large] .contact-shortcuts,:root[data-font=xlarge] .contact-shortcuts{grid-template-columns:repeat(2,minmax(0,1fr))}
 
-#offline-panel{max-width:560px;margin:12px auto;padding:12px 14px;border:1px solid var(--line);border-radius:12px}#offline-panel select{font:inherit;width:100%;min-height:44px;background:var(--secondary);color:var(--text);border:1px solid var(--line);border-radius:10px;padding:8px}#offline-panel p{font-size:.875rem}#offline-panel button{min-height:44px}</style></head><body><aside id="offline-panel"><strong>Автономное демо · V1.2 · r7.1</strong><p>Все данные вымышлены. Связи с рабочим GAS, Telegram и таблицей нет. Дата демо: 9 декабря 2026 (МСК). При смене роли или перезагрузке данные сбрасываются.</p><label for="offline-role">Роль для проверки</label><select id="offline-role"><option value="101">Администратор 101</option><option value="202">Сотрудник 202</option></select><p>Локальные запросы: <strong id="offline-requests">0</strong></p><button id="offline-failure" class="small">Имитировать потерю ответа</button><button id="offline-reset" class="small">Сбросить демо</button></aside><main>
-<header><div class="brand"><strong>Мастерская</strong><small id="release-label">V1.2 · r7.1 · Подключение</small></div><div class="header-right"><button id="quick-search" class="small icon-button" aria-label="Поиск по клиентской базе"><svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10" cy="10" r="6"/><path d="m15 15 6 6"/></svg></button><button id="font" class="small font-control" aria-label="Изменить размер текста">Аа</button></div></header><details id="settings" class="settings"><summary>Оформление</summary><label for="theme">Тема</label><select id="theme"><option value="system">Как в Telegram / системе</option><option value="light">Светлая</option><option value="dark">Тёмная</option></select><label><input id="pref-motion" type="checkbox"> Анимации</label><label><input id="pref-haptic" type="checkbox"> Вибрация</label><label><input id="pref-humor" type="checkbox"> Фразы с улыбкой</label></details>
+#offline-panel{max-width:560px;margin:12px auto;padding:12px 14px;border:1px solid var(--line);border-radius:12px}#offline-panel select{font:inherit;width:100%;min-height:44px;background:var(--secondary);color:var(--text);border:1px solid var(--line);border-radius:10px;padding:8px}#offline-panel p{font-size:.875rem}#offline-panel button{min-height:44px}</style></head><body><aside id="offline-panel"><strong>Автономное демо · V1.2 · r7.2</strong><p>Все данные вымышлены. Связи с рабочим GAS, Telegram и таблицей нет. Дата демо: 9 декабря 2026 (МСК). При смене роли или перезагрузке данные сбрасываются.</p><label for="offline-role">Роль для проверки</label><select id="offline-role"><option value="101">Администратор 101</option><option value="202">Сотрудник 202</option></select><p>Локальные запросы: <strong id="offline-requests">0</strong></p><button id="offline-failure" class="small">Имитировать потерю ответа</button><button id="offline-reset" class="small">Сбросить демо</button></aside><main>
+<header><div class="brand"><strong>Мастерская</strong><small id="release-label">V1.2 · r7.2 · Подключение</small></div><div class="header-right"><button id="quick-search" class="small icon-button" aria-label="Поиск по клиентской базе"><svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10" cy="10" r="6"/><path d="m15 15 6 6"/></svg></button><button id="font" class="small font-control" aria-label="Изменить размер текста">Аа</button></div></header><details id="settings" class="settings"><summary>Оформление</summary><label for="theme">Тема</label><select id="theme"><option value="system">Как в Telegram / системе</option><option value="light">Светлая</option><option value="dark">Тёмная</option></select><label><input id="pref-motion" type="checkbox"> Анимации</label><label><input id="pref-haptic" type="checkbox"> Вибрация</label><label><input id="pref-humor" type="checkbox"> Фразы с улыбкой</label></details>
 <p id="status" role="status" aria-live="polite">Открываем CRM…</p><div id="action-toast" class="action-toast" aria-hidden="true" hidden></div><div id="operation-progress" class="operation-progress" aria-hidden="true" hidden></div>
-<button id="retry" hidden>Повторить безопасно</button><button id="refresh" hidden>Обновить карточку</button>
+<p id="session-status" class="muted"></p><p id="journal-warning" class="action-hint" role="status" hidden></p><button id="retry" hidden>Повторить безопасно</button><button id="refresh" hidden>Обновить карточку</button>
 <aside id="delight" class="delight" aria-label="Дневной прогресс"><div class="delight-top"><svg id="plant" data-growth="0" viewBox="0 0 96 96" aria-hidden="true"><path class="pot" d="M29 70h38l-5 19H34z"/><path class="stem" d="M48 72V23"/><path class="leaf leaf-one" d="M48 51Q24 52 24 31Q47 31 48 51Z"/><path class="leaf leaf-two" d="M48 38Q69 39 74 17Q51 17 48 38Z"/><path class="leaf leaf-three" d="M48 65Q74 66 77 47Q55 44 48 65Z"/><g class="bloom"><circle cx="48" cy="16" r="10"/><circle cx="38" cy="20" r="7"/><circle cx="58" cy="20" r="7"/><circle class="flower-center" cx="48" cy="20" r="4"/></g></svg><div class="delight-body"><small>Сегодня · уникальные касания</small><strong id="delight-count">—</strong><progress id="delight-progress" max="10" value="0" aria-label="Дневной прогресс"></progress><p id="delight-message" aria-live="polite"></p></div></div></aside>
 <div id="compact-progress" class="compact-progress" hidden><span>Сегодня</span><strong id="compact-count">—</strong><progress id="compact-bar" max="10" value="0" aria-label="Дневной прогресс"></progress></div><div id="draft-banner" class="draft-banner" hidden>Есть несохранённые изменения. <button id="return-draft" class="small">Вернуться к отметке</button></div><section id="home"><div class="row"><h1>Сегодня</h1><small id="day-date"></small></div><div class="row"><small id="release-status"></small><button id="sync-home" class="small" disabled>Обновить данные</button></div><p id="day-basis" class="muted"></p><div id="day-summary" class="day-summary"></div><p id="goal"></p><button id="start" class="primary" disabled>Продолжить общение</button><p id="goal-complete" class="panel" hidden>Дневная цель выполнена. Можно завершить работу или взять дополнительных клиентов ниже.</p><p class="muted" id="due"></p><div class="row"><h2>План на сегодня</h2><small id="plan-count"></small></div><button id="prepare" hidden>Сформировать план</button><div id="extra-box" class="panel" hidden><h3>План выполнен</h3><p>Можно взять дополнительных клиентов. Дневная цель останется прежней.</p><p id="extra-note" class="muted"></p><div class="channel-quick"><button id="extra-1" class="small">+1 клиент</button><button id="extra-5" class="small">+5 клиентов</button><button id="extra-10" class="small">+10 клиентов</button></div></div><div id="day-plan"></div><small id="day-shown"></small><button id="day-more" hidden>Показать ещё 10</button><p id="day-overflow" class="muted"></p><p class="muted" id="plan-empty"></p></section>
 <section id="card" hidden><button id="card-back" class="small secondary">← Назад к списку</button><div class="row"><small id="stage"></small><button class="small" id="copy-name">Копировать ФИО</button></div><h1 id="name"></h1><div class="row"><span id="phone"></span><button class="small" id="copy-phone">Копировать</button></div><div id="card-contact-actions" class="channel-picker contact-picker" hidden><p class="muted" id="channel-quick-label">Связаться с клиентом</p><div class="channel-quick contact-shortcuts" role="group" aria-label="Быстрый выбор канала"><button id="pick-wa" class="small" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11.5a8 8 0 0 1-11.6 7.1L4 20l1.4-4.1A8 8 0 1 1 20 11.5Z"/><path d="m9 8 2 3-1 1 3 3 1-1 3 2"/></svg><span>WhatsApp</span></button><button id="pick-tg" class="small" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m3 11 18-7-4 16-6-5-3 3 1-6 9-6-11 7Z"/></svg><span>Telegram</span></button><button id="pick-max" class="small" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11a8 8 0 0 1-8 8H5l1-4a8 8 0 1 1 14-4Z"/><path d="M8 11h8m-8 3h5"/></svg><span>MAX</span></button><button id="pick-call" class="small" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 3 4 5c0 8 7 15 15 15l2-3-5-3-2 2c-3-1-5-3-6-6l2-2Z"/></svg><span>Звонок</span></button><button id="pick-other" class="small" aria-pressed="false">Другой</button></div><select id="channel-card" hidden aria-hidden="true" tabindex="-1"><option value="">Выберите, где общались</option><option value="wa">WhatsApp</option><option value="tg">Telegram</option><option value="max">MAX</option><option value="call">Звонок</option><option value="other">Другой</option></select><p id="selected-channel" class="muted" aria-live="polite"></p><p class="muted" id="contact-mode"></p></div><div id="card-context" class="panel" hidden><small>Контекст общения</small><p id="card-next"></p><p id="card-note"></p></div><div id="script-box" class="panel"><small>Рекомендуемая фраза · <span id="script-version"></span></small><p id="script"></p><button id="copy-script">Копировать текст</button></div><details id="help-box" class="panel" hidden><summary>Подсказки для ответа</summary><p id="help-recommended" class="muted"></p><label for="help-goal">Цель общения</label><select id="help-goal"></select><label for="help-variant">Вариант</label><select id="help-variant"></select><label for="help-text">Можно адаптировать текст</label><textarea id="help-text" rows="5" maxlength="1600"></textarea><button id="help-copy" class="secondary">Копировать подсказку</button><p class="muted">Это помощь для ответа. Ничего не отправляется автоматически. Копирование не отмечает касание.</p></details><button id="resume" class="primary" hidden>Взять в работу</button><div id="card-actions"><p id="sent-hint" class="action-hint" aria-live="polite"></p><button class="primary" id="sent" aria-describedby="sent-hint">Отметить отправку</button><button id="outcome" class="result-action">Итог общения</button></div><button id="schedule-open" class="secondary" hidden>Назначить следующее общение</button><details id="task-timeline-box" hidden><summary>История задач · последние 10</summary><div id="task-timeline"></div></details><details><summary>История общения</summary><div id="history"></div><small id="history-count"></small><button id="history-more" hidden>Показать ещё</button></details><details id="extra-card-actions"><summary>Дополнительные действия</summary><button id="skip" class="secondary">Отложить до завтра</button><details id="exclude-box" hidden><summary>Исключить из общения</summary><button id="exclude-optout" class="danger">Не беспокоить</button><button id="exclude-invalid" class="danger">Неверный номер</button></details></details><button id="next" hidden>Следующий клиент</button></section>
@@ -740,10 +740,12 @@ function apply_(s,op) {
     if(op.value===null)delete s.pending[op.actor];else s.pending[op.actor]=op.value;
   }else throw new Error('Unknown journal operation');
 }
+const CRM_JOURNAL_LIMIT_=10000;
+function journalCapacity_(lastRow){const used=Math.max(0,lastRow-1);return {used,limit:CRM_JOURNAL_LIMIT_,warning:used>=9000,full:used>=CRM_JOURNAL_LIMIT_};}
 function rows_(sheet,width){
   require_(!!sheet,'Missing sheet');
   const n=sheet.getLastRow();
-  require_(n<=10001,'Demo event capacity reached');
+  require_(n<=CRM_JOURNAL_LIMIT_+1,'CRM sheet capacity reached');
   return n<2?[]:sheet.getRange(2,1,n-1,width).getValues().filter(r=>r.some(v=>v!==''));
 }
 function loadCRM_(cfg){
@@ -1744,6 +1746,11 @@ function doPost(e){
     const loaded=loadCRM_(cfg),s=loaded.state;history=loaded.history;
     const id='u:'+event.id;
     if(s.seen.has(id)||rows_(loaded.spike,4).some(r=>String(r[0])===String(event.id)))return ack_();
+    if(journalCapacity_(history.getLastRow()).full){
+      if(event.kind==='callback')try{telegram_(cfg,'answerCallbackQuery',{callback_query_id:event.callback,text:'Журнал заполнен. Обратитесь к администратору.',show_alert:true});}catch(_){}
+      else try{telegram_(cfg,'sendMessage',{chat_id:event.chat,text:'Журнал заполнен. Новые действия остановлены; обратитесь к администратору.',protect_content:true});}catch(_){}
+      return ack_();
+    }
     const now=new Date().toISOString(),plan=plan_(s,event,now,cfg.staff,cfg.admins);
     response=plan.response;
     const activity=plan.ops.find(x=>x.type==='activity'),change=plan.ops.find(x=>x.type==='contact');
@@ -1875,7 +1882,7 @@ function prepareCRMPilotWorkbook(){
 function checkCRMLaunch(){
  const cfg=config_();assertTestBot_(cfg);
  const loaded=loadCRM_(cfg),p=PropertiesService.getScriptProperties(),info=telegram_(cfg,'getWebhookInfo');
- const result={release:CRM_RELEASE_,mode:cfg.mode,contacts:Object.keys(loaded.state.contacts).length,events:loaded.state.seen.size,staff:cfg.staff.length,admins:cfg.admins.length,
+ const result={release:CRM_BUILD_,apiRelease:CRM_RELEASE_,journal:journalCapacity_(loaded.history.getLastRow()),mode:cfg.mode,contacts:Object.keys(loaded.state.contacts).length,events:loaded.state.seen.size,staff:cfg.staff.length,admins:cfg.admins.length,
   endpointMatches:p.getProperty('CRM_WEBAPP_URL')===CRM_EXPECTED_API_,webhookMatches:info.url===webhookTarget_(cfg)||info.url===legacyTarget_(cfg),
   pendingUpdates:info.pending_update_count||0,web:p.getProperty('CRM_WEB_DEMO_ENABLED')==='yes',hub:chatCompactEnabled_(),analytics:analyticsEnabled_(),credit:creditEnabled_(),reminders:reminderPolicy_(p).enabled};
  console.log(JSON.stringify(result));return result;
@@ -2159,8 +2166,33 @@ function miniSign_(check,token){
  return Utilities.computeHmacSha256Signature(bytes(check),secret).map(b=>('0'+(b&255).toString(16)).slice(-2)).join('');
 }
 
-// V1.0 shared-core API. Disabled by default; DEMO only. No doGet or public HTML RPC.
-const WEB_PROTOCOL_='crm-demo-v1',CRM_RELEASE_='1.2.0-r7';
+
+// Session is fixed at 8h from the verified Telegram login, not sliding.
+// HMAC domain separated, bound to signed initData, current workbook/mode and webhook secret.
+// Token alone is insufficient; every request rechecks Telegram signature and staff membership.
+const CRM_SESSION_SECONDS_=8*60*60;
+function sessionIdentity_(raw,now,cfg,sign){
+ const p=miniParse_(raw);if(!p)return null;
+ const f=p.fields,issued=Number(f.auth_date);
+ if(!Number.isSafeInteger(issued)||issued>now+30||!miniEqual_(f.hash,sign(p.check)))return null;
+ try{const u=JSON.parse(f.user);if(!Number.isSafeInteger(u.id)||u.id<=0||u.is_bot||!cfg.staff.includes(String(u.id)))return null;
+ return {actor:String(u.id),issued,hash:f.hash};}catch(_){return null;}
+}
+function sessionToken_(i,cfg,sign){
+ const expires=i.issued+CRM_SESSION_SECONDS_,head='v1.'+expires;
+ return head+'.'+sign(JSON.stringify(['crm-session-v1',head,i.actor,i.hash,cfg.mode,cfg.sheetId,cfg.secret]));
+}
+function sessionAuth_(req,now,cfg,sign){
+ const i=sessionIdentity_(req.initData,now,cfg,sign);if(!i)return null;
+ const expires=i.issued+CRM_SESSION_SECONDS_,fresh=now-i.issued<=600;
+ const expected=sessionToken_(i,cfg,sign);
+ if(req.session&&(!miniEqual_(req.session,expected)||now>=expires))return null;
+ if(!fresh&&!req.session)return null;
+ return {actor:i.actor,session:expected,expires};
+}
+
+// Shared-core API. Disabled by default. No doGet or public HTML RPC.
+const WEB_PROTOCOL_='crm-demo-v1',CRM_RELEASE_='1.2.0-r7',CRM_BUILD_='1.2.0-r7.2';
 function webParse_(raw){
  if(typeof raw!=='string'||raw.length>14000)return null;
  let v;try{v=JSON.parse(raw);}catch(_){return null;}
@@ -2173,7 +2205,9 @@ function webParse_(raw){
  const extras=(v.action==='catalog'?['pageSize','generation']:v.action==='outcome'?['reasons','needs']:['report','report_export'].includes(v.action)?['from','to','campaignKey','channel','employee']:[]).filter(k=>Object.prototype.hasOwnProperty.call(v,k));
  const hasRelease=Object.prototype.hasOwnProperty.call(v,'release');
  if(hasRelease&&v.release!==CRM_RELEASE_)return null;
- const keys=['protocol','initData','requestId','action'].concat(fields[v.action],extras,hasRelease?['release']:[]);
+ const hasSession=Object.prototype.hasOwnProperty.call(v,'session');
+ if(hasSession&&(typeof v.session!=='string'||!/^v1\.\d{1,12}\.[a-f0-9]{64}$/.test(v.session)))return null;
+ const keys=['protocol','initData','requestId','action'].concat(fields[v.action],extras,hasRelease?['release']:[],hasSession?['session']:[]);
  if(Object.keys(v).length!==keys.length||!keys.every(k=>Object.prototype.hasOwnProperty.call(v,k)))return null;
  if(fields[v.action].includes('contactId')&&(typeof v.contactId!=='string'||!clientIdValid_(v.contactId)||!Number.isSafeInteger(v.rev)||v.rev<0))return null;
  if(v.action==='undo'&&(typeof v.undoKey!=='string'||!actionKeyValid_(v.undoKey)))return null;
@@ -2195,7 +2229,7 @@ function webParse_(raw){
  const command={action:v.action};fields[v.action].forEach(k=>command[k]=k==='selected'?WEB_OUTCOME_KEYS_.filter(x=>v.selected.includes(x)):v[k]);
  if(v.action==='outcome'){if(v.reasons?.length)command.reasons=analyticsOrderedTags_(v.reasons,AN_REASONS_);if(v.needs?.length)command.needs=analyticsOrderedTags_(v.needs,AN_NEEDS_);}
  if(['catalog','report','report_export'].includes(v.action))extras.forEach(k=>command[k]=v[k]);
- return {requestId:v.requestId,initData:v.initData,command,release:v.release||''};
+ return {requestId:v.requestId,initData:v.initData,command,release:v.release||'',session:v.session||''};
 }
 function webDigest_(command){
  return Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256,JSON.stringify(command),Utilities.Charset.UTF_8)
@@ -2301,7 +2335,7 @@ function webSnapshot_(s,a,now,cardId,historyOffset=0){
    const canRecord=['claimed','ready'].includes(own.status),canSend=canRecord&&!(s.cfg.paused&&own.phase==='first');
    const history=cardHistory_(s,own,a,historyOffset),task=s.followups[own.id],due=task?.due||own.due||'';
    card={id:own.id,rev:own.rev,name:own.fullName,phone:own.phone,stage:STAGES[stage_(s,own)].label,
-     status:own.status,phase:own.phase,due:own.due,followup:s.followups[own.id]?copy_(s.followups[own.id]):null,canRecord,canSend,canResume:['queued','waiting','ready'].includes(own.status)&&!(s.cfg.paused&&own.phase==='first'),
+     status:own.status,phase:own.phase,canContact:['claimed','ready','waiting'].includes(own.status)&&!(s.cfg.paused&&own.phase==='first'),due:own.due,followup:s.followups[own.id]?copy_(s.followups[own.id]):null,canRecord,canSend,canResume:['queued','waiting','ready'].includes(own.status)&&!(s.cfg.paused&&own.phase==='first'),
      script:canSend?templateFor_(s,own).text:'',scriptVersion:own.version,...(!['closed','invalid','optout'].includes(own.status)&&!(s.cfg.paused&&own.phase==='first')?{help:helpProjection_(s,own,task)}:{}),nextDueDay:due?day_(due):'',nextGoal:task?FU_GOALS_[task.goal]:'',lastNote:history.latestNote,lastInteraction:history.last,taskTimeline:taskTimeline_(s,own,a),
      history:history.rows,historyPage:{schema:1,offset:history.offset,pageSize:history.pageSize,total:history.total,hasNext:history.hasNext}};
  }
@@ -2553,18 +2587,19 @@ function webCRM_(e,cfg){
  if(PropertiesService.getScriptProperties().getProperty('CRM_WEB_DEMO_ENABLED')!=='yes')return reply({ok:false,code:'DISABLED'});
  let lock,locked=false;
  try{
-   const a=webActor_(req.initData,Math.floor(Date.now()/1000),cfg.staff,c=>miniSign_(c,cfg.token));
-   if(!a)return reply({ok:false,code:'AUTH'});
+   const initialAuth=sessionAuth_(req,Math.floor(Date.now()/1000),cfg,c=>miniSign_(c,cfg.token));
+   if(!initialAuth)return reply({ok:false,code:'AUTH'});const a=initialAuth.actor;
    lock=LockService.getScriptLock();locked=lock.tryLock(1500);
    if(!locked)return reply({ok:false,code:'BUSY'});
-   cfg=config_();if(webActor_(req.initData,Math.floor(Date.now()/1000),cfg.staff,c=>miniSign_(c,cfg.token))!==a)return reply({ok:false,code:'AUTH'});
+   cfg=config_();const auth=sessionAuth_(req,Math.floor(Date.now()/1000),cfg,c=>miniSign_(c,cfg.token));if(auth?.actor!==a)return reply({ok:false,code:'AUTH'});
    if(PropertiesService.getScriptProperties().getProperty('CRM_WEB_DEMO_ENABLED')!=='yes')return reply({ok:false,code:'DISABLED'});
    if(cfg.mode==='PILOT'&&req.release!==CRM_RELEASE_)return reply({ok:false,code:'VERSION'});
    const loaded=loadCRM_(cfg),result=webPlan_(loaded,a,req,new Date().toISOString(),cfg.staff,cfg.admins,webDigest_(req.command),analyticsEnabled_(),creditEnabled_());
-   if(result.row){loaded.history.appendRow(result.row);SpreadsheetApp.flush();}
+   if(result.row){if(journalCapacity_(loaded.history.getLastRow()).full)return reply({ok:false,code:'CAPACITY'});loaded.history.appendRow(result.row);SpreadsheetApp.flush();}
+   if(result.snapshot)result.snapshot.journal=journalCapacity_(loaded.history.getLastRow());
    delete result.row;
    if(result.receipt){const r=result.receipt;result.receipt={id:r.id,action:r.action,before:r.before,after:r.after,quota:r.quota,outcomes:r.outcomes,channel:r.channel||null};}
-   return reply(result);
+   return reply({...result,session:auth.session,sessionExpires:auth.expires,build:CRM_BUILD_});
  }catch(_){return reply({ok:false,code:'SERVER'});}
  finally{if(locked)lock.releaseLock();}
 }
@@ -2710,7 +2745,7 @@ function webCRM_(e,cfg){
 (function(root,factory){const api=factory();if(typeof module==='object'&&module.exports)module.exports=api;else api.mount(root);})(typeof window==='object'?window:this,function(){
 'use strict';
 const API='https://offline.invalid/crm';
-const protocol='crm-demo-v1',release='1.2.0-r7',uiRelease='r7.1';
+const protocol='crm-demo-v1',release='1.2.0-r7',uiRelease='r7.2';
 const channels={wa:'WhatsApp',tg:'Telegram',max:'MAX',call:'Звонок',other:'Другой'};
 const sizes=['compact','normal','large','xlarge'];
 const themes=['system','light','dark'];
@@ -2800,9 +2835,10 @@ function dashboardModel(p){
 }
 
 // Outbound navigation is a user gesture, never an analytics/write action.
+function canContact(snap){const c=snap?.card;return !!(c&&['claimed','ready','waiting'].includes(c.status)&&!(snap.paused&&c.phase==='first')&&(c.canContact===true||c.canContact===undefined&&(c.canSend===true||c.status==='waiting'&&c.canResume===true)));}
 function contactDestination(s,key){
  const c=s?.snapshot?.card;
- if(s?.snapshot?.mode!=='PILOT'||s.view!=='card'||s.busy||s.pending||s.stale||s.dirty||!c?.canRecord||!c.canSend||!/^pilot-\d{6}$/.test(c.id)||!/^\+[1-9]\d{7,14}$/.test(c.phone))return null;
+ if(s?.snapshot?.mode!=='PILOT'||s.view!=='card'||s.busy||s.pending||s.stale||s.dirty||!canContact(s.snapshot)||!/^pilot-\d{6}$/.test(c.id)||!/^\+[1-9]\d{7,14}$/.test(c.phone))return null;
  const n=c.phone.slice(1);
  if(key==='wa')return {kind:'https',url:'https://wa.me/'+n};
  if(key==='tg')return {kind:'telegram',url:'https://t.me/+'+n};
@@ -2813,7 +2849,7 @@ function recentSentChannel(snap){
  const c=snap?.card,r=c?.lastInteraction;
  // Only a confirmed send on this day, on the same waiting card. Never infer a new client's channel.
  if(c?.status!=='waiting'||r?.basis!=='explicit'||r.day!==snap.day||r.label!=='Отправка отмечена')return '';
- return Object.keys(channels).find(k=>channels[k]===r.channel&&k!=='call')||'';
+ return r.channel==='Другой канал'?'other':Object.keys(channels).find(k=>channels[k]===r.channel&&k!=='call')||'';
 }
 
 function safeRefresh(s){return !!(s?.snapshot&&s.view==='home'&&!s.dirty&&!s.pending&&!s.busy&&!s.stale);}
@@ -2844,7 +2880,7 @@ function createController(send,id,notify){
  function select(k){if(busy||pending||stale||view!=='outcomes'||!items.some(x=>x[0]===k)||(k==='call_missed'&&channel!=='call')||(k==='reply'&&snapshot?.capabilities?.structuredOutcomes!==1))return;draft=pruneDraft({...draft,selected:toggle(draft.selected,k)});changed();}
  function tag(k,v){if(busy||pending||stale||view!=='outcomes'||snapshot?.capabilities?.structuredOutcomes!==1||!Object.prototype.hasOwnProperty.call(tags,k)||!Object.prototype.hasOwnProperty.call(tags[k],v)||!tagAllowed(k,draft.selected))return;draft={...draft,[k]:draft[k].includes(v)?draft[k].filter(x=>x!==v):[...draft[k],v]};changed();}
  function edit(k,v){if(busy||pending||stale||view!=='outcomes')return;if(k==='note'&&typeof v==='string'&&v.length<=240)draft={...draft,note:v};if(k==='stay'&&typeof v==='boolean')draft={...draft,stay:v};changed();}
- function setChannel(v){if(busy||pending||stale||!['card','outcomes'].includes(view)||!snapshot?.card?.canRecord||!Object.prototype.hasOwnProperty.call(channels,v)&&v!=='')return false;channel=v;if(v!=='call')draft=pruneDraft({...draft,selected:draft.selected.filter(k=>k!=='call_missed')});changed();return true;}
+ function setChannel(v){if(busy||pending||stale||!['card','outcomes'].includes(view)||!(snapshot?.card?.canRecord||view==='card'&&canContact(snapshot))||!Object.prototype.hasOwnProperty.call(channels,v)&&v!=='')return false;if(v!=='call'&&draft.selected.includes('call_missed'))return false;channel=v;changed();return true;}
  async function execute(command){
   if(busy||pending)return null;
   if(stale&&command.action!=='home')return null;
@@ -2860,7 +2896,7 @@ function createController(send,id,notify){
     if(r.code==='AUTH'){snapshot=null;catalog=null;periodReport=null;pending=null;clear();channel='';view='home';stale=false;return r;}
     if(['report','report_export'].includes(operation.action)&&['AUTH','FORBIDDEN'].includes(r.code)){pending=null;periodReport=null;}
     if(operation.action==='admin_config'&&['AUTH','FORBIDDEN'].includes(r.code)){pending=null;adminDraft=null;snapshot={...snapshot,admin:null,capabilities:{...snapshot.capabilities,adminSettings:0}};view='home';}
-    if(['STALE','CONFLICT','REQUEST','DISABLED','VERSION'].includes(r.code)){pending=null;stale=['STALE','CONFLICT','VERSION'].includes(r.code);if(stale)catalog=null;}
+    if(['STALE','CONFLICT','REQUEST','DISABLED','VERSION','CAPACITY'].includes(r.code)){pending=null;stale=['STALE','CONFLICT','VERSION'].includes(r.code);if(stale)catalog=null;}
     return r;
    }
    if(operation.action==='report_export'){if(r.reportExport?.schema!==1||typeof r.reportExport.csv!=='string'||r.reportExport.csv.length>250000||!/^crm-report-\d{4}-\d{2}-\d{2}-\d{4}-\d{2}-\d{2}\.csv$/.test(r.reportExport.filename))throw Error('export');pending=null;return r;}
@@ -2927,6 +2963,7 @@ function createController(send,id,notify){
 }
 function mount(win){
  const doc=win.document,get=x=>doc.getElementById(x),tg=win.Telegram?.WebApp,initData=tg?.initData||'';
+ let session='',sessionExpires=0;
  const status=get('status'),toast=get('action-toast'),buttons=[],tagButtons=[];let toastTimer=null,lastSynced=0,helpKey='',helpGroup='',helpIndex=0,helpText='';
  let theme='system',query='',filter='all',lastView=null,dayLimit=10,dayKey='',scrollPositions={home:0,clients:0};try{theme=themePref(win.localStorage);}catch(_){}
  function showTheme(){doc.documentElement.dataset.theme=theme;get('theme').value=theme;}
@@ -2943,15 +2980,16 @@ function mount(win){
  async function send(command){
   const ac=new AbortController(),timer=setTimeout(()=>ac.abort(),20000);
   try{
-   const r=await win.fetch(API,{method:'POST',headers:{'Content-Type':'text/plain;charset=UTF-8'},body:JSON.stringify({protocol,release,initData,...command}),credentials:'omit',cache:'no-store',redirect:'follow',signal:ac.signal});
-   if(!r.ok)throw Error('http');const data=await r.json();if(data.protocol!==protocol)throw Error('protocol');if(data.release!==release)return {ok:false,code:'VERSION',requestId:command.requestId};return data;
+   const r=await win.fetch(API,{method:'POST',headers:{'Content-Type':'text/plain;charset=UTF-8'},body:JSON.stringify({protocol,release,initData,...(session?{session}:{}),...command}),credentials:'omit',cache:'no-store',redirect:'follow',signal:ac.signal});
+   if(!r.ok)throw Error('http');const data=await r.json();if(data.protocol!==protocol)throw Error('protocol');if(data.release!==release)return {ok:false,code:'VERSION',requestId:command.requestId};if(data.requestId===command.requestId&&typeof data.session==='string'&&/^v1\.\d{1,12}\.[a-f0-9]{64}$/.test(data.session)&&Number.isSafeInteger(data.sessionExpires)){session=data.session;sessionExpires=data.sessionExpires;}if(data.code==='AUTH'){session='';sessionExpires=0;}return data;
   }finally{clearTimeout(timer);}
  }
  const id=()=>Array.from(win.crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,'0')).join('');
  function render(s){
   const switched=lastView!==s.view;if(switched){if(lastView==='home'||lastView==='clients')scrollPositions[lastView]=win.scrollY||0;lastView=s.view;}
   const snap=s.snapshot,card=snap?.card,disabled=s.busy||!!s.pending||s.stale;
-  get('release-label').textContent='V1.2 · '+uiRelease+' · '+(snap?.mode==='PILOT'?'ПИЛОТ':snap?.mode==='DEMO'?'ДЕМО':'Подключение');get('exclude-box').hidden=!card?.canExclude;for(const k of ['optout','invalid'])get('exclude-'+k).disabled=disabled||s.dirty||!card?.canExclude;get('contact-mode').textContent=snap?.mode==='PILOT'?'Нажатие открывает приложение, если контакт доступен. Отправку отмечайте вручную.':'Демо: кнопки выбирают канал, внешние переходы отключены.';get('card-contact-actions').hidden=!card?.canRecord;
+  get('release-label').textContent='V1.2 · '+uiRelease+' · '+(snap?.mode==='PILOT'?'ПИЛОТ':snap?.mode==='DEMO'?'ДЕМО':'Подключение');get('exclude-box').hidden=!card?.canExclude;for(const k of ['optout','invalid'])get('exclude-'+k).disabled=disabled||s.dirty||!card?.canExclude;get('contact-mode').textContent=snap?.mode==='PILOT'?'Нажатие открывает приложение, если контакт доступен. Отправку отмечайте вручную.':'Демо: кнопки выбирают канал, внешние переходы отключены.';get('card-contact-actions').hidden=!(card?.canRecord||canContact(snap));get('journal-warning').hidden=!snap?.journal?.warning;get('journal-warning').textContent=snap?.journal?.warning?'Журнал: '+snap.journal.used+' из '+snap.journal.limit+'. '+(snap.journal.full?'Запись остановлена.':'Нужна проверка вместимости.')+' Обратитесь к администратору.':'';
+  get('session-status').textContent=sessionExpires?'Рабочая сессия до '+new Date(sessionExpires*1000).toLocaleTimeString('ru-RU',{hour:'2-digit',minute:'2-digit',timeZone:'Europe/Moscow'})+' МСК. После истечения откройте CRM заново.':'';
   doc.documentElement.dataset.busy=s.busy?'yes':'no';get('operation-progress').hidden=!s.busy;get('operation-progress').textContent=s.busy?(actionLabels[s.pending?.action]||'Выполняем')+'…':'';
   for(const name of ['home','clients','card','outcomes','schedule','report','admin'])get(name).hidden=s.view!==name;
   get('delight').hidden=!snap||s.view!=='home';
@@ -2993,8 +3031,8 @@ function mount(win){
   for(const k of Object.keys(tags))get('tags-'+k).hidden=snap?.capabilities?.structuredOutcomes!==1||!tagAllowed(k,s.draft.selected);
   for(const [k,v,b] of tagButtons){const on=s.draft[k].includes(v);b.className=on?'on':'';b.setAttribute('aria-pressed',String(on));b.disabled=disabled||!tagAllowed(k,s.draft.selected);}
   get('outcome-summary').textContent=s.draft.selected.length?'Выбрано результатов: '+s.draft.selected.length+(s.draft.selected.some(k=>k==='talked'||k==='reply')?' · касание учитывается один раз':' · без подтверждения общения касание не засчитывается в новой методике'):'Выберите то, что действительно произошло.';
-  for(const key of ['channel-card','channel-outcome']){get(key).value=s.channel;get(key).disabled=disabled;}for(const k of Object.keys(channels))for(const prefix of ['pick-','outcome-pick-']){const b=get(prefix+k);b.className='small channel-'+k+(s.channel===k?' on':'');b.setAttribute('aria-pressed',String(s.channel===k));b.disabled=disabled||!card?.canRecord;}
-  get('selected-channel').textContent=s.channel?'Выбран канал: '+channels[s.channel]:'';get('outcome-channel-title').textContent=s.channel?'Канал: '+channels[s.channel]+' · изменить':'Выберите канал общения';get('outcome-channel').open=!s.channel;
+  for(const key of ['channel-card','channel-outcome']){get(key).value=s.channel;get(key).disabled=disabled;}for(const k of Object.keys(channels))for(const prefix of ['pick-','outcome-pick-']){const b=get(prefix+k);b.className='small channel-'+k+(s.channel===k?' on':'');b.setAttribute('aria-pressed',String(s.channel===k));b.disabled=disabled||!(card?.canRecord||prefix==='pick-'&&canContact(snap));}
+  get('selected-channel').textContent=s.channel?'Выбран канал: '+channels[s.channel]:'';get('outcome-channel-title').textContent=s.channel?'Канал: '+channels[s.channel]+' · изменить':'Выберите канал общения';if(switched||!s.channel)get('outcome-channel').open=!s.channel;
   if(get('note').value!==s.draft.note)get('note').value=s.draft.note;get('stay').checked=s.draft.stay;
   get('note').readOnly=disabled;get('stay').disabled=get('reset').disabled=disabled;get('cancel').disabled=s.busy||!!s.pending;get('reset').hidden=!s.dirty;const block=actionBlock(s,'outcome');get('save').disabled=!!block;get('save-hint').textContent=block;
   get('save').textContent=s.busy?'Сохраняем…':!s.channel?'Выберите канал':!s.draft.selected.length?'Выберите результат':'Подтвердить';
@@ -3255,7 +3293,7 @@ function mount(win){
     notice(r.replayed?'Сохранение ранее подтверждено':receipt.action==='optout'?'Клиент исключён из общения':receipt.action==='invalid'?'Неверный номер отмечен':receipt.action==='undo'?'Отметка отменена':receipt.action==='skip'?'Отложено до завтра':receipt.action==='sent'?'Отправка отмечена'+(receipt.channel?' · '+channels[receipt.channel]:''):'Итог общения сохранён','good',true);
    }else notice(receipt?.action==='take'?'Клиент взят в работу':receipt?.action==='resume'?'Диалог открыт':receipt?.action==='plan'?'План сформирован':operation==='open'||operation==='next'?(r.snapshot.card?'Карточка открыта':'Нет доступных клиентов'):operation==='home'?'Данные обновлены':r.snapshot.card?'Готово':'Данные обновлены','good',!!receipt&&['take','resume','plan'].includes(receipt.action)||['open','next','home'].includes(operation));
   }else{
-   const reasons={VERSION:'Версии интерфейса и GAS различаются. Обновите CRM после согласованной публикации.',FORBIDDEN:'Недостаточно прав для этого действия.',AUTH:'Вход истёк или доступ закрыт. Откройте CRM из Telegram заново и проверьте последнюю отметку.',BUSY:'Сервер занят. Повторите безопасно.',STALE:'Данные изменились. Обновите их; текущие изменения не сохранены.',CONFLICT:'Запрос конфликтует с предыдущим. Обновите карточку.',DISABLED:'Тестовый API ещё не включён.',REQUEST:'Запрос отклонён.',SERVER:'Сохранение не подтверждено. Повторите безопасно.',UNKNOWN:'Ответ потерян. Повторите безопасно.'};
+   const reasons={VERSION:'Версии интерфейса и GAS различаются. Обновите CRM после согласованной публикации.',FORBIDDEN:'Недостаточно прав для этого действия.',AUTH:'Вход истёк или доступ закрыт. Несохранённые данные не подтверждены. Откройте CRM заново и проверьте журнал перед повторной отметкой.',CAPACITY:'Журнал заполнен. Запись не выполнена; обратитесь к администратору.',BUSY:'Сервер занят. Повторите безопасно.',STALE:'Данные изменились. Обновите их; текущие изменения не сохранены.',CONFLICT:'Запрос конфликтует с предыдущим. Обновите карточку.',DISABLED:'Тестовый API ещё не включён.',REQUEST:'Запрос отклонён.',SERVER:'Сохранение не подтверждено. Повторите безопасно.',UNKNOWN:'Ответ потерян. Повторите безопасно.'};
    notice(reasons[r.code]||'Действие не подтверждено.','bad',true);
   }
  }
@@ -3270,9 +3308,9 @@ function mount(win){
  get('schedule-open').addEventListener('click',()=>c.beginSchedule());get('schedule-date').addEventListener('change',()=>c.editSchedule('dueDay',get('schedule-date').value));get('schedule-goal').addEventListener('change',()=>c.editSchedule('goal',get('schedule-goal').value));for(const n of [0,1,3,7,30])get('schedule-d'+n).addEventListener('click',()=>c.editSchedule('dueDay',addDay(c.read().snapshot.day,n)));get('schedule-save').addEventListener('click',()=>handle(c.act('schedule')));get('schedule-cancel').addEventListener('click',()=>c.cancelSchedule());
  get('history-more').addEventListener('click',()=>handle(c.act('history')));
  for(const k of Object.keys(channels)){
-   get('outcome-pick-'+k).addEventListener('click',()=>{if(c.setChannel(k))effect(d=>d.selection());});
+   get('outcome-pick-'+k).addEventListener('click',()=>{if(c.setChannel(k)){get('outcome-channel').open=false;effect(d=>d.selection());}else if(c.read().draft.selected.includes('call_missed'))notice('Сначала снимите отметку «Нет ответа» для звонка, затем смените канал.','bad',true);});
    get('pick-'+k).addEventListener('click',()=>{
-     const before=c.read();if(before.view!=='card'||!c.setChannel(k))return;
+     const before=c.read();if(before.view!=='card')return;if(!c.setChannel(k)){if(before.draft.selected.includes('call_missed'))notice('Сначала вернитесь к итогу и снимите отметку «Нет ответа». Канал не изменён.','bad',true);return;}
      effect(d=>d.selection());const s=c.read(),target=contactDestination(s,k);
      if(!target){notice('Канал выбран: '+channels[k]+(s.snapshot?.mode==='DEMO'?' · демо, без перехода':k==='max'?' · скопируйте номер для поиска в MAX':k==='other'?'':s.snapshot?.card?.canSend?' · используйте номер вручную':' · для новой отправки возьмите диалог в работу'),'good',true);return;}
      try{
@@ -3311,5 +3349,5 @@ function mount(win){
  if(initData)handle(c.act('home')).then(()=>{const target=launchSection(win.location?.hash),s=c.read();if(!s.snapshot||s.stale||s.pending)return;if(target==='admin'&&s.snapshot.capabilities?.adminSettings===1)c.navigate('admin');else if(target==='due'){c.navigate('clients');get('catalog-scope').value='mine';get('catalog-stage').value='due';loadCatalog();}else if(target==='report'){c.navigate('report');if(s.snapshot.capabilities?.reports===1)loadReport();}});else notice('Откройте CRM через кнопку Telegram.','bad');
  return c;
 }
-return {release,uiRelease,contactDestination,recentSentChannel,dashboardModel,helpParse,helpChoice,launchSection,adminCommand,workFinished,safeRefresh,actionBlock,reportFields,reportMatches,toggle,createController,mount,fontSize,nextFont,themePref,visibleClients,tabFor,dayRows,daySections,continueTarget,addDay,scheduleValid};
+return {release,uiRelease,canContact,contactDestination,recentSentChannel,dashboardModel,helpParse,helpChoice,launchSection,adminCommand,workFinished,safeRefresh,actionBlock,reportFields,reportMatches,toggle,createController,mount,fontSize,nextFont,themePref,visibleClients,tabFor,dayRows,daySections,continueTarget,addDay,scheduleValid};
 });</script></body></html>
