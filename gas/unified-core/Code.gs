@@ -2635,7 +2635,7 @@ function dayWorkspace_(s,a,now){
  const priority=rows.filter(r=>r.inPlan||r.done),extra=rows.filter(r=>!r.inPlan&&!r.done);
  const shown=new Set([...priority,...extra.slice(0,100)].map(r=>r.id));
  return {schema:1,day:d,planCreated:!!p,planSize:priority.filter(r=>r.inPlan).length,
-  planDone:priority.filter(r=>r.inPlan&&r.done).length,contacted:touched.size,...(s.mode==='PILOT'?{internalOnly:priority.filter(r=>r.inPlan&&r.communicationUnverified&&!['excluded','done'].includes(r.group)).length,internalAutoLimitReached:!!p&&p.ids.length>=p.quota&&!rows.some(r=>!r.paused&&['active','overdue','today','remaining'].includes(r.group)&&(!r.done||r.group==='active'))&&!freeContacts_(s).some(c=>c.eligible!==false)}:{}),
+  planDone:priority.filter(r=>r.inPlan&&r.done).length,contacted:touched.size,...(s.mode==='PILOT'?{internalOnly:priority.filter(r=>r.inPlan&&r.communicationUnverified&&!['excluded','done'].includes(r.group)).length,internalAutoLimitReached:!!p&&p.ids.length>=p.quota&&!rows.some(r=>!r.paused&&['active','overdue','today','remaining'].includes(r.group)&&(!r.done||r.group==='active'))&&!Object.values(s.contacts).some(c=>c.status==='new'&&!c.owner&&c.eligible!==false)}:{}),
   groups:summary,activeId:rows.find(r=>r.group==='active')?.id||null,rows:rows.filter(r=>shown.has(r.id)),hiddenOffPlan:Math.max(0,extra.length-100)};
 }
 
@@ -2978,6 +2978,14 @@ function workTransportGate_(cfg,req,p){
  if(p.getProperty('CRM_WORK_MAINTENANCE')==='yes'&&!['home','catalog','open','history','report','report_export'].includes(req.command.action))return 'DISABLED';
  return null;
 }
+function maintenanceProjection_(result,maintenance){
+ if(!result.snapshot)return result;
+ const snap=result.snapshot;snap.workMaintenance=maintenance;if(!maintenance)return result;
+ snap.undoKey=null;snap.capabilities.extraClients=0;
+ if(snap.card){for(const k of ['canNote','canSchedule','canExclude','canRecord','canRecordSent','canSend','canContact','canResume'])snap.card[k]=false;snap.card.script='';delete snap.card.help;}
+ if(result.catalog)for(const r of result.catalog.rows)r.canTake=false;
+ return result;
+}
 function webCRM_(e,cfg){
  const respond=x=>ContentService.createTextOutput(JSON.stringify(x)).setMimeType(ContentService.MimeType.JSON);
  const req=webParse_(e.postData.contents);
@@ -2999,7 +3007,7 @@ function webCRM_(e,cfg){
    if(gate==='DISABLED'&&!loaded.state.seen.has('m:'+a+':'+req.requestId))return reply({ok:false,code:'DISABLED',maintenance:true});
    const result=webPlan_(loaded,a,req,new Date().toISOString(),cfg.staff,cfg.admins,webDigest_(req.command),analyticsEnabled_(),creditEnabled_());
    if(result.row){if(maintenance)return reply({ok:false,code:'DISABLED',maintenance:true});if(journalCapacity_(loaded.history.getLastRow()).full)return reply({ok:false,code:'CAPACITY'});loaded.history.appendRow(result.row);SpreadsheetApp.flush();}
-   if(result.snapshot){result.snapshot.journal=journalCapacity_(loaded.history.getLastRow());result.snapshot.workMaintenance=maintenance;}
+   if(result.snapshot){result.snapshot.journal=journalCapacity_(loaded.history.getLastRow());maintenanceProjection_(result,maintenance);}
    delete result.row;
    if(result.receipt){const r=result.receipt;result.receipt={id:r.id,action:r.action,before:r.before,after:r.after,quota:r.quota,outcomes:r.outcomes,channel:r.channel||null};}
    return reply({...result,session:auth.session,sessionExpires:auth.expires,build:CRM_BUILD_});
