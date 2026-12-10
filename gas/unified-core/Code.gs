@@ -831,13 +831,32 @@ function followReport_(s,filter,asOf){
 
 
 const PILOT_CLIENT_HEADER_=['id','name','phone','status','owner','rev','due','first_name','contact_allowed','personal_data_allowed'];
+const PILOT_CLIENT_HEADER_V2_=PILOT_CLIENT_HEADER_.concat('last_visit_day');
+const PILOT_INITIAL_LIMIT_=5000;
+function visitDay_(raw,today){
+ const v=str_(raw);if(!v)return '';
+ const m=/^(\d{2})\.(\d{2})\.(\d{4})$/.exec(v),d=m?m[3]+'-'+m[2]+'-'+m[1]:v;
+ return followDay_(d)&&(!today||d<=today)?d:null;
+}
+function visitCompare_(a,b){return (b.lastVisitDay||'').localeCompare(a.lastVisitDay||'');}
+function freeContacts_(s){
+ const rows=Object.values(s.contacts).filter(c=>c.status==='new'&&!c.owner);
+ return s.mode==='PILOT'&&rows.some(c=>Object.prototype.hasOwnProperty.call(c,'lastVisitDay'))?rows.sort((a,b)=>visitCompare_(a,b)||a.id.localeCompare(b.id)):rows;
+}
+function visitInfo_(c,today){
+ if(!Object.prototype.hasOwnProperty.call(c,'lastVisitDay'))return {};
+ const date=c.lastVisitDay,days=date&&followDay_(today)&&date<=today?(Date.parse(today)-Date.parse(date))/86400000:null;
+ const warmth=days===null?'unknown':days<=30?'very_warm':days<=90?'warm':days<=180?'moderate':days<=365?'cool':'cold';
+ return {lastVisitDay:date||'',visitAgeDays:days,warmth};
+}
 function clientIdValid_(id){return typeof id==='string'&&/^(?:demo-\d{2,6}|pilot-\d{6})$/.test(id);}
 function actionKeyValid_(id){return typeof id==='string'&&/^[1-9]\d{0,15}:(?:demo-\d{2,6}|pilot-\d{6}):\d+$/.test(id);}
 function pilotNameValid_(v,max=160){return typeof v==='string'&&v.length>0&&v.length<=max&&v===v.trim()&&!/[\x00-\x1f\x7f]/.test(v)&&!(/^[=+\-@']/.test(v));}
 function pilotProfile_(r){
  const name=str_(r[1]),firstName=str_(r[7]),phone=str_(r[2]);
  require_(pilotNameValid_(name)&&pilotNameValid_(firstName,80)&&name.split(/\s+/).includes(firstName.split(/\s+/)[0])&&/^\+?[1-9]\d{7,14}$/.test(phone)&&str_(r[8]).toLowerCase()==='да'&&str_(r[9]).toLowerCase()==='да','Invalid pilot profile or authorization');
- return {firstName,fullName:name,phone:'+'+phone.replace(/^\+/,''),eligible:true};
+ const lastVisitDay=r.length>=11?str_(r[10]):undefined;require_(lastVisitDay===undefined||lastVisitDay===''||followDay_(lastVisitDay),'Invalid seed visit day');
+ return {firstName,fullName:name,phone:'+'+phone.replace(/^\+/,''),eligible:true,...(lastVisitDay===undefined?{}:{lastVisitDay})};
 }
 
 function initial_(settings,contacts,scripts) {
@@ -917,8 +936,13 @@ function loadCRM_(cfg){
   });
   const clients=book.getSheetByName('Клиенты'),pilot=cfg.mode==='PILOT';
   require_(settings.mode===(cfg.mode||'DEMO'),'Mode mismatch');
-  if(pilot)require_(clients&&clients.getRange(1,1,1,10).getValues()[0].join('|')===PILOT_CLIENT_HEADER_.join('|'),'Invalid pilot client header');
-  const state=initial_(settings,rows_(clients,pilot?10:7),rows_(book.getSheetByName('Скрипты'),3));
+  let clientWidth=7;
+  if(pilot){
+    require_(clients,'Missing pilot clients');const header=clients.getRange(1,1,1,11).getValues()[0];
+    require_(header.slice(0,10).join('|')===PILOT_CLIENT_HEADER_.join('|')&&(header[10]===''||header[10]==='last_visit_day'),'Invalid pilot client header');
+    clientWidth=header[10]==='last_visit_day'?11:10;
+  }
+  const state=initial_(settings,rows_(clients,clientWidth),rows_(book.getSheetByName('Скрипты'),3));
   const history=book.getSheetByName('История');
   require_(history&&history.getRange(1,1,1,8).getValues()[0].join('|')===HISTORY_HEADER.join('|'),'Invalid journal header');
   rows_(history,8).forEach(r=>{
@@ -1186,7 +1210,7 @@ function list_(s,a,q,dialog,now,offset,filter='all'){
     (!dialog||c.owner===a&&['claimed','ready','waiting','queued'].includes(c.status))&&
     (filter==='all'||(filter==='due'?c.status==='waiting'&&c.due&&c.due<=now:stage_(s,c)===filter))&&matches_(c,q));
   all.sort((a,b)=>STAGES[stage_(s,a)].rank-STAGES[stage_(s,b)].rank||
-    (a.due&&a.due<=now?0:1)-(b.due&&b.due<=now?0:1)||a.fullName.localeCompare(b.fullName)||a.id.localeCompare(b.id));
+    (a.due&&a.due<=now?0:1)-(b.due&&b.due<=now?0:1)||visitCompare_(a,b)||a.fullName.localeCompare(b.fullName)||a.id.localeCompare(b.id));
   const rows=all.slice(offset,offset+8).map(c=>[btn_(c.fullName+' · '+(c.owner&&c.owner!==a?'Другой сотрудник':displayStage_(s,c)),'o:'+c.id+':'+c.rev)]);
   const page=n=>q?'q:'+n:dialog?'d:'+n:'f:'+filter+':'+n;
   if(offset>0)rows.push([btn_('Назад',page(Math.max(0,offset-8)))]);
@@ -1450,9 +1474,9 @@ function plan_(s,event,now,staff,admins){
       (c.status==='waiting'&&c.due&&c.due<=now);
     const rank=c=>c.status==='claimed'?0:c.status==='ready'?1:c.phase!=='first'?2:3;
     const chosen=mine.filter(c=>touched.has(c.id)||eligible(c))
-      .sort((x,y)=>(touched.has(y.id)?1:0)-(touched.has(x.id)?1:0)||rank(x)-rank(y)||x.id.localeCompare(y.id))
+      .sort((x,y)=>(touched.has(y.id)?1:0)-(touched.has(x.id)?1:0)||rank(x)-rank(y)||visitCompare_(x,y)||x.id.localeCompare(y.id))
       .slice(0,q);
-    if(!s.cfg.paused)Object.values(s.contacts).filter(c=>c.status==='new').slice(0,q-chosen.length).forEach(c=>{
+    if(!s.cfg.paused)freeContacts_(s).slice(0,q-chosen.length).forEach(c=>{
       patch(c,{owner:a,status:'queued',version:s.cfg.version,due:''});chosen.push(c);
     });
     const campaign=analyticsCampaign_(s,s.cfg.version);
@@ -1483,7 +1507,7 @@ function plan_(s,event,now,staff,admins){
     if(urgent.length){extendPlan(urgent[0]);return claim(urgent[0]);}
     if(candidates.length)return claim(candidates[0]);
     if(t.size<plan.quota&&!s.cfg.paused){
-      const free=Object.values(s.contacts).find(c=>c.status==='new');
+      const free=freeContacts_(s)[0];
       if(free){extendPlan(free);return claim(free);}
     }
     return mission_(s,a,d,t.size>=plan.quota?'На сегодня достаточно. Даже заботе нужен отдых.':
@@ -1658,7 +1682,7 @@ function plan_(s,event,now,staff,admins){
     else if(w.action==='extra'){
       const p=roster_(s,a,d),t=touched_(s,a,d);
       if(!p||t.size<p.quota||s.cfg.paused||!creditPlan_(s,a,d))code='REQUEST';
-      else{const free=Object.values(s.contacts).filter(c=>c.status==='new'&&!c.owner).slice(0,w.count);
+      else{const free=freeContacts_(s).slice(0,w.count);
         if(!free.length)code='REQUEST';else{clear();for(const c of free){patch(c,{owner:a,status:'queued',version:s.cfg.version,due:''});extendPlan(c);}r=dayList_(s,a,d);}}
     }
     else if(['optout','invalid'].includes(w.action)){
@@ -1994,28 +2018,33 @@ function inspectClientImport(){
 }
 
 // Editor-only. No doGet or public RPC. Prepare a NEW private workbook, never overwrite a journal.
-function pilotSource_(rows){
+function pilotSource_(rows,options={}){
  require_(Array.isArray(rows)&&rows.length>=1,'Missing source');
  const required=['Имя','Фамилия','Отчество','Телефон','Согласен на получение рассылок','Согласен на обработку персональных данных'],header=rows[0].map(str_),ix=required.map(k=>header.indexOf(k));
  require_(ix.every((i,j)=>i>=0&&header.lastIndexOf(required[j])===i),'Invalid source headers');
- const groups=Object.create(null),summary={rows:0,invalid:0,deniedRows:0,duplicates:0,blockedNumbers:0,eligible:0};
+ const ranked=typeof options.visitHeader==='string'&&options.visitHeader.length>0,visitIndex=ranked?header.indexOf(options.visitHeader):-1;
+ if(ranked)require_(followDay_(options.today)&&visitIndex>=0&&header.lastIndexOf(options.visitHeader)===visitIndex&&!required.includes(options.visitHeader),'Invalid last-visit source column');
+ const groups=Object.create(null),summary={rows:0,invalid:0,deniedRows:0,duplicates:0,blockedNumbers:0,eligible:0,...(ranked?{invalidVisitRows:0,unknownVisitEligible:0,knownVisitEligible:0}:{})};
  for(const r of rows.slice(1)){
   if(!r.some(v=>str_(v)))continue;summary.rows++;
   const raw=str_(r[ix[3]]),phone=digits_(raw),first=str_(r[ix[0]]),name=[r[ix[1]],r[ix[0]],r[ix[2]]].map(str_).filter(Boolean).join(' ');
   const allowed=str_(r[ix[4]]).toLowerCase()==='да'&&str_(r[ix[5]]).toLowerCase()==='да';if(!allowed)summary.deniedRows++;
   if(!/^[+\d\s().-]+$/.test(raw)||!/^[1-9]\d{7,14}$/.test(phone)){summary.invalid++;continue;}
-  const ok=allowed&&pilotNameValid_(first,80)&&pilotNameValid_(name)&&[str_(r[ix[1]]),str_(r[ix[2]])].every(v=>!v||pilotNameValid_(v,80));
-  const g=groups[phone];if(g){summary.duplicates++;g.ok=g.ok&&ok&&g.name===name&&g.first===first;}else groups[phone]={ok,name,first,phone};
+  const lastVisitDay=ranked?visitDay_(r[visitIndex],options.today):undefined;if(ranked&&lastVisitDay===null)summary.invalidVisitRows++;
+  const ok=allowed&&lastVisitDay!==null&&pilotNameValid_(first,80)&&pilotNameValid_(name)&&[str_(r[ix[1]]),str_(r[ix[2]])].every(v=>!v||pilotNameValid_(v,80));
+  const g=groups[phone];if(g){summary.duplicates++;g.ok=g.ok&&ok&&g.name===name&&g.first===first;if(ranked&&lastVisitDay&&(lastVisitDay>(g.lastVisitDay||'')))g.lastVisitDay=lastVisitDay;}else groups[phone]={ok,name,first,phone,...(ranked?{lastVisitDay:lastVisitDay||''}:{})};
  }
  const eligible=Object.values(groups).filter(g=>g.ok);summary.eligible=eligible.length;summary.blockedNumbers=Object.keys(groups).length-eligible.length;
- return {summary,eligible};
+ if(ranked){eligible.sort((a,b)=>visitCompare_(a,b)||a.phone.localeCompare(b.phone));summary.knownVisitEligible=eligible.filter(x=>x.lastVisitDay).length;summary.unknownVisitEligible=eligible.length-summary.knownVisitEligible;}
+ return {summary,eligible,ranked};
 }
 function pilotSourceRead_(){
  const p=PropertiesService.getScriptProperties(),source=p.getProperty('CRM_IMPORT_SOURCE_ID'),target=p.getProperty('CRM_PILOT_SHEET_ID'),demo=p.getProperty('CRM_DEMO_SHEET_ID');
  require_(source&&target&&demo&&new Set([source,target,demo]).size===3,'Set distinct source, pilot and demo workbooks');
  const tab=SpreadsheetApp.openById(source).getSheetByName(p.getProperty('CRM_IMPORT_SOURCE_TAB')||'Sheet1');
- require_(tab&&tab.getLastRow()<=20000,'Source unavailable or too large');
- return pilotSource_(tab.getDataRange().getDisplayValues());
+ require_(tab&&tab.getLastRow()<=20000&&tab.getLastColumn()<=100,'Source unavailable or too large');
+ const rows=tab.getDataRange().getDisplayValues(),visitHeader=str_(p.getProperty('CRM_IMPORT_LAST_VISIT_HEADER')),today=day_(new Date().toISOString());
+ const x=pilotSource_(rows,{visitHeader,today});if(x.ranked)x.summary.digest=webDigest_({source,target,tab:tab.getName(),visitHeader,rows});return x;
 }
 function previewCRMPilotImport(){
  const x=pilotSourceRead_();console.log(JSON.stringify(x.summary));return x.summary;
@@ -2040,9 +2069,11 @@ function prepareCRMPilotWorkbook(){
  try{
   require_((p.getProperty('CRM_DATA_MODE')||'DEMO')==='DEMO'&&p.getProperty('CRM_PILOT_ENABLED')!=='yes','Pilot preparation must not run while active');
   require_(p.getProperty('CRM_PILOT_IMPORT_APPROVED')==='yes','Owner must approve authorized source and suppression list');
-  const limit=Number(p.getProperty('CRM_PILOT_IMPORT_LIMIT'));require_(Number.isSafeInteger(limit)&&limit>=1&&limit<=100,'Explicit pilot batch 1..100 required');
+  const limit=Number(p.getProperty('CRM_PILOT_IMPORT_LIMIT'));require_(Number.isSafeInteger(limit)&&limit>=1&&limit<=PILOT_INITIAL_LIMIT_,'Explicit initial batch 1..5000 required');
   const x=pilotSourceRead_(),expected=Number(p.getProperty('CRM_PILOT_EXPECTED_ELIGIBLE'));
   require_(Number.isSafeInteger(expected)&&expected>0&&expected===x.summary.eligible,'Review the latest eligible count first');
+  require_(limit<=100||x.ranked,'Large initial import requires explicitly mapped visit dates');
+  if(x.ranked)require_(x.summary.invalidVisitRows===0&&/^[a-f0-9]{64}$/.test(x.summary.digest)&&p.getProperty('CRM_PILOT_APPROVED_DIGEST')===x.summary.digest,'Correct invalid dates and approve exact preview digest first');
   const cfg=config_();assertTestBot_(cfg);
   const target=p.getProperty('CRM_PILOT_SHEET_ID'),book=SpreadsheetApp.openById(target);
   require_(book.getSheets().every(s=>s.getLastRow()===0),'Target must be a NEW empty private workbook');
@@ -2050,22 +2081,23 @@ function prepareCRMPilotWorkbook(){
   const source=SpreadsheetApp.openById(cfg.sheetId),settings=rows_(source.getSheetByName('Настройки'),3).map(r=>[str_(r[0]),str_(r[0])==='mode'?'PILOT':str_(r[1]),str_(r[2])]);
   require_(settings[0]?.[0]==='mode'&&settings[0]?.[1]==='PILOT','Expected settings ordering');
   const scripts=rows_(source.getSheetByName('Скрипты'),3);
-  const selected=x.eligible.slice(0,limit),clients=selected.map((r,i)=>['pilot-'+String(i+1).padStart(6,'0'),r.name,r.phone,'new','',0,'',r.first,'да','да']);
+  const selected=x.eligible.slice(0,limit),clients=selected.map((r,i)=>['pilot-'+String(i+1).padStart(6,'0'),r.name,r.phone,'new','',0,'',r.first,'да','да',...(x.ranked?[r.lastVisitDay]:[])]);
   require_(clients.length>0,'No eligible contacts');
   // Validate fully before writing. Text-formatted seed cells; no user-controlled formula prefixes.
   const settingMap=Object.fromEntries(settings.map(r=>[r[0],r[1]]));initial_(settingMap,clients,scripts);
   const safe=v=>typeof v!=='string'||!v.startsWith('=');
   require_(settings.flat().every(safe)&&scripts.flat().every(safe),'Unsafe settings or script formula');
-  const write=(name,rows)=>{const sh=book.getSheetByName(name)||book.insertSheet(name);const range=sh.getRange(1,1,rows.length,rows[0].length);range.setNumberFormat('@');range.setValues(rows);};
-  write('Настройки',[['Ключ','Значение','Описание'],...settings]);write('Клиенты',[PILOT_CLIENT_HEADER_,...clients]);
+  const write=(name,rows)=>{const sh=book.getSheetByName(name)||book.insertSheet(name);const extra=rows.length-sh.getMaxRows();if(extra>0)sh.insertRowsAfter(sh.getMaxRows(),extra);const cols=rows[0].length-sh.getMaxColumns();if(cols>0)sh.insertColumnsAfter(sh.getMaxColumns(),cols);const range=sh.getRange(1,1,rows.length,rows[0].length);range.setNumberFormat('@');range.setValues(rows);};
+  write('Настройки',[['Ключ','Значение','Описание'],...settings]);write('Клиенты',[x.ranked?PILOT_CLIENT_HEADER_V2_:PILOT_CLIENT_HEADER_,...clients]);
   write('Скрипты',[['key','version','text'],...scripts]);write('История',[HISTORY_HEADER,...bootstrap.rows]);write(LOG_SHEET,[['Update ID','Время UTC','Тип','Результат']]);
   dynSetupTables_(book,bootstrap.config);
   SpreadsheetApp.flush();
   const checked=loadCRM_({...cfg,sheetId:target,mode:'PILOT'}).state;
   require_(Object.keys(checked.contacts).length===clients.length&&checked.seen.size===bootstrap.rows.length&&Object.keys(checked.interactions).length===0&&JSON.stringify(checked.dynamicConfig||dynConfigSeed_())===JSON.stringify(bootstrap.config),'Pilot readback failed; do not activate');
   const draftCheck=dynReadDraft_(book,bootstrap.config);require_(draftCheck.version===bootstrap.config.version,'Pilot dictionary readback failed');
-  p.deleteProperty('CRM_PILOT_IMPORT_APPROVED');
-  const result={prepared:true,imported:clients.length,eligible:x.summary.eligible,remaining:x.summary.eligible-clients.length,events:checked.seen.size,dynamicConfig:{version:bootstrap.config.version,active:!!checked.dynamicConfig},mode:'PILOT'};
+  require_(clients.every(r=>{const c=checked.contacts[r[0]];return c?.phone==='+'+r[2]&&c.fullName===r[1]&&c.firstName===r[7]&&(!x.ranked||c.lastVisitDay===r[10]);}),'Pilot identity/visit readback failed');
+  p.deleteProperty('CRM_PILOT_IMPORT_APPROVED');p.deleteProperty('CRM_PILOT_APPROVED_DIGEST');
+  const result={prepared:true,imported:clients.length,eligible:x.summary.eligible,remaining:x.summary.eligible-clients.length,...(x.ranked?{ranked:true,knownVisit:clients.filter(r=>r[10]).length,unknownVisit:clients.filter(r=>!r[10]).length}:{}),events:checked.seen.size,dynamicConfig:{version:bootstrap.config.version,active:!!checked.dynamicConfig},mode:'PILOT'};
   console.log(JSON.stringify(result));return result;
  }finally{lock.releaseLock();}
 }
@@ -2382,7 +2414,7 @@ function sessionAuth_(req,now,cfg,sign){
 }
 
 // Shared-core API. Disabled by default. No doGet or public HTML RPC.
-const WEB_PROTOCOL_='crm-demo-v1',CRM_RELEASE_='1.2.0-r7',CRM_BUILD_='1.2.0-r7.3.3';
+const WEB_PROTOCOL_='crm-demo-v1',CRM_RELEASE_='1.2.0-r7',CRM_BUILD_='1.2.0-r7.4.0';
 function webParse_(raw){
  if(typeof raw!=='string'||raw.length>14000)return null;
  let v;try{v=JSON.parse(raw);}catch(_){return null;}
@@ -2443,12 +2475,12 @@ function dayWorkspace_(s,a,now){
   const group=excluded?'excluded':closed?(done?'done':'excluded'):paused?'deferred':c.status==='claimed'?'active':dueNow&&dueDay&&dueDay<d?'overdue':
     dueNow?'today':done?'done':dueDay>d?'deferred':c.status==='waiting'?'waiting':'remaining';
   rows.push({id:c.id,rev:c.rev,name:c.fullName,stage:STAGES[stage_(s,c)].label,status:c.status,
-    group,inPlan,done,canOpen:!excluded,dueDay,goal:task?FU_GOALS_[task.goal]:'',tracked:!!task,paused});
+    group,inPlan,done,canOpen:!excluded,dueDay,goal:task?FU_GOALS_[task.goal]:'',tracked:!!task,paused,...visitInfo_(c,d)});
   summary[group]++;
  }
  const order=['active','overdue','today','remaining','done','waiting','deferred','excluded'];
  rows.sort((x,y)=>order.indexOf(x.group)-order.indexOf(y.group)||
-   (x.dueDay||'9999').localeCompare(y.dueDay||'9999')||x.id.localeCompare(y.id));
+   (x.dueDay||'9999').localeCompare(y.dueDay||'9999')||visitCompare_(x,y)||x.id.localeCompare(y.id));
  // Fixed upper bound for off-plan display; never truncate the assigned plan or contacted rows.
  const priority=rows.filter(r=>r.inPlan||r.done),extra=rows.filter(r=>!r.inPlan&&!r.done);
  const shown=new Set([...priority,...extra.slice(0,100)].map(r=>r.id));
@@ -2483,10 +2515,10 @@ function clientCatalog_(s,a,now,w){
    counts.all++;counts[stage]++;if(isDue)counts.due++;
    if(w.stage!=='all'&&(w.stage==='due'?!isDue:stage!==w.stage))continue;
    rows.push({id:c.id,rev:c.rev,name:c.fullName,stage:STAGES[stage].label,stageKey:stage,status:c.status,
-     scope:own?'mine':'available',dueDay:own?dueDay:'',isDue,paused,
+     scope:own?'mine':'available',dueDay:own?dueDay:'',isDue,paused,...visitInfo_(c,d),
      canOpen:own&&!blocked,canTake:!own&&!paused&&c.status==='new'&&!c.owner});
  }
- rows.sort((x,y)=>Number(y.isDue)-Number(x.isDue)||STAGES[x.stageKey].rank-STAGES[y.stageKey].rank||
+ rows.sort((x,y)=>Number(y.isDue)-Number(x.isDue)||STAGES[x.stageKey].rank-STAGES[y.stageKey].rank||visitCompare_(x,y)||
    x.name.localeCompare(y.name,'ru')||x.id.localeCompare(y.id));
  const pageSize=w.pageSize??CATALOG_PAGE_,generation=d+':'+s.seen.size,reset=pageSize===10&&w.offset>0&&w.generation!==generation;
  const offset=reset?0:Math.min(w.offset,Math.max(0,Math.floor((rows.length-1)/pageSize)*pageSize));
@@ -2528,7 +2560,7 @@ function webSnapshot_(s,a,now,cardId,historyOffset=0){
  if(own){
    const canRecord=['claimed','ready'].includes(own.status),canSend=canRecord&&!(s.cfg.paused&&own.phase==='first');
    const history=cardHistory_(s,own,a,historyOffset),task=s.followups[own.id],due=task?.due||own.due||'';
-   card={id:own.id,rev:own.rev,name:own.fullName,phone:own.phone,stage:STAGES[stage_(s,own)].label,
+   card={id:own.id,rev:own.rev,name:own.fullName,phone:own.phone,stage:STAGES[stage_(s,own)].label,...visitInfo_(own,d),
      status:own.status,phase:own.phase,canContact:['claimed','ready','waiting'].includes(own.status)&&!(s.cfg.paused&&own.phase==='first'),due:own.due,followup:s.followups[own.id]?copy_(s.followups[own.id]):null,canRecord,canSend,canResume:['queued','waiting','ready'].includes(own.status)&&!(s.cfg.paused&&own.phase==='first'),
      script:canSend?templateFor_(s,own).text:'',scriptVersion:own.version,...(!['closed','invalid','optout'].includes(own.status)&&!(s.cfg.paused&&own.phase==='first')?{help:helpProjection_(s,own,task)}:{}),nextDueDay:due?day_(due):'',nextGoal:task?FU_GOALS_[task.goal]:'',lastNote:history.latestNote,lastInteraction:history.last,taskTimeline:taskTimeline_(s,own,a),
      history:history.rows,historyPage:{schema:1,offset:history.offset,pageSize:history.pageSize,total:history.total,hasNext:history.hasNext}};
