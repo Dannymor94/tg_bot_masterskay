@@ -138,10 +138,15 @@ async function main(){
    await page.locator('#choices button').filter({hasText:'Нет ответа'}).click();
    await page.locator('#outcome-pick-tg').click();
    await page.locator('#choices button').filter({hasText:'Разговор состоялся'}).click();
+   ck(await page.locator('#tags-needs').isVisible(),'demand visible after conversation');
+   await page.locator('#tag-list-needs button').filter({hasText:'Йога'}).click();
+   await page.locator('#tag-list-needs-detail button').filter({hasText:'Вечер'}).click();
+   ck(await page.locator('#tag-list-needs button').filter({hasText:'Йога'}).getAttribute('aria-pressed')==='true','explicit direction selected');
    await page.locator('#note').fill('Синтетический тест');
    drop=true;await page.locator('#save').click();await page.locator('#retry').waitFor({state:'visible'});
    const failed=calls.at(-1),rows=journal.length;
    ck(rows===before+1&&failed.session===token,'committed once before lost response');
+   ck(failed.needs?.includes('yoga')&&failed.needs?.includes('evening'),'demand saved in existing command');
    await page.locator('#retry').click();await page.locator('#retry').waitFor({state:'hidden'});
    await page.waitForFunction(()=>document.getElementById('status').textContent.includes('подтверждено'));
    ck(JSON.stringify(calls.at(-1))===JSON.stringify(failed)&&journal.length===rows,'exact replay no duplicate');
