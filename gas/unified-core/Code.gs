@@ -835,7 +835,11 @@ const PILOT_CLIENT_HEADER_V2_=PILOT_CLIENT_HEADER_.concat('last_visit_day');
 const PILOT_INITIAL_LIMIT_=5000;
 function visitDay_(raw,today){
  const v=str_(raw);if(!v)return '';
- const m=/^(\d{2})\.(\d{2})\.(\d{4})$/.exec(v),d=m?m[3]+'-'+m[2]+'-'+m[1]:v;
+ // YCLIENTS displays local calendar timestamps as yyyy-MM-dd HH:mm.
+ // Rank by the calendar day, never by timezone conversion or permissive Date.parse.
+ const m=/^(\d{2})\.(\d{2})\.(\d{4})$/.exec(v),
+  t=/^(\d{4}-\d{2}-\d{2})[ T]([01]\d|2[0-3]):[0-5]\d(?::[0-5]\d)?$/.exec(v),
+  d=m?m[3]+'-'+m[2]+'-'+m[1]:t?t[1]:v;
  return followDay_(d)&&(!today||d<=today)?d:null;
 }
 function visitCompare_(a,b){return (b.lastVisitDay||'').localeCompare(a.lastVisitDay||'');}
