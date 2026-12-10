@@ -618,7 +618,7 @@ function analyticsApply_(s,op){
     const r=op.record,c=r&&s.contacts[r.clientId];
     require_(r&&r.schema===(op.type==='interaction_v2'?2:1)&&typeof r.actionKey==='string'&&r.id==='i:'+r.actionKey&&
       actionKeyValid_(r.actionKey)&&r.actionKey.startsWith(r.actor+':'+r.clientId+':')&&
-      c&&c.owner===r.actor&&!Object.prototype.hasOwnProperty.call(s.interactions,r.id),'Invalid interaction identity');
+      c&&c.eligible!==false&&c.owner===r.actor&&!Object.prototype.hasOwnProperty.call(s.interactions,r.id),'Invalid interaction identity');
     require_(analyticsTime_(r.at)&&r.day===day_(r.at)&&['miniapp','chat'].includes(r.source)&&
       r.verification==='manual'&&AN_CHANNELS_.includes(r.channel)&&AN_ACTIONS_.includes(r.action)&&
       Array.isArray(r.selected)&&new Set(r.selected).size===r.selected.length&&
@@ -740,7 +740,7 @@ function followTaskValid_(s,t,r){
 function followApply_(s,op){
   if(op.type==='followup_v1'){
     const r=op.record,c=r&&s.contacts[r.clientId];
-    require_(r&&r.schema===1&&c&&c.owner===r.actor&&r.contactRev===c.rev&&r.id==='f:'+r.actor+':'+r.clientId+':'+r.contactRev&&
+    require_(r&&r.schema===1&&c&&c.eligible!==false&&c.owner===r.actor&&r.contactRev===c.rev&&r.id==='f:'+r.actor+':'+r.clientId+':'+r.contactRev&&
       !s.followupEvents[r.id]&&analyticsTime_(r.at)&&followEq_(r.before,s.followups[r.clientId]),'Invalid follow-up identity');
     require_(['schedule','reschedule','complete','cancel'].includes(r.disposition)&&
       ['schedule',...AN_ACTIONS_].includes(r.action)&&Array.isArray(r.selected)&&
@@ -2091,7 +2091,7 @@ function pilotExtendPlan_(rows,x,state,limit,today){
  }
  summary.added=count;if(x.catalogOnly)summary.addedCatalogOnly=count;summary.remainingNew=fresh.length-count;
  summary.total=summary.existing+count;
- // A source with no eligible clients is not an authorized import, even for a header-only change.
+ // No valid candidates in the explicitly selected mode means no mutation, even a header-only change.
  summary.ready=candidates.length>0&&summary.invalidVisitRows===0&&summary.blockedExisting===0&&summary.identityConflicts===0&&!(fresh.length&&count===0);
  if(candidates.length===0){summary.headerUpgrade=false;summary.changed=false;return {rows:rows.map(r=>r.slice()),summary};}
  summary.changed=summary.headerUpgrade||summary.datesUpdated>0||count>0;
@@ -2234,7 +2234,7 @@ function prepareCRMPilotWorkbook(){
 function checkCRMLaunch(){
  const cfg=config_();assertTestBot_(cfg);
  const loaded=loadCRM_(cfg),p=PropertiesService.getScriptProperties(),info=telegram_(cfg,'getWebhookInfo');
- const result={release:CRM_BUILD_,apiRelease:CRM_RELEASE_,journal:journalCapacity_(loaded.history.getLastRow()),dynamicConfig:{version:loaded.state.dynamicConfig?.version||1,active:!!loaded.state.dynamicConfig},mode:cfg.mode,contacts:Object.keys(loaded.state.contacts).length,events:loaded.state.seen.size,staff:cfg.staff.length,admins:cfg.admins.length,
+ const result={release:CRM_BUILD_,apiRelease:CRM_RELEASE_,journal:journalCapacity_(loaded.history.getLastRow()),dynamicConfig:{version:loaded.state.dynamicConfig?.version||1,active:!!loaded.state.dynamicConfig},mode:cfg.mode,contacts:Object.keys(loaded.state.contacts).length,catalogOnly:Object.values(loaded.state.contacts).filter(c=>c.eligible===false).length,events:loaded.state.seen.size,staff:cfg.staff.length,admins:cfg.admins.length,
   endpointMatches:p.getProperty('CRM_WEBAPP_URL')===CRM_EXPECTED_API_,webhookMatches:info.url===webhookTarget_(cfg)||info.url===legacyTarget_(cfg),
   pendingUpdates:info.pending_update_count||0,web:p.getProperty('CRM_WEB_DEMO_ENABLED')==='yes',hub:chatCompactEnabled_(),analytics:analyticsEnabled_(),credit:creditEnabled_(),reminders:reminderPolicy_(p).enabled};
  console.log(JSON.stringify(result));return result;
