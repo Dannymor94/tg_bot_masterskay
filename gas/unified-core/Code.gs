@@ -384,7 +384,11 @@ function dynJournalApply_(s,key,actor,payload){
   require_(payload&&Object.keys(payload).length===1&&Array.isArray(payload.ops)&&payload.ops.length===1&&actor==='owner:config','Invalid configuration provenance');
   const op=payload.ops[0];
   require_(op&&Object.keys(op).length===2&&op.type==='dynamic_config_v1'&&key==='d:'+op.config?.version,'Invalid configuration event');
-  s.dynamicConfig=dynReplay_(s.dynamicConfig,op.config);
+  const accepted=dynReplay_(s.dynamicConfig,op.config);
+  if(!s.dynamicVersions)s.dynamicVersions={1:dynConfigSeed_()};
+  require_(!Object.prototype.hasOwnProperty.call(s.dynamicVersions,accepted.version),'Duplicate configuration revision');
+  s.dynamicVersions[accepted.version]=copy_(accepted);
+  s.dynamicConfig=accepted;
 }
 
 function analyticsTags_(selected,reasons,needs,version=2){

@@ -2,7 +2,7 @@
 const fs=require('node:fs'),path=require('node:path');
 const src=fs.readFileSync(path.join(__dirname,'Code.gs'),'utf8');
 function run(src){
- const api=new Function('console',src+'\nreturn {init:initial_,apply:apply_,plan:plan_,parse:webParse_,web:webPlan_,snap:webSnapshot_,auth:webActor_,crm:selfTestCRM,spike:selfTestSpike};')({log:()=>{}});
+ const api=new Function('console',src+'\nreturn {init:initial_,apply:apply_,plan:plan_,parse:webParse_,web:webPlan_,snap:webSnapshot_,auth:webActor_,crm:selfTestCRM,spike:selfTestSpike,configSeed:dynConfigSeed_,configTables:dynConfigTables_,configDraft:dynDraft_};')({log:()=>{}});
  let passed=0;const ck=(x,m)=>{if(!x)throw Error(m);passed++};
  const settings={mode:'DEMO',storage:'event_log_v1',daily_goal:'3',follow_days:'3',campaign:'Test',goal:'Feedback'},contacts=Array.from({length:8},(_,i)=>['demo-'+String(i+1).padStart(2,'0'),'Демо '+(i+1),'','new','',0,'']),scripts=['first','reply','follow','referral','clarify'].map(k=>[k,1,k+' {name}']);
  const init=()=>api.init(settings,contacts,scripts),s=init(),staff=['101','202'],admins=['101'],now='2026-12-09T08:00:00.000Z',rows=[];
@@ -70,6 +70,14 @@ function run(src){
  ck(transport.post({parameters:{key:[props.CRM_WEBHOOK_SECRET]},postData:{type:'application/json',contents:JSON.stringify(update)}})==='OK','legacy webhook');
  ck(transport.load(transport.cfg()).state.seen.has('u:77')&&network>0,'mixed replay via actual loader');
  ck(transport.post({postData:{type:'application/json',contents:JSON.stringify(update)}})==='OK'&&appends===4,'unauthenticated webhook no write');
+ // Configuration events coexist with historical chat/web rows. No draft-sheet reads during replay.
+ const configSeed=api.configSeed(),configTables=api.configTables(configSeed);
+ const newConfig=api.configDraft([...configTables.dictionaries,['need.pilates','direction','Пилатес',5,true]],configTables.menu,configSeed);
+ const configRow=['d:2',now,'owner:config','','dynamic_config',1,JSON.stringify({ops:[{type:'dynamic_config_v1',config:newConfig}]}),'OK'];
+ data['История'].push(configRow);
+ const mixedConfig=transport.load(transport.cfg()).state;
+ ck(mixedConfig.seen.has('d:2')&&mixedConfig.seen.has('u:77')&&mixedConfig.webReceipts['m:101:'+ '3'.repeat(32)]&&mixedConfig.dynamicConfig.version===2&&mixedConfig.dynamicVersions[1].version===1,'mixed chat web config replay');
+ data['История'].push([...configRow]);let badConfig=false;try{transport.load(transport.cfg())}catch(_){badConfig=true;}ck(badConfig,'duplicate config row fails closed');data['История'].pop();
  // CAP-01 capacity transport: real loader and planner, mock spreadsheet; no live data/network.
  data['История'].splice(1);appends=0;props.CRM_WEB_DEMO_ENABLED='yes';props.CRM_ANALYTICS_V1_ENABLED='yes';
  const capStart=call('next',{},'d'.repeat(32));ck(capStart.ok&&appends===1,'capacity fixture starts');

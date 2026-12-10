@@ -20,3 +20,6 @@ Phase 1 functions are deliberately not called by current GAS routes. Do not send
 
 ## Phase 1b — read and replay candidate
 Added formula-aware rectangular draft read (strict header, bounded ranges, no extra columns), plus additive d:<version> journal replay with owner:config provenance and single canonical dynamic_config_v1 snapshot. Old u:/m: rows unchanged. No writer exposed; configuration not yet consumed by planner/UI. Pure tests cover missing sheet, formulas, extra columns, duplicate/foreign/invalid revisions and preservation of accepted state. CFG-02/06 partial; owner setup, atomic apply, real workbook and full replay tests pending. Once new d: events exist, legacy reader cannot replay; gate rollout and rollback before enabling. No GAS install/deploy yet.
+
+## Phase 1c — historical snapshots / mixed loader
+Replay retains all accepted versions (seed revision 1 plus d: revisions) separately from the active snapshot. Added actual loadCRM_ transport-fixture coverage combining existing u:/m: rows, receipts and a configuration row; duplicate config row must fail closed. No activation path or sheet creation yet. The future taxonomy must reference these immutable versions, not the current editable sheet. No publish/deploy.

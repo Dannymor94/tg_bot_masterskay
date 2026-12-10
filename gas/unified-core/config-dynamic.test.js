@@ -43,6 +43,7 @@ function run(src){
  ck(state.dynamicConfig.version===2&&state.dynamicConfig.dictionaries.some(x=>x.id==='need.pilates'),'journal accepted revision');
  api.apply(state,'d:3','owner:config',{ops:[{type:'dynamic_config_v1',config:v3}]});
  ck(state.dynamicConfig.version===3&&state.dynamicConfig.dictionaries.find(x=>x.id==='need.yoga').label==='Хатха-йога','journal replay renamed label');
+ ck(state.dynamicVersions[1].dictionaries.find(x=>x.id==='need.yoga').label==='Йога'&&state.dynamicVersions[2].dictionaries.find(x=>x.id==='need.pilates').label==='Пилатес'&&state.dynamicVersions[2].dictionaries.find(x=>x.id==='need.yoga').label==='Йога','immutable history of revisions');
  ck(denied(()=>api.apply(state,'d:3','owner:config',{ops:[{type:'dynamic_config_v1',config:v3}]})),'duplicate revision rejected');
  ck(denied(()=>api.apply(state,'d:4','tg:101',{ops:[{type:'dynamic_config_v1',config:v4}]})),'non-owner provenance denied');
  ck(denied(()=>api.apply(state,'d:5','owner:config',{ops:[{type:'dynamic_config_v1',config:v4}]})),'key/version mismatch');
