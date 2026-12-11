@@ -898,6 +898,40 @@ function initial_(settings,contacts,scripts) {
 function workGrantValid_(g){
  return !!g&&Object.keys(g).sort().join('|')==='actor|at|basis|channel|evidence|purpose'&&/^[1-9]\d{0,15}$/.test(g.actor)&&analyticsTime_(g.at)&&['wa','tg','max','call'].includes(g.channel)&&['request','consent'].includes(g.basis)&&typeof g.purpose==='string'&&g.purpose.trim()===g.purpose&&g.purpose.length>=8&&g.purpose.length<=120&&typeof g.evidence==='string'&&g.evidence.trim()===g.evidence&&g.evidence.length>=8&&g.evidence.length<=160;
 }
+// DATA-03 stage A: pure evidence lifecycle model. Not wired to live grants or API.
+const PERMISSION_CHANNELS_=Object.freeze(['wa','tg','max','call']);
+function permissionEvidenceValid_(e){
+ return !!e&&Object.keys(e).sort().join('|')==='basis|channels|evidence|expiresDay|purpose|verifiedAt|verifiedBy'&&
+ ['consent','request'].includes(e.basis)&&Array.isArray(e.channels)&&e.channels.length>0&&e.channels.length<=4&&
+ new Set(e.channels).size===e.channels.length&&e.channels.every(c=>PERMISSION_CHANNELS_.includes(c))&&
+ typeof e.verifiedBy==='string'&&/^[1-9]\d{0,15}$/.test(e.verifiedBy)&&analyticsTime_(e.verifiedAt)&&
+ followDay_(e.expiresDay)&&e.expiresDay>=day_(e.verifiedAt)&&
+ typeof e.purpose==='string'&&e.purpose.trim()===e.purpose&&e.purpose.length>=8&&e.purpose.length<=120&&
+ typeof e.evidence==='string'&&e.evidence.trim()===e.evidence&&e.evidence.length>=8&&e.evidence.length<=160;
+}
+function permissionEvidenceTransition_(previous,change,admins){
+ require_(Array.isArray(admins)&&change&&admins.includes(change.actor)&&analyticsTime_(change.at)&&
+ Number.isSafeInteger(change.rev)&&change.rev===(previous?.rev||0)+1&&
+ (!previous||change.at>=previous.at),'Invalid evidence transition');
+ require_(Object.keys(change).sort().join('|')==='actor|at|evidence|rev','Unexpected evidence fields');
+ if(change.evidence===null)return {rev:change.rev,at:change.at,actor:change.actor,evidence:null};
+ require_(permissionEvidenceValid_(change.evidence)&&change.evidence.verifiedBy===change.actor&&
+ change.evidence.verifiedAt===change.at,'Invalid evidence verification');
+ return {rev:change.rev,at:change.at,actor:change.actor,evidence:copy_(change.evidence)};
+}
+function permissionEvidenceCurrent_(c,d,channel,purpose){
+ const e=c?.permissionEvidence?.evidence;
+ return !!c&&!c.testArchived&&!['optout','invalid','closed'].includes(c.status)&&
+ followDay_(d)&&permissionEvidenceValid_(e)&&day_(e.verifiedAt)<=d&&d<=e.expiresDay&&
+ e.channels.includes(channel)&&e.purpose===purpose?e:null;
+}
+function permissionEvidenceGrant_(c,actor,at,channel,purpose){
+ if(!c||c.owner!==actor||!analyticsTime_(at))return null;
+ const e=permissionEvidenceCurrent_(c,day_(at),channel,purpose);
+ if(!e)return null;
+ const g={actor,at,basis:e.basis,channel,purpose:e.purpose,evidence:e.evidence};
+ return workGrantValid_(g)?g:null;
+}
 function currentWorkGrant_(c,d){const g=c?.workGrant;return c?.eligible===false&&!c.testArchived&&!['optout','invalid','closed'].includes(c.status)&&workGrantValid_(g)&&g.actor===c.owner&&day_(g.at)===d?g:null;}
 function apply_(s,op) {
   if(op.type==='contact'){
