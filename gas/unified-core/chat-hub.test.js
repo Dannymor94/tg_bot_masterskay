@@ -31,7 +31,7 @@ function run(src){
  ck(!staffHub.some(k=>['search','startday','report','admin'].includes(k)),'no duplicate full workspace or admin');
  ck(adminHub.includes('admin'),'admin gets management entry');
  const manage=keys(rich('101','admin'));
- ck(['admin:legacy','admin:reminders','admin:diag','web_app'].every(k=>manage.includes(k))&&manage.some(k=>k.startsWith('pause:')),'management and workspace link');ck(rich('101','admin').response.markup.inline_keyboard.flat().some(b=>b.web_app?.url.endsWith('#admin')),'admin deep link');ck(!manage.some(k=>['admin:campaigns','admin:goals','admin:scripts','admin:staff'].includes(k)),'no duplicate config editors');ck(keys(rich('101','admin:legacy')).includes('admin:scripts'),'admin fallback retained');
+ ck(['admin:legacy','admin:reminders','admin:diag','web_app'].every(k=>manage.includes(k))&&manage.some(k=>k.startsWith('pause:')),'management and workspace link');ck(rich('101','admin').response.markup.inline_keyboard.flat().some(b=>b.web_app?.url.endsWith('#admin')),'admin deep link');ck(!manage.some(k=>['admin:campaigns','admin:goals','admin:scripts'].includes(k)),'no duplicate campaign editors');ck(manage.filter(k=>k==='admin:staff').length===1,'approved staff management shortcut');ck(keys(rich('101','admin:legacy')).includes('admin:scripts'),'admin fallback retained');
  ck(!manage.some(k=>['admin:funnel','admin:base','admin:reports'].includes(k)),'detailed reporting only Mini App in default management');
  ck(rich('202','admin').response.text.includes('администратору'),'admin remains gated');
  ck(rich('202','legacy').response.markup.keyboard.flat().length===4,'legacy fallback retained');
