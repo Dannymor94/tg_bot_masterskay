@@ -896,13 +896,14 @@ function initial_(settings,contacts,scripts) {
 function workGrantValid_(g){
  return !!g&&Object.keys(g).sort().join('|')==='actor|at|basis|channel|evidence|purpose'&&/^[1-9]\d{0,15}$/.test(g.actor)&&analyticsTime_(g.at)&&['wa','tg','max','call'].includes(g.channel)&&['request','consent'].includes(g.basis)&&typeof g.purpose==='string'&&g.purpose.trim()===g.purpose&&g.purpose.length>=8&&g.purpose.length<=120&&typeof g.evidence==='string'&&g.evidence.trim()===g.evidence&&g.evidence.length>=8&&g.evidence.length<=160;
 }
-function currentWorkGrant_(c,d){const g=c?.workGrant;return c?.eligible===false&&!c.testArchived&&!['optout','invalid','closed'].includes(c.status)&&workGrantValid_(g)&&day_(g.at)===d?g:null;}
+function currentWorkGrant_(c,d){const g=c?.workGrant;return c?.eligible===false&&!c.testArchived&&!['optout','invalid','closed'].includes(c.status)&&workGrantValid_(g)&&g.actor===c.owner&&day_(g.at)===d?g:null;}
 function apply_(s,op) {
   if(op.type==='contact'){
     require_(!!s.contacts[op.id],'Unknown contact');
     require_(op.patch.rev===s.contacts[op.id].rev+1,'Contact revision conflict');
     // Visit date belongs to the immutable seed profile, not historical business patches (including old undo).
     const patch=Object.assign({},op.patch);delete patch.lastVisitDay;delete patch.eligible;delete patch.workGrant;delete patch.testArchived;
+    if(Object.prototype.hasOwnProperty.call(patch,'owner')&&patch.owner!==s.contacts[op.id].owner&&s.contacts[op.id].workGrant)s.contacts[op.id].workGrant=null;
     Object.assign(s.contacts[op.id],patch);
   }else if(op.type==='work_permission_v1'){
     const c=s.contacts[op.id];require_(s.mode==='PILOT'&&c&&c.eligible===false&&!c.testArchived&&c.owner===op.actor&&op.rev===c.rev+1&&!['optout','invalid','closed'].includes(c.status)&&analyticsTime_(op.at)&&(op.grant===null||workGrantValid_(op.grant)&&op.grant.actor===op.actor&&op.grant.at===op.at),'Invalid work permission event');
