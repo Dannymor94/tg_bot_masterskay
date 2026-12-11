@@ -20,7 +20,8 @@ function config_() {
     rawAdmins.split(',').map(s=>s.trim()).filter(Boolean);
   if (admins.some(id=>!staff.includes(id))) throw new Error('Admin must be allowlisted staff.');
   if(mode==='PILOT'&&(!admins.length||staff.length>100||new Set(staff).size!==staff.length||p.getProperty('CRM_WEBAPP_URL')!==CRM_EXPECTED_API_))throw new Error('Pilot staff or endpoint invalid');
-  return { token, username, sheetId, secret, staff, admins, mode };
+  const staffEpochs=Object.fromEntries(staff.map(id=>[id,Number(p.getProperty('CRM_STAFF_EPOCH_'+id)||0)]));
+  return { token, username, sheetId, secret, staff, admins, mode, staffEpochs };
 }
 
 function createSpikeSecret() {
@@ -1321,7 +1322,8 @@ function applyCRMStaffChange(){
    require_(p.getProperty('CRM_WORK_MAINTENANCE')!=='yes','CRM maintenance blocks staff changes');
    const raw=p.getProperty('CRM_STAFF_CHANGE_JSON');require_(raw&&raw.length<=8000,'No staged staff change');
    const cfg=config_(),change=JSON.parse(raw),values=staffChange_(cfg,change);
-   p.setProperties(values,false);
+   const epochs=Object.fromEntries([...new Set([...cfg.staff,...change.staff])].filter(id=>cfg.staff.includes(id)!==change.staff.includes(id)).map(id=>['CRM_STAFF_EPOCH_'+id,String(Math.floor(Date.now()/1000)+1)]));
+   p.setProperties({...values,...epochs},false);
    const next=config_();require_(next.staff.join(',')===values.CRM_STAFF_IDS&&next.admins.join(',')===values.CRM_ADMIN_IDS,'Staff readback mismatch');
    p.deleteProperty('CRM_STAFF_CHANGE_JSON');return {staff:next.staff.length,admins:next.admins.length};
  }finally{lock.releaseLock();}
@@ -2729,11 +2731,12 @@ function sessionIdentity_(raw,now,cfg,sign){
  const f=p.fields,issued=Number(f.auth_date);
  if(!Number.isSafeInteger(issued)||issued>now+30||!miniEqual_(f.hash,sign(p.check)))return null;
  try{const u=JSON.parse(f.user);if(!Number.isSafeInteger(u.id)||u.id<=0||u.is_bot||!cfg.staff.includes(String(u.id)))return null;
- return {actor:String(u.id),issued,hash:f.hash};}catch(_){return null;}
+ const actor=String(u.id),epoch=cfg.staffEpochs?.[actor]||0;if(issued<epoch)return null;
+ return {actor,issued,hash:f.hash};}catch(_){return null;}
 }
 function sessionToken_(i,cfg,sign){
  const expires=i.issued+CRM_SESSION_SECONDS_,head='v1.'+expires;
- return head+'.'+sign(JSON.stringify(['crm-session-v1',head,i.actor,i.hash,cfg.mode,cfg.sheetId,cfg.secret]));
+ return head+'.'+sign(JSON.stringify(['crm-session-v1',head,i.actor,i.hash,cfg.mode,cfg.sheetId,cfg.secret,cfg.staffEpochs?.[i.actor]||0]));
 }
 function sessionAuth_(req,now,cfg,sign){
  const i=sessionIdentity_(req.initData,now,cfg,sign);if(!i)return null;
@@ -3204,7 +3207,7 @@ function staffAccessCommit_(cfg,p,actor,target,action,now,source,key){
  // Identifiers are prefixed to preserve precision and avoid spreadsheet formula injection.
  sheet.appendRow([new Date(now).toISOString(),'tg:'+actor,'tg:'+target,action,source,source+':'+key,'PENDING']);
  SpreadsheetApp.flush();const row=sheet.getLastRow();
- const extras=action==='add'&&name?{['CRM_STAFF_NAME_'+target]:staffDisplayName_(name)}:{};
+ const extras={['CRM_STAFF_EPOCH_'+target]:String(Math.floor(now/1000)+1),...(action==='add'&&name?{['CRM_STAFF_NAME_'+target]:staffDisplayName_(name)}:{})};
  p.setProperties({...values,...extras},false);
  const next=config_();require_(next.staff.includes(target)===(action==='add'),'Staff readback mismatch');
  sheet.getRange(row,7).setValue('APPLIED');SpreadsheetApp.flush();
