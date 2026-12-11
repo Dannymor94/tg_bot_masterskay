@@ -1321,7 +1321,7 @@ function applyCRMStaffChange(){
  try{
    require_(p.getProperty('CRM_WORK_MAINTENANCE')!=='yes','CRM maintenance blocks staff changes');
    const raw=p.getProperty('CRM_STAFF_CHANGE_JSON');require_(raw&&raw.length<=8000,'No staged staff change');
-   const cfg=config_(),change=JSON.parse(raw),values=staffChange_(cfg,change);
+   const cfg=config_();staffAuditRecover_(cfg,p);const change=JSON.parse(raw),values=staffChange_(cfg,change);
    const epochs=Object.fromEntries([...new Set([...cfg.staff,...change.staff])].filter(id=>cfg.staff.includes(id)!==change.staff.includes(id)).map(id=>['CRM_STAFF_EPOCH_'+id,String(Math.floor(Date.now()/1000)+1)]));
    p.setProperties({...values,...epochs},false);
    const next=config_();require_(next.staff.join(',')===values.CRM_STAFF_IDS&&next.admins.join(',')===values.CRM_ADMIN_IDS,'Staff readback mismatch');
@@ -3193,25 +3193,53 @@ function staffWebProjection_(s,cfg,p,now){
 // Caller holds the script lock. Separate durable audit from the client event journal.
 // Preserve legacy property audit; new entries are written to the workbook.
 function staffName_(p,id){return staffDisplayName_(p.getProperty('CRM_STAFF_NAME_'+id)||'')||id;}
+// All callers must hold the existing script lock.
+function staffAuditSheet_(cfg,create){
+ const book=SpreadsheetApp.openById(cfg.sheetId),header=['UTC','Actor','Target','Action','Source','Request','Status'];
+ let sheet=book.getSheetByName('Доступ сотрудников');
+ if(!sheet&&create){sheet=book.insertSheet('Доступ сотрудников');sheet.appendRow(header);sheet.setFrozenRows(1);SpreadsheetApp.flush();}
+ if(sheet)require_(sheet.getRange(1,1,1,header.length).getValues()[0].join('|')===header.join('|'),'Invalid staff audit header');
+ return sheet;
+}
+function staffAuditFind_(sheet,source,key){
+ if(!sheet||sheet.getLastRow()<2)return null;
+ const matches=sheet.getRange(2,6,sheet.getLastRow()-1,1).createTextFinder(source+':'+key).matchEntireCell(true).findAll();
+ require_(matches.length<=1,'Duplicate staff audit request');
+ if(!matches.length)return null;
+ const row=matches[0].getRow();return {row,values:sheet.getRange(row,1,1,7).getValues()[0]};
+}
+function staffAuditRecover_(cfg,p){
+ const raw=p.getProperty('CRM_STAFF_ACCESS_PENDING');if(!raw)return;
+ const t=JSON.parse(raw);
+ require_(t.sheetId===cfg.sheetId&&['add','remove'].includes(t.action)&&/^[1-9]\d{0,15}$/.test(t.target),'Invalid staff recovery');
+ const sheet=staffAuditSheet_(cfg,true);let entry=staffAuditFind_(sheet,t.source,t.key);
+ if(!entry){sheet.appendRow([t.at,'tg:'+t.actor,'tg:'+t.target,t.action,t.source,t.source+':'+t.key,'PENDING']);SpreadsheetApp.flush();entry=staffAuditFind_(sheet,t.source,t.key);}
+ require_(entry&&entry.values[1]==='tg:'+t.actor&&entry.values[2]==='tg:'+t.target&&entry.values[3]===t.action,'Audit identity mismatch');
+ // Never re-grant access on recovery. Compare the durable epoch and membership.
+ const applied=cfg.staff.includes(t.target)===(t.action==='add')&&String(p.getProperty('CRM_STAFF_EPOCH_'+t.target))===t.epoch;
+ const status=applied?'APPLIED':'ABORTED';
+ require_(entry.values[6]==='PENDING'||entry.values[6]===status,'Audit status mismatch');
+ sheet.getRange(entry.row,7).setValue(status);SpreadsheetApp.flush();
+ if(applied&&t.action==='add'){const requests=staffRequests_(p,Date.now());delete requests[t.target];p.setProperty('CRM_STAFF_REQUESTS',JSON.stringify(requests));}
+ p.deleteProperty('CRM_STAFF_ACCESS_PENDING');
+}
 function staffAccessCommit_(cfg,p,actor,target,action,now,source,key){
  require_(cfg.admins.includes(actor)&&!cfg.admins.includes(target)&&['add','remove'].includes(action),'Invalid staff access');
  require_(p.getProperty('CRM_WORK_MAINTENANCE')!=='yes','Maintenance');
+ staffAuditRecover_(cfg,p);cfg=config_();
  const exists=cfg.staff.includes(target);require_(exists!==(action==='add'),'Stale staff access');
  const requests=staffRequests_(p,now),name=requests[target]?.name;
  const staff=action==='add'?[...cfg.staff,target]:cfg.staff.filter(id=>id!==target);
  const values=staffChange_(cfg,{staff,admins:cfg.admins,expectedStaff:cfg.staff,expectedAdmins:cfg.admins});
- const book=SpreadsheetApp.openById(cfg.sheetId),header=['UTC','Actor','Target','Action','Source','Request','Status'];
- let sheet=book.getSheetByName('Доступ сотрудников');
- if(!sheet){sheet=book.insertSheet('Доступ сотрудников');sheet.appendRow(header);sheet.setFrozenRows(1);}
- require_(sheet.getRange(1,1,1,header.length).getValues()[0].join('|')===header.join('|'),'Invalid staff audit header');
- // Identifiers are prefixed to preserve precision and avoid spreadsheet formula injection.
- sheet.appendRow([new Date(now).toISOString(),'tg:'+actor,'tg:'+target,action,source,source+':'+key,'PENDING']);
- SpreadsheetApp.flush();const row=sheet.getLastRow();
- const extras={['CRM_STAFF_EPOCH_'+target]:String(Math.floor(now/1000)+1),...(action==='add'&&name?{['CRM_STAFF_NAME_'+target]:staffDisplayName_(name)}:{})};
+ const sheet=staffAuditSheet_(cfg,true);require_(!staffAuditFind_(sheet,source,key),'Duplicate staff request');
+ const epoch=String(Math.max(Math.floor(now/1000)+1,Number(p.getProperty('CRM_STAFF_EPOCH_'+target)||0)+1));
+ const t={sheetId:cfg.sheetId,actor,target,action,source,key,epoch,at:new Date(now).toISOString()};
+ p.setProperty('CRM_STAFF_ACCESS_PENDING',JSON.stringify(t));
+ sheet.appendRow([t.at,'tg:'+actor,'tg:'+target,action,source,source+':'+key,'PENDING']);SpreadsheetApp.flush();
+ const extras={['CRM_STAFF_EPOCH_'+target]:epoch,...(action==='add'&&name?{['CRM_STAFF_NAME_'+target]:staffDisplayName_(name)}:{})};
  p.setProperties({...values,...extras},false);
  const next=config_();require_(next.staff.includes(target)===(action==='add'),'Staff readback mismatch');
- sheet.getRange(row,7).setValue('APPLIED');SpreadsheetApp.flush();
- if(action==='add'){delete requests[target];p.setProperty('CRM_STAFF_REQUESTS',JSON.stringify(requests));}
+ staffAuditRecover_(next,p);
  return next;
 }
 function staffWebAccess_(cfg,p,actor,target,operation,now,requestId){
@@ -3221,7 +3249,21 @@ function staffWebAccess_(cfg,p,actor,target,operation,now,requestId){
 function staffWeb_(loaded,cfg,p,a,req,maintenance){
  if(!cfg.admins.includes(a))return {ok:false,code:'FORBIDDEN'};
  const w=req.command,now=Date.now(),s=loaded.state;
+ staffAuditRecover_(cfg,p);cfg=config_();
  let projection=staffWebProjection_(s,cfg,p,now);
+ if(w.action==='staff_access'){
+   const prior=staffAuditFind_(staffAuditSheet_(cfg,false),'web',req.requestId);
+   if(prior){
+     const v=prior.values;
+     if(v[1]!=='tg:'+a||v[2]!=='tg:'+w.target||v[3]!==w.operation)return {ok:false,code:'CONFLICT'};
+     if(v[6]==='APPLIED')return {ok:true,replayed:true,staffManagement:projection};
+     return {ok:false,code:'STALE'};
+   }
+ }
+ if(w.action==='staff_transfer'){
+   const prior=s.webReceipts['m:'+a+':'+req.requestId];
+   if(prior)return prior.action==='staff_transfer'&&prior.digest===webDigest_(w)?{ok:true,replayed:true,staffManagement:projection}:{ok:false,code:'CONFLICT'};
+ }
  if(w.action==='staff_view')return {ok:true,staffManagement:projection};
  if(maintenance)return {ok:false,code:'DISABLED',maintenance:true};
  if(w.expected!==projection.expected)return {ok:false,code:'STALE'};
