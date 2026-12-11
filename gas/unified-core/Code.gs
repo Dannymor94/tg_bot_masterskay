@@ -2043,7 +2043,7 @@ function staffRequest_(event,cfg){
   const requests=staffRequests_(p,Date.now());
   if(requests[event.actor])return 'Заявка уже ожидает подтверждения.';
   if(Object.keys(requests).length>=25)return 'Очередь заявок заполнена. Обратитесь к администратору.';
-  requests[event.actor]={name:staffDisplayName_(event.displayName)||'Сотрудник',expires:Date.now()+86400000};
+  requests[event.actor]={name:staffDisplayName_(event.displayName)||'',username:staffUsername_(event.profile?.username),expires:Date.now()+86400000};
   const raw=JSON.stringify(requests);require_(raw.length<=8000,'Request capacity');p.setProperty('CRM_STAFF_REQUESTS',raw);
   return 'Заявка отправлена. Попросите администратора подтвердить её в разделе «Сотрудники».';
  }finally{lock.releaseLock();}
@@ -2068,7 +2068,7 @@ function staffAdminCommand_(event,cfg){
    const props=PropertiesService.getScriptProperties(),requests=staffRequests_(props,Date.now());
    if(input==='staff:requests'){
     const pending=Object.entries(requests).filter(([id])=>!current.staff.includes(id));
-    const rows=pending.map(([id,r])=>[btn_('Подключить · '+r.name+' · '+id,'staff:prepare:add:'+id)]);
+    const rows=pending.map(([id,r])=>[btn_('Подключить · '+staffProfileLabel_(r.name,r.username,id),'staff:prepare:add:'+id)]);
     rows.push([btn_('Назад','admin:staff')]);
     telegram_(current,'answerCallbackQuery',{callback_query_id:event.callback});
     telegram_(current,'sendMessage',{chat_id:event.chat,text:pending.length?'Заявки: '+pending.length+'. Проверьте личность сотрудника перед подтверждением.':'Нет активных заявок.',reply_markup:{inline_keyboard:rows},protect_content:true});return true;
@@ -2140,7 +2140,7 @@ function doPost(e){
   let u;try{u=JSON.parse(e.postData.contents);}catch(_){return ack_();}
   const candidate=u?.callback_query?.from||u?.message?.from;
   const onboarding=Number.isSafeInteger(candidate?.id)&&candidate.id>0?parseCRM_(u,[String(candidate.id)]):null;
-  if(onboarding)onboarding.displayName=[candidate.first_name,candidate.last_name].filter(x=>typeof x==='string').join(' ');
+  if(onboarding){onboarding.profile=staffProfile_(candidate);onboarding.displayName=onboarding.profile.name;try{staffRememberChatProfile_(onboarding,cfg);}catch(_){/* Profile metadata must not block CRM. */}}
   if(onboarding)try{if(staffAdminCommand_(onboarding,cfg))return ack_();}catch(_){return ack_();}
   const event=parseCRM_(u,cfg.staff);if(!event)return ack_();
   event.compact=chatCompactEnabled_();event.analyticsEnabled=analyticsEnabled_();event.creditEnabled=creditEnabled_();event.reminderPolicy=reminderPolicy_(PropertiesService.getScriptProperties());
@@ -2732,7 +2732,7 @@ function sessionIdentity_(raw,now,cfg,sign){
  if(!Number.isSafeInteger(issued)||issued>now+30||!miniEqual_(f.hash,sign(p.check)))return null;
  try{const u=JSON.parse(f.user);if(!Number.isSafeInteger(u.id)||u.id<=0||u.is_bot||!cfg.staff.includes(String(u.id)))return null;
  const actor=String(u.id),epoch=cfg.staffEpochs?.[actor]||0;if(issued<epoch)return null;
- return {actor,issued,hash:f.hash};}catch(_){return null;}
+ return {actor,issued,hash:f.hash,profile:staffProfile_(u)};}catch(_){return null;}
 }
 function sessionToken_(i,cfg,sign){
  const expires=i.issued+CRM_SESSION_SECONDS_,head='v1.'+expires;
@@ -2744,7 +2744,7 @@ function sessionAuth_(req,now,cfg,sign){
  const expected=sessionToken_(i,cfg,sign);
  if(req.session&&(!miniEqual_(req.session,expected)||now>=expires))return null;
  if(!fresh&&!req.session)return null;
- return {actor:i.actor,session:expected,expires};
+ return {actor:i.actor,session:expected,expires,profile:i.profile};
 }
 
 // Shared-core API. Disabled by default. No doGet or public HTML RPC.
@@ -3184,7 +3184,7 @@ function maintenanceProjection_(result,maintenance){
 function staffWebProjection_(s,cfg,p,now){
  const requests=staffRequests_(p,now),active=new Set(cfg.staff),orphans=Object.create(null);
  for(const c of Object.values(s.contacts))if(c.owner&&!active.has(c.owner)&&!c.testArchived&&!['closed','invalid','optout'].includes(c.status))orphans[c.owner]=(orphans[c.owner]||0)+1;
- const pending=Object.entries(requests).filter(([id])=>!active.has(id)).map(([id,r])=>({id,name:staffDisplayName_(r.name)||'Сотрудник',expires:r.expires}));
+ const pending=Object.entries(requests).filter(([id])=>!active.has(id)).map(([id,r])=>({id,name:staffProfileLabel_(r.name,r.username,id),expires:r.expires}));
  const staff=cfg.staff.map(id=>({id,name:staffName_(p,id),admin:cfg.admins.includes(id)}));
  const orphaned=Object.entries(orphans).map(([id,count])=>({id,name:staffName_(p,id),count}));
  const expected=webDigest_({staff,pending,orphaned});
@@ -3192,7 +3192,26 @@ function staffWebProjection_(s,cfg,p,now){
 }
 // Caller holds the script lock. Separate durable audit from the client event journal.
 // Preserve legacy property audit; new entries are written to the workbook.
-function staffName_(p,id){return staffDisplayName_(p.getProperty('CRM_STAFF_NAME_'+id)||'')||id;}
+function staffUsername_(v){return typeof v==='string'&&/^[A-Za-z0-9_]{1,32}$/.test(v)?v:'';}
+function staffProfile_(u){return {name:staffDisplayName_([u?.first_name,u?.last_name].filter(x=>typeof x==='string').join(' ')),username:staffUsername_(u?.username)};}
+function staffProfileLabel_(name,username,id){const n=staffDisplayName_(name||''),u=staffUsername_(username);return n+(n&&u?' · ':'')+(u?'@'+u:'')||id;}
+function staffName_(p,id){return staffProfileLabel_(p.getProperty('CRM_STAFF_NAME_'+id),p.getProperty('CRM_STAFF_USERNAME_'+id),id);}
+// Caller holds the script lock and has verified Telegram identity.
+function staffRememberProfile_(cfg,p,id,profile){
+ if(!cfg.staff.includes(id)||p.getProperty('CRM_WORK_MAINTENANCE')==='yes'||!profile)return false;
+ const name=staffDisplayName_(profile.name||''),username=staffUsername_(profile.username);
+ if(!name&&!username)return false;
+ const nk='CRM_STAFF_NAME_'+id,uk='CRM_STAFF_USERNAME_'+id,updates={};
+ if(name!==(p.getProperty(nk)||''))updates[nk]=name;
+ if(username!==(p.getProperty(uk)||''))updates[uk]=username;
+ if(Object.keys(updates).length)p.setProperties(updates,false);
+ return true;
+}
+function staffRememberChatProfile_(event,cfg){
+ if(!cfg.staff.includes(event.actor)||!event.profile)return;
+ const lock=LockService.getScriptLock();if(!lock.tryLock(500))return;
+ try{staffRememberProfile_(config_(),PropertiesService.getScriptProperties(),event.actor,event.profile);}finally{lock.releaseLock();}
+}
 // All callers must hold the existing script lock.
 function staffAuditSheet_(cfg,create){
  const book=SpreadsheetApp.openById(cfg.sheetId),header=['UTC','Actor','Target','Action','Source','Request','Status'];
@@ -3228,7 +3247,7 @@ function staffAccessCommit_(cfg,p,actor,target,action,now,source,key){
  require_(p.getProperty('CRM_WORK_MAINTENANCE')!=='yes','Maintenance');
  staffAuditRecover_(cfg,p);cfg=config_();
  const exists=cfg.staff.includes(target);require_(exists!==(action==='add'),'Stale staff access');
- const requests=staffRequests_(p,now),name=requests[target]?.name;
+ const requests=staffRequests_(p,now),profile=requests[target];
  const staff=action==='add'?[...cfg.staff,target]:cfg.staff.filter(id=>id!==target);
  const values=staffChange_(cfg,{staff,admins:cfg.admins,expectedStaff:cfg.staff,expectedAdmins:cfg.admins});
  const sheet=staffAuditSheet_(cfg,true);require_(!staffAuditFind_(sheet,source,key),'Duplicate staff request');
@@ -3236,7 +3255,7 @@ function staffAccessCommit_(cfg,p,actor,target,action,now,source,key){
  const t={sheetId:cfg.sheetId,actor,target,action,source,key,epoch,at:new Date(now).toISOString()};
  p.setProperty('CRM_STAFF_ACCESS_PENDING',JSON.stringify(t));
  sheet.appendRow([t.at,'tg:'+actor,'tg:'+target,action,source,source+':'+key,'PENDING']);SpreadsheetApp.flush();
- const extras={['CRM_STAFF_EPOCH_'+target]:epoch,...(action==='add'&&name?{['CRM_STAFF_NAME_'+target]:staffDisplayName_(name)}:{})};
+ const extras={['CRM_STAFF_EPOCH_'+target]:epoch,...(action==='add'&&profile?{['CRM_STAFF_NAME_'+target]:staffDisplayName_(profile.name||''),['CRM_STAFF_USERNAME_'+target]:staffUsername_(profile.username)}:{})};
  p.setProperties({...values,...extras},false);
  const next=config_();require_(next.staff.includes(target)===(action==='add'),'Staff readback mismatch');
  staffAuditRecover_(next,p);
@@ -3301,6 +3320,7 @@ function webCRM_(e,cfg){
    if(PropertiesService.getScriptProperties().getProperty('CRM_WEB_DEMO_ENABLED')!=='yes')return reply({ok:false,code:'DISABLED'});
    if(cfg.mode==='PILOT'&&req.release!==CRM_RELEASE_)return reply({ok:false,code:'VERSION'});
    const props=PropertiesService.getScriptProperties(),maintenance=cfg.mode==='PILOT'&&props.getProperty('CRM_WORK_MAINTENANCE')==='yes';
+   try{staffRememberProfile_(cfg,props,a,auth.profile);}catch(_){/* Metadata must not block CRM. */}
    const gate=workTransportGate_(cfg,req,props);if(gate&&gate!=='DISABLED')return reply({ok:false,code:gate});
    const loaded=loadCRM_(cfg);
    if(['staff_view','staff_access','staff_transfer'].includes(req.command.action)){
