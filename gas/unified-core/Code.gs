@@ -2334,6 +2334,86 @@ function pilotExtendStateCheck_(before,after,rows){
  const rest=s=>{const x=Object.assign({},s,{seen:[...s.seen]});delete x.contacts;return x;};
  require_(JSON.stringify(rest(before))===JSON.stringify(rest(after)),'Existing journal projection changed');
 }
+// DATA-02: editor-only permission reconciliation, read-only by construction.
+// Neither a phone match nor a positive source flag is authorization.
+function permissionPhone_(v){
+ const raw=String(v??'').trim();if(!/^[+\d\s().-]+$/.test(raw))return '';
+ let n=raw.replace(/\D/g,'');if(n.length===11&&n[0]==='8'&&!raw.startsWith('+'))n='7'+n.slice(1);
+ return /^[1-9]\d{7,14}$/.test(n)?n:'';
+}
+function permissionIdentity_(v){return String(v??'').normalize('NFC').trim().toLowerCase().replace(/\s+/g,' ');}
+function permissionFlag_(v){const x=permissionIdentity_(v);return ['да','true','yes'].includes(x)?'positive':['нет','false','no'].includes(x)?'negative':'unknown';}
+function permissionSource_(rows,kind){
+ require_(Array.isArray(rows)&&rows.length>=1&&['export','tracker'].includes(kind),'Invalid permission source');
+ const header=rows[0].map(v=>String(v??'').trim());
+ const col=k=>{const i=header.indexOf(k);require_(i>=0&&header.lastIndexOf(k)===i,'Missing/duplicate permission column');return i;};
+ const phone=col('Телефон'),first=col('Имя'),last=col('Фамилия'),middle=col(kind==='export'?'Отчество':'Отчевство');
+ const contact=col(kind==='export'?'Согласен на получение рассылок':'Согласие на рассылку');
+ const personal=kind==='export'?col('Согласен на обработку персональных данных'):-1;
+ const date=kind==='tracker'?col('Дата согласия'):-1,method=kind==='tracker'?col('Как получено'):-1;
+ const groups=new Map(),stats={rows:0,invalidPhone:0,duplicates:0,positive:0,negative:0,unknown:0,withEvidenceFields:0};
+ for(const row of rows.slice(1)){
+  if(!row.some(v=>String(v??'').trim()))continue;stats.rows++;
+  const n=permissionPhone_(row[phone]);if(!n){stats.invalidPhone++;continue;}
+  const entry={kind,identity:permissionIdentity_([row[last],row[first],row[middle]].map(v=>String(v??'').trim()).filter(Boolean).join(' ')),contact:permissionFlag_(row[contact]),personal:personal<0?'unknown':permissionFlag_(row[personal]),date:date<0?'':String(row[date]??'').trim(),method:method<0?'':String(row[method]??'').trim()};
+  stats[entry.contact]++;if(entry.date&&entry.method)stats.withEvidenceFields++;
+  if(groups.has(n))stats.duplicates++;else groups.set(n,[]);groups.get(n).push(entry);
+ }
+ return {groups,stats};
+}
+function permissionPreview_(seed,sources){
+ require_(Array.isArray(seed)&&seed.length>0&&Array.isArray(sources)&&sources.length>0,'Missing reconciliation inputs');
+ const header=seed[0].map(v=>String(v??'').trim());
+ const col=k=>{const i=header.indexOf(k);require_(i>=0&&header.lastIndexOf(k)===i,'Invalid CRM seed header');return i;};
+ const id=col('id'),phone=col('phone'),name=col('name'),contact=col('contact_allowed'),personal=col('personal_data_allowed');
+ const groups=new Map(),ids=new Set(),parsed=sources.map(x=>permissionSource_(x.rows,x.kind));
+ const counts={clients:0,invalidPhone:0,duplicatePhone:0,unmatched:0,identityConflict:0,sourceConflict:0,negativeEvidence:0,positiveNeedsReview:0,unknownEvidence:0,seedPositive:0,seedPositiveNeedsReview:0,automaticallyApproved:0};
+ for(const row of seed.slice(1)){
+  if(!row.some(v=>String(v??'').trim()))continue;
+  const key=String(row[id]??'').trim();require_(key&&!ids.has(key),'Invalid CRM identity');ids.add(key);counts.clients++;
+  const n=permissionPhone_(row[phone]),positive=permissionFlag_(row[contact])==='positive'&&permissionFlag_(row[personal])==='positive';
+  if(positive)counts.seedPositive++;
+  if(!n){counts.invalidPhone++;if(positive)counts.seedPositiveNeedsReview++;continue;}
+  if(!groups.has(n))groups.set(n,[]);groups.get(n).push({identity:permissionIdentity_(row[name]),positive});
+ }
+ const matched=parsed.map(()=>new Set());
+ for(const [n,clients] of groups){
+  const found=[];parsed.forEach((source,i)=>{const a=source.groups.get(n);if(a){matched[i].add(n);found.push(...a);}});
+  if(clients.length!==1){counts.duplicatePhone+=clients.length;counts.seedPositiveNeedsReview+=clients.filter(c=>c.positive).length;continue;}
+  const c=clients[0];if(c.positive)counts.seedPositiveNeedsReview++;
+  if(!found.length){counts.unmatched++;continue;}
+  if(!c.identity||found.some(x=>!x.identity||x.identity!==c.identity)){counts.identityConflict++;continue;}
+  const positive=found.some(x=>x.contact==='positive'),negative=found.some(x=>x.contact==='negative'||x.personal==='negative');
+  if(positive&&negative){counts.sourceConflict++;continue;}
+  if(negative){counts.negativeEvidence++;continue;}
+  if(positive){counts.positiveNeedsReview++;continue;}
+  counts.unknownEvidence++;
+ }
+ return {schema:1,readOnly:true,readyToApply:false,counts,sources:parsed.map((x,i)=>({kind:sources[i].kind,...x.stats,uniquePhones:x.groups.size,matchedPhones:matched[i].size,unmatchedPhones:x.groups.size-matched[i].size}))};
+}
+// No apply counterpart. Only aggregate counts/digest are returned or logged.
+function previewCRMPermissionReconciliation(){
+ const lock=LockService.getScriptLock();require_(lock.tryLock(5000),'CRM busy');
+ try{
+  const cfg=config_(),p=PropertiesService.getScriptProperties();require_(cfg.mode==='PILOT','PILOT required');
+  const raw=p.getProperty('CRM_PERMISSION_SOURCES_JSON');require_(raw&&raw.length<=8000,'Set explicit permission sources');
+  const specs=JSON.parse(raw);require_(Array.isArray(specs)&&specs.length>=1&&specs.length<=5,'Invalid source list');
+  const seen=new Set(),sources=specs.map(x=>{
+   require_(x&&Object.keys(x).sort().join(',')==='id,kind,tab'&&typeof x.id==='string'&&typeof x.tab==='string'&&x.tab&&['export','tracker'].includes(x.kind)&&x.id!==cfg.sheetId&&x.id!==p.getProperty('CRM_DEMO_SHEET_ID'),'Invalid permission source mapping');
+   const key=x.id+'\n'+x.tab;require_(!seen.has(key),'Duplicate source mapping');seen.add(key);
+   const sh=SpreadsheetApp.openById(x.id).getSheetByName(x.tab);
+   require_(sh&&sh.getLastRow()>=1&&sh.getLastRow()<=20000&&sh.getLastColumn()<=100,'Permission source unavailable or too large');
+   return {kind:x.kind,rows:sh.getDataRange().getDisplayValues()};
+  });
+  const book=SpreadsheetApp.openById(cfg.sheetId),sh=book.getSheetByName('Клиенты');
+  require_(sh&&sh.getLastRow()>=2&&sh.getLastRow()<=PILOT_INITIAL_LIMIT_+1&&sh.getLastColumn()<=11,'Invalid CRM seed dimensions');
+  const seed=sh.getRange(1,1,sh.getLastRow(),11).getDisplayValues();
+  const result=permissionPreview_(seed,sources);
+  result.digest=webDigest_({type:'permission-preview-v1',target:cfg.sheetId,specs,seed,sources});
+  console.log(JSON.stringify(result));return result;
+ }finally{lock.releaseLock();}
+}
+
 function previewCRMExistingPilotImport(){
  const lock=LockService.getScriptLock();require_(lock.tryLock(5000),'CRM busy');
  try{const p=PropertiesService.getScriptProperties(),cfg=config_();const x=pilotExtendRead_(cfg,p);
