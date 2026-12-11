@@ -25,6 +25,18 @@ function run(src,ui){
  const note=go('note',{contactId:c.id,rev:c.rev,note:'Synthetic note'});ck(note.ok&&note.snapshot.progress.count===0&&note.snapshot.card.lastNote==='Synthetic note','note no credit');c=note.snapshot.card;
  const outcome=go('outcome',{contactId:c.id,rev:c.rev,selected:['talked'],note:'Synthetic dialogue',stay:true,channel:'call'});ck(outcome.ok&&outcome.snapshot.progress.count===1,'manual fact');
  const afterReply=outcome.snapshot.card;const logged=go('sent',{contactId:afterReply.id,rev:afterReply.rev,channel:'wa'});ck(logged.ok&&logged.snapshot.progress.count===1&&!st.contacts[afterReply.id].eligible,'actual manual send fact, no second credit or permission');
+ const employeePlan=go('plan',{},'202');ck(employeePlan.ok&&employeePlan.snapshot.plan.length===10,'employee plan');
+ ck(employeePlan.snapshot.plan.every(r=>!start.snapshot.plan.some(x=>x.id===r.id)),'employee plans disjoint');
+ const employeeCard=go('next',{},'202').snapshot.card;
+ ck(employeeCard.canGrantPermission&&!employeeCard.canArchiveTest,'employee can record basis but not archive');
+ const grantFields={contactId:employeeCard.id,rev:employeeCard.rev,channel:'wa',basis:'request',purpose:'Synthetic requested response',evidence:'Synthetic documented request'};
+ ck(!go('grant_permission',grantFields,'101').ok,'foreign grant rejected');
+ const permitted=go('grant_permission',grantFields,'202');
+ ck(permitted.ok&&permitted.snapshot.card.allowedChannel==='wa'&&permitted.snapshot.card.canContact,'employee verified channel');
+ ck(m.exports.channelPermitted(permitted.snapshot,'wa',Date.parse(now))&&!m.exports.channelPermitted(permitted.snapshot,'tg',Date.parse(now)),'only verified channel');
+ const granted=permitted.snapshot.card;
+ const revoked=go('revoke_permission',{contactId:granted.id,rev:granted.rev},'202');
+ ck(revoked.ok&&!revoked.snapshot.card.canContact,'employee revocation');
  const replay=a.init(settings,rows,scripts);for(const row of journal){const p=JSON.parse(row[6]);a.check(replay,p.ops,row[0],row[2],p.receipt);p.ops.forEach(o=>a.apply(replay,o));replay.seen.add(row[0]);replay.webReceipts[row[0]]=p.receipt;}
  ck(JSON.stringify(replay.contacts)===JSON.stringify(st.contacts)&&JSON.stringify(replay.plans)===JSON.stringify(st.plans),'journal replay');
  ck(Object.values(replay.contacts).every(c=>c.eligible===false),'flags immutable');
