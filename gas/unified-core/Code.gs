@@ -264,6 +264,7 @@ const AN_CHANNELS_=['wa','tg','max','call','other','unknown'];
 function analyticsEnabled_(){return PropertiesService.getScriptProperties().getProperty('CRM_ANALYTICS_V1_ENABLED')==='yes';}
 function analyticsCheckRow_(s,ops,key,actor,receipt){
   followCheckRow_(s,ops,actor,receipt);
+  for(const op of ops.filter(o=>o.type==='permission_evidence_v1'))require_(key.startsWith('m:')&&actor==='tg:'+op.actor&&receipt?.actor===op.actor&&receipt.action===(op.change?.evidence===null?'evidence_revoke':'evidence_verify'),'Evidence provenance mismatch');
   for(const op of ops.filter(o=>o.type==='staff_transfer_v1'))require_(actor==='tg:'+op.actor&&(key.startsWith('u:')&&!receipt||key.startsWith('m:')&&receipt?.actor===op.actor&&receipt.action==='staff_transfer'),'Transfer provenance mismatch');
   for(const op of ops.filter(o=>['work_permission_v1','test_archive_v1'].includes(o.type)))require_(key.startsWith('m:')&&actor==='tg:'+op.actor&&receipt?.actor===op.actor&&receipt.action===(op.type==='test_archive_v1'?'archive_test':op.grant===null?'revoke_permission':'grant_permission'),'Work policy provenance mismatch');
   for(const op of ops.filter(o=>o.type==='reminder_pref'))require_(key.startsWith('u:')&&actor==='tg:'+op.actor,'Reminder preference provenance mismatch');
@@ -919,6 +920,15 @@ function permissionEvidenceTransition_(previous,change,admins){
  change.evidence.verifiedAt===change.at,'Invalid evidence verification');
  return {rev:change.rev,at:change.at,actor:change.actor,evidence:copy_(change.evidence)};
 }
+// Build an event only after the caller has authenticated current administrator membership.
+function permissionEvidenceOp_(s,id,rev,actor,at,evidence,admins){
+ const c=s.contacts[id];
+ require_(s.mode==='PILOT'&&c&&!c.testArchived&&c.rev===rev&&
+ (evidence===null||!['closed','optout','invalid'].includes(c.status)),'Stale evidence target');
+ const change={actor,at,rev:(c.permissionEvidence?.rev||0)+1,evidence};
+ permissionEvidenceTransition_(c.permissionEvidence,change,admins);
+ return {type:'permission_evidence_v1',id,actor,at,rev:rev+1,change};
+}
 function permissionEvidenceCurrent_(c,d,channel,purpose){
  const e=c?.permissionEvidence?.evidence;
  return !!c&&!c.testArchived&&!['optout','invalid','closed'].includes(c.status)&&
@@ -938,7 +948,7 @@ function apply_(s,op) {
     require_(!!s.contacts[op.id],'Unknown contact');
     require_(op.patch.rev===s.contacts[op.id].rev+1,'Contact revision conflict');
     // Visit date belongs to the immutable seed profile, not historical business patches (including old undo).
-    const patch=Object.assign({},op.patch);delete patch.lastVisitDay;delete patch.eligible;delete patch.workGrant;delete patch.testArchived;delete patch.historyOwners;
+    const patch=Object.assign({},op.patch);delete patch.lastVisitDay;delete patch.eligible;delete patch.workGrant;delete patch.testArchived;delete patch.historyOwners;delete patch.permissionEvidence;
     if(Object.prototype.hasOwnProperty.call(patch,'owner')&&patch.owner!==s.contacts[op.id].owner&&s.contacts[op.id].workGrant)s.contacts[op.id].workGrant=null;
     Object.assign(s.contacts[op.id],patch);
   }else if(op.type==='staff_transfer_v1'){
@@ -950,6 +960,15 @@ function apply_(s,op) {
     if(task){require_(task.actor===op.from,'Invalid task owner');const after={...task,actor:op.to,id:'f:'+op.to+':'+c.id+':'+c.rev,revision:task.revision+1};const id='transfer:'+c.id+':'+c.rev;require_(!s.followupEvents[id],'Duplicate task transfer');s.followupEvents[id]={id,clientId:c.id,actor:op.to,at:op.at,disposition:'transfer',before:copy_(task),after:copy_(after)};s.followups[c.id]=after;}
     const old=s.plans[op.from+':'+day_(op.at)];if(old&&!touched_(s,op.from,day_(op.at)).has(c.id))old.ids=old.ids.filter(id=>id!==c.id);
     delete s.undo[op.from];delete s.pending[op.from];
+  }else if(op.type==='permission_evidence_v1'){
+    const c=s.contacts[op.id];
+    require_(s.mode==='PILOT'&&c&&!c.testArchived&&op.rev===c.rev+1&&
+      (op.change?.evidence===null||!['closed','optout','invalid'].includes(c.status))&&
+      op.actor===op.change?.actor&&op.at===op.change?.at,'Invalid evidence event');
+    // Historical replay validates event shape and provenance, not today's admin membership.
+    c.permissionEvidence=permissionEvidenceTransition_(c.permissionEvidence,op.change,[op.actor]);
+    c.workGrant=null;c.rev=op.rev;
+    for(const a of Object.keys(s.undo||{}))if(s.undo[a]?.id===c.id)delete s.undo[a];
   }else if(op.type==='work_permission_v1'){
     const c=s.contacts[op.id];require_(s.mode==='PILOT'&&c&&c.eligible===false&&!c.testArchived&&c.owner===op.actor&&op.rev===c.rev+1&&!['optout','invalid','closed'].includes(c.status)&&analyticsTime_(op.at)&&(op.grant===null||workGrantValid_(op.grant)&&op.grant.actor===op.actor&&op.grant.at===op.at),'Invalid work permission event');
     c.workGrant=op.grant===null?null:copy_(op.grant);c.rev=op.rev;
