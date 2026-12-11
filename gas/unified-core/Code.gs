@@ -2024,31 +2024,64 @@ function staffTransferCommand_(event,cfg){
  }catch(_){}finally{lock.releaseLock();}
  telegram_(cfg,'sendMessage',{chat_id:event.chat,text:result,protect_content:true});return true;
 }
+function staffDisplayName_(v){
+ return typeof v==='string'?v.replace(/[\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]/g,'').trim().slice(0,80):'';
+}
+function staffRequests_(p,now){
+ const stored=JSON.parse(p.getProperty('CRM_STAFF_REQUESTS')||'{}');
+ require_(stored&&typeof stored==='object'&&!Array.isArray(stored),'Invalid requests');
+ return Object.fromEntries(Object.entries(stored).filter(([id,r])=>/^[1-9]\d{0,15}$/.test(id)&&r&&Number.isFinite(r.expires)&&r.expires>now).slice(0,25));
+}
+function staffRequest_(event,cfg){
+ const p=PropertiesService.getScriptProperties(),lock=LockService.getScriptLock();
+ if(!lock.tryLock(5000))return 'CRM занята. Повторите позже.';
+ try{
+  const current=config_();if(current.staff.includes(event.actor))return 'Доступ уже открыт. Нажмите /start.';
+  if(p.getProperty('CRM_WORK_MAINTENANCE')==='yes')return 'CRM на обслуживании. Повторите позже.';
+  const requests=staffRequests_(p,Date.now());
+  if(requests[event.actor])return 'Заявка уже ожидает подтверждения.';
+  if(Object.keys(requests).length>=25)return 'Очередь заявок заполнена. Обратитесь к администратору.';
+  requests[event.actor]={name:staffDisplayName_(event.displayName)||'Сотрудник',expires:Date.now()+86400000};
+  const raw=JSON.stringify(requests);require_(raw.length<=8000,'Request capacity');p.setProperty('CRM_STAFF_REQUESTS',raw);
+  return 'Заявка отправлена. Попросите администратора подтвердить её в разделе «Сотрудники».';
+ }finally{lock.releaseLock();}
+}
 function staffAdminCommand_(event,cfg){
  const input=event.input;
+ if(event.kind==='callback'&&input==='staff:request'){
+  const msg=staffRequest_(event,cfg);telegram_(cfg,'answerCallbackQuery',{callback_query_id:event.callback,text:msg,show_alert:true});return true;
+ }
  if(staffTransferCommand_(event,cfg))return true;
  if(event.kind==='message'&&!cfg.staff.includes(event.actor)){
    if(!/^\/start(?:\s|$)/.test(input))return false;
-   telegram_(cfg,'sendMessage',{chat_id:event.chat,text:'Ваш аккаунт не подключён к CRM. Передайте администратору этот Telegram ID: '+event.actor+'. После подтверждения снова нажмите /start.',protect_content:true});
+   telegram_(cfg,'sendMessage',{chat_id:event.chat,text:'Ваш аккаунт не подключён к CRM. Нажмите «Запросить доступ». После подтверждения снова нажмите /start.',reply_markup:{inline_keyboard:[[btn_('Запросить доступ','staff:request')]]},protect_content:true});
    return true;
  }
- const list=event.kind==='callback'&&(/^(?:admin:staff|staff:list:[0-9]{1,2}|staff:guide)$/.test(input));
+ const list=event.kind==='callback'&&(/^(?:admin:staff|staff:list:[0-9]{1,2}|staff:guide|staff:requests)$/.test(input));
  if(list){
    if(!cfg.admins.includes(event.actor)){
      telegram_(cfg,'answerCallbackQuery',{callback_query_id:event.callback,text:'Недостаточно прав.'});return true;
    }
    const current=config_();if(!current.admins.includes(event.actor))return true;
+   const props=PropertiesService.getScriptProperties(),requests=staffRequests_(props,Date.now());
+   if(input==='staff:requests'){
+    const pending=Object.entries(requests).filter(([id])=>!current.staff.includes(id));
+    const rows=pending.map(([id,r])=>[btn_('Подключить · '+r.name+' · '+id,'staff:prepare:add:'+id)]);
+    rows.push([btn_('Назад','admin:staff')]);
+    telegram_(current,'answerCallbackQuery',{callback_query_id:event.callback});
+    telegram_(current,'sendMessage',{chat_id:event.chat,text:pending.length?'Заявки: '+pending.length+'. Проверьте личность сотрудника перед подтверждением.':'Нет активных заявок.',reply_markup:{inline_keyboard:rows},protect_content:true});return true;
+   }
    const page=Math.min(Math.floor((current.staff.length-1)/10),Number(input.split(':')[2])||0);
    const ids=current.staff.slice(page*10,page*10+10);
    const rows=ids.filter(id=>!current.admins.includes(id)).map(id=>[btn_('Отозвать · '+id,'staff:prepare:remove:'+id)]);
    const nav=[];if(page>0)nav.push(btn_('←','staff:list:'+(page-1)));if((page+1)*10<current.staff.length)nav.push(btn_('→','staff:list:'+(page+1)));
    if(nav.length)rows.push(nav);
-   rows.push([btn_('Добавить сотрудника','staff:guide')],[btn_('Назад','admin')]);
-   const text=input==='staff:guide'?'Попросите сотрудника открыть бота и нажать /start. Он получит свой Telegram ID. Проверьте личность и отправьте /staffadd ID (вместо ID — его номер).': 'Сотрудники: '+current.staff.length+' · Администраторы: '+current.admins.length+'\n'+ids.map(id=>id+' · '+(current.admins.includes(id)?'Администратор':'Сотрудник')).join('\n')+'\nСтраница '+(page+1)+'/'+Math.ceil(current.staff.length/10);
+   rows.push([btn_('Заявки на доступ','staff:requests'),btn_('Добавить сотрудника','staff:guide')],[btn_('Назад','admin')]);
+   const text=input==='staff:guide'?'Попросите сотрудника открыть бота, нажать /start и «Запросить доступ». Затем откройте «Заявки на доступ» и подтвердите знакомого сотрудника.': 'Сотрудники: '+current.staff.length+' · Администраторы: '+current.admins.length+'\n'+ids.map(id=>id+' · '+(current.admins.includes(id)?'Администратор':'Сотрудник')).join('\n')+'\nСтраница '+(page+1)+'/'+Math.ceil(current.staff.length/10);
    telegram_(current,'answerCallbackQuery',{callback_query_id:event.callback});
    telegram_(current,'sendMessage',{chat_id:event.chat,text,reply_markup:{inline_keyboard:rows},protect_content:true});return true;
  }
- const prepare=event.kind==='callback'?/^staff:prepare:(remove):([1-9]\d{0,15})$/.exec(input):null;
+ const prepare=event.kind==='callback'?/^staff:prepare:(add|remove):([1-9]\d{0,15})$/.exec(input):null;
  const match=prepare||(event.kind==='message'?/^\/staff(add|remove) ([1-9]\d{0,15})$/.exec(input):/^staff:(add|remove):([1-9]\d{0,15}):([a-f0-9]{16})$/.exec(input));
  if(!match)return false;
  const action=match[1],target=match[2];
@@ -2061,7 +2094,9 @@ function staffAdminCommand_(event,cfg){
    if(!lock.tryLock(5000)){send('CRM занята. Повторите позже.');return true;}
    try{
      if(!config_().admins.includes(event.actor))return true;
-     p.setProperty('CRM_STAFF_PENDING_'+event.actor,JSON.stringify({action,target,nonce,expires:Date.now()+300000}));
+     const request=prepare&&action==='add'?staffRequests_(p,Date.now())[target]:null;
+     if(prepare&&action==='add'&&!request){send('Заявка устарела.');return true;}
+     p.setProperty('CRM_STAFF_PENDING_'+event.actor,JSON.stringify({action,target,nonce,expires:Date.now()+300000,requestExpires:request?request.expires:null}));
    }finally{lock.releaseLock();}
    send((action==='add'?'Подключить сотрудника ':'Отозвать доступ сотрудника ')+target+'?',{inline_keyboard:[[btn_('Подтвердить','staff:'+action+':'+target+':'+nonce)]]});return true;
  }
@@ -2078,7 +2113,8 @@ function staffAdminCommand_(event,cfg){
      result='Подтверждение устарело. Повторите команду.';
    }else{
    p.deleteProperty(pendingKey);
-   if(p.getProperty('CRM_WORK_MAINTENANCE')==='yes')result='CRM на обслуживании.';
+   if(pending.requestExpires&&staffRequests_(p,Date.now())[target]?.expires!==pending.requestExpires)result='Заявка устарела.';
+   else if(p.getProperty('CRM_WORK_MAINTENANCE')==='yes')result='CRM на обслуживании.';
    else if(cfg.admins.includes(target))result='Администраторов можно менять только через защищённые настройки владельца.';
    else if(!Number.isSafeInteger(Number(target)))result='Некорректный Telegram ID.';
    else {
@@ -2094,6 +2130,7 @@ function staffAdminCommand_(event,cfg){
        const raw=JSON.stringify(audit);require_(raw.length<=8000,'Staff audit capacity');
        p.setProperties({...values,CRM_STAFF_ACCESS_AUDIT:raw},false);
        const next=config_();require_(next.staff.includes(target)===(action==='add'),'Staff readback mismatch');
+       if(action==='add'){const requests=staffRequests_(p,Date.now());delete requests[target];p.setProperty('CRM_STAFF_REQUESTS',JSON.stringify(requests));}
        result=action==='add'?'Сотрудник подключён.':'Доступ отозван. История сохранена; открытые задачи требуют переназначения.';
      }
    }
@@ -2110,6 +2147,7 @@ function doPost(e){
   let u;try{u=JSON.parse(e.postData.contents);}catch(_){return ack_();}
   const candidate=u?.callback_query?.from||u?.message?.from;
   const onboarding=Number.isSafeInteger(candidate?.id)&&candidate.id>0?parseCRM_(u,[String(candidate.id)]):null;
+  if(onboarding)onboarding.displayName=[candidate.first_name,candidate.last_name].filter(x=>typeof x==='string').join(' ');
   if(onboarding)try{if(staffAdminCommand_(onboarding,cfg))return ack_();}catch(_){return ack_();}
   const event=parseCRM_(u,cfg.staff);if(!event)return ack_();
   event.compact=chatCompactEnabled_();event.analyticsEnabled=analyticsEnabled_();event.creditEnabled=creditEnabled_();event.reminderPolicy=reminderPolicy_(PropertiesService.getScriptProperties());
