@@ -2073,11 +2073,11 @@ function staffAdminCommand_(event,cfg){
    }
    const page=Math.min(Math.floor((current.staff.length-1)/10),Number(input.split(':')[2])||0);
    const ids=current.staff.slice(page*10,page*10+10);
-   const rows=ids.filter(id=>!current.admins.includes(id)).map(id=>[btn_('Отозвать · '+id,'staff:prepare:remove:'+id)]);
+   const rows=ids.filter(id=>!current.admins.includes(id)).map(id=>[btn_('Отозвать · '+staffName_(props,id),'staff:prepare:remove:'+id)]);
    const nav=[];if(page>0)nav.push(btn_('←','staff:list:'+(page-1)));if((page+1)*10<current.staff.length)nav.push(btn_('→','staff:list:'+(page+1)));
    if(nav.length)rows.push(nav);
    rows.push([btn_('Заявки на доступ','staff:requests'),btn_('Добавить сотрудника','staff:guide')],[btn_('Назад','admin')]);
-   const text=input==='staff:guide'?'Попросите сотрудника открыть бота, нажать /start и «Запросить доступ». Затем откройте «Заявки на доступ» и подтвердите знакомого сотрудника.': 'Сотрудники: '+current.staff.length+' · Администраторы: '+current.admins.length+'\n'+ids.map(id=>id+' · '+(current.admins.includes(id)?'Администратор':'Сотрудник')).join('\n')+'\nСтраница '+(page+1)+'/'+Math.ceil(current.staff.length/10);
+   const text=input==='staff:guide'?'Попросите сотрудника открыть бота, нажать /start и «Запросить доступ». Затем откройте «Заявки на доступ» и подтвердите знакомого сотрудника.': 'Сотрудники: '+current.staff.length+' · Администраторы: '+current.admins.length+'\n'+ids.map(id=>staffName_(props,id)+' · '+(current.admins.includes(id)?'Администратор':'Сотрудник')).join('\n')+'\nСтраница '+(page+1)+'/'+Math.ceil(current.staff.length/10);
    telegram_(current,'answerCallbackQuery',{callback_query_id:event.callback});
    telegram_(current,'sendMessage',{chat_id:event.chat,text,reply_markup:{inline_keyboard:rows},protect_content:true});return true;
  }
@@ -2121,16 +2121,7 @@ function staffAdminCommand_(event,cfg){
      const exists=cfg.staff.includes(target);
      if((action==='add')===exists)result=exists?'Сотрудник уже подключён.':'Доступ уже отозван.';
      else {
-       const staff=action==='add'?[...cfg.staff,target]:cfg.staff.filter(id=>id!==target);
-       const values=staffChange_(cfg,{staff,admins:cfg.admins,expectedStaff:cfg.staff,expectedAdmins:cfg.admins});
-       // Bounded audit; fail closed rather than silently dropping historical records.
-       const audit=JSON.parse(p.getProperty('CRM_STAFF_ACCESS_AUDIT')||'[]');
-       require_(Array.isArray(audit),'Invalid staff audit');
-       audit.push({actor:event.actor,target,action,at:new Date().toISOString(),update:event.id});
-       const raw=JSON.stringify(audit);require_(raw.length<=8000,'Staff audit capacity');
-       p.setProperties({...values,CRM_STAFF_ACCESS_AUDIT:raw},false);
-       const next=config_();require_(next.staff.includes(target)===(action==='add'),'Staff readback mismatch');
-       if(action==='add'){const requests=staffRequests_(p,Date.now());delete requests[target];p.setProperty('CRM_STAFF_REQUESTS',JSON.stringify(requests));}
+       staffAccessCommit_(cfg,p,event.actor,target,action,Date.now(),'telegram',String(event.id));
        result=action==='add'?'Сотрудник подключён.':'Доступ отозван. История сохранена; открытые задачи требуют переназначения.';
      }
    }
@@ -3191,24 +3182,38 @@ function staffWebProjection_(s,cfg,p,now){
  const requests=staffRequests_(p,now),active=new Set(cfg.staff),orphans=Object.create(null);
  for(const c of Object.values(s.contacts))if(c.owner&&!active.has(c.owner)&&!c.testArchived&&!['closed','invalid','optout'].includes(c.status))orphans[c.owner]=(orphans[c.owner]||0)+1;
  const pending=Object.entries(requests).filter(([id])=>!active.has(id)).map(([id,r])=>({id,name:staffDisplayName_(r.name)||'Сотрудник',expires:r.expires}));
- const staff=cfg.staff.map(id=>({id,admin:cfg.admins.includes(id)}));
- const orphaned=Object.entries(orphans).map(([id,count])=>({id,count}));
+ const staff=cfg.staff.map(id=>({id,name:staffName_(p,id),admin:cfg.admins.includes(id)}));
+ const orphaned=Object.entries(orphans).map(([id,count])=>({id,name:staffName_(p,id),count}));
  const expected=webDigest_({staff,pending,orphaned});
  return {schema:1,staff,pending,orphaned,expected};
 }
-function staffWebAccess_(cfg,p,actor,target,operation,now,requestId){
- require_(cfg.admins.includes(actor)&&!cfg.admins.includes(target),'Invalid staff access');
- const exists=cfg.staff.includes(target),requests=staffRequests_(p,now);
- require_(operation==='add'?!exists&&!!requests[target]:exists,'Stale staff access');
- const staff=operation==='add'?[...cfg.staff,target]:cfg.staff.filter(id=>id!==target);
+// Caller holds the script lock. Separate durable audit from the client event journal.
+// Preserve legacy property audit; new entries are written to the workbook.
+function staffName_(p,id){return staffDisplayName_(p.getProperty('CRM_STAFF_NAME_'+id)||'')||id;}
+function staffAccessCommit_(cfg,p,actor,target,action,now,source,key){
+ require_(cfg.admins.includes(actor)&&!cfg.admins.includes(target)&&['add','remove'].includes(action),'Invalid staff access');
+ require_(p.getProperty('CRM_WORK_MAINTENANCE')!=='yes','Maintenance');
+ const exists=cfg.staff.includes(target);require_(exists!==(action==='add'),'Stale staff access');
+ const requests=staffRequests_(p,now),name=requests[target]?.name;
+ const staff=action==='add'?[...cfg.staff,target]:cfg.staff.filter(id=>id!==target);
  const values=staffChange_(cfg,{staff,admins:cfg.admins,expectedStaff:cfg.staff,expectedAdmins:cfg.admins});
- const audit=JSON.parse(p.getProperty('CRM_STAFF_ACCESS_AUDIT')||'[]');require_(Array.isArray(audit),'Invalid audit');
- audit.push({actor,target,action:operation,at:new Date(now).toISOString(),requestId});
- const raw=JSON.stringify(audit);require_(raw.length<=8000,'Staff audit capacity');
- p.setProperties({...values,CRM_STAFF_ACCESS_AUDIT:raw},false);
- const next=config_();require_(next.staff.includes(target)===(operation==='add'),'Staff readback mismatch');
- if(operation==='add'){delete requests[target];p.setProperty('CRM_STAFF_REQUESTS',JSON.stringify(requests));}
+ const book=SpreadsheetApp.openById(cfg.sheetId),header=['UTC','Actor','Target','Action','Source','Request','Status'];
+ let sheet=book.getSheetByName('Доступ сотрудников');
+ if(!sheet){sheet=book.insertSheet('Доступ сотрудников');sheet.appendRow(header);sheet.setFrozenRows(1);}
+ require_(sheet.getRange(1,1,1,header.length).getValues()[0].join('|')===header.join('|'),'Invalid staff audit header');
+ // Identifiers are prefixed to preserve precision and avoid spreadsheet formula injection.
+ sheet.appendRow([new Date(now).toISOString(),'tg:'+actor,'tg:'+target,action,source,source+':'+key,'PENDING']);
+ SpreadsheetApp.flush();const row=sheet.getLastRow();
+ const extras=action==='add'&&name?{['CRM_STAFF_NAME_'+target]:staffDisplayName_(name)}:{};
+ p.setProperties({...values,...extras},false);
+ const next=config_();require_(next.staff.includes(target)===(action==='add'),'Staff readback mismatch');
+ sheet.getRange(row,7).setValue('APPLIED');SpreadsheetApp.flush();
+ if(action==='add'){delete requests[target];p.setProperty('CRM_STAFF_REQUESTS',JSON.stringify(requests));}
  return next;
+}
+function staffWebAccess_(cfg,p,actor,target,operation,now,requestId){
+ require_(operation!=='add'||!!staffRequests_(p,now)[target],'Missing request');
+ return staffAccessCommit_(cfg,p,actor,target,operation,now,'web',requestId);
 }
 function staffWeb_(loaded,cfg,p,a,req,maintenance){
  if(!cfg.admins.includes(a))return {ok:false,code:'FORBIDDEN'};
