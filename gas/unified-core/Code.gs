@@ -263,6 +263,7 @@ const AN_CHANNELS_=['wa','tg','max','call','other','unknown'];
 function analyticsEnabled_(){return PropertiesService.getScriptProperties().getProperty('CRM_ANALYTICS_V1_ENABLED')==='yes';}
 function analyticsCheckRow_(s,ops,key,actor,receipt){
   followCheckRow_(s,ops,actor,receipt);
+  for(const op of ops.filter(o=>o.type==='staff_transfer_v1'))require_(key.startsWith('u:')&&actor==='tg:'+op.actor&&!receipt,'Transfer provenance mismatch');
   for(const op of ops.filter(o=>['work_permission_v1','test_archive_v1'].includes(o.type)))require_(key.startsWith('m:')&&actor==='tg:'+op.actor&&receipt?.actor===op.actor&&receipt.action===(op.type==='test_archive_v1'?'archive_test':op.grant===null?'revoke_permission':'grant_permission'),'Work policy provenance mismatch');
   for(const op of ops.filter(o=>o.type==='reminder_pref'))require_(key.startsWith('u:')&&actor==='tg:'+op.actor,'Reminder preference provenance mismatch');
   const interactions=ops.filter(o=>['interaction_v1','interaction_v2'].includes(o.type)).map(o=>o.record);
@@ -905,6 +906,15 @@ function apply_(s,op) {
     const patch=Object.assign({},op.patch);delete patch.lastVisitDay;delete patch.eligible;delete patch.workGrant;delete patch.testArchived;
     if(Object.prototype.hasOwnProperty.call(patch,'owner')&&patch.owner!==s.contacts[op.id].owner&&s.contacts[op.id].workGrant)s.contacts[op.id].workGrant=null;
     Object.assign(s.contacts[op.id],patch);
+  }else if(op.type==='staff_transfer_v1'){
+    const c=s.contacts[op.id],valid=id=>typeof id==='string'&&/^[1-9]\d{0,15}$/.test(id)&&Number.isSafeInteger(Number(id));
+    require_(c&&valid(op.actor)&&valid(op.from)&&valid(op.to)&&op.from!==op.to&&c.owner===op.from&&op.rev===c.rev+1&&!c.testArchived&&!['closed','invalid','optout'].includes(c.status)&&analyticsTime_(op.at),'Invalid transfer');
+    const task=s.followups[c.id];
+    c.owner=op.to;c.rev=op.rev;c.workGrant=null;
+    if(c.status==='claimed')c.status=c.phase==='first'?'queued':'ready';
+    if(task){require_(task.actor===op.from,'Invalid task owner');s.followups[c.id]={...task,actor:op.to,id:'f:'+op.to+':'+c.id+':'+c.rev,revision:task.revision+1};}
+    const old=s.plans[op.from+':'+day_(op.at)];if(old&&!touched_(s,op.from,day_(op.at)).has(c.id))old.ids=old.ids.filter(id=>id!==c.id);
+    delete s.undo[op.from];delete s.pending[op.from];
   }else if(op.type==='work_permission_v1'){
     const c=s.contacts[op.id];require_(s.mode==='PILOT'&&c&&c.eligible===false&&!c.testArchived&&c.owner===op.actor&&op.rev===c.rev+1&&!['optout','invalid','closed'].includes(c.status)&&analyticsTime_(op.at)&&(op.grant===null||workGrantValid_(op.grant)&&op.grant.actor===op.actor&&op.grant.at===op.at),'Invalid work permission event');
     c.workGrant=op.grant===null?null:copy_(op.grant);c.rev=op.rev;
@@ -1985,8 +1995,38 @@ function syncScreen_(cfg,event,response,messageId){
   return result.ok;
 }
 // MOB: private-chat enrollment by verified numeric Telegram identity.
+function staffTransferOps_(s,actor,from,to,staff,admins,now){
+ require_(admins.includes(actor)&&staff.includes(to)&&!staff.includes(from)&&from!==to,'Invalid transfer participants');
+ return Object.values(s.contacts).filter(c=>c.owner===from&&!c.testArchived&&!['closed','invalid','optout'].includes(c.status)).slice(0,20).map(c=>({type:'staff_transfer_v1',id:c.id,actor,from,to,rev:c.rev+1,at:now}));
+}
+function staffTransferCommand_(event,cfg){
+ const m=event.kind==='message'?/^\/stafftransfer ([1-9]\d{0,15}) ([1-9]\d{0,15})$/.exec(event.input):null;
+ if(!m)return false;
+ if(!cfg.admins.includes(event.actor))return true;
+ const lock=LockService.getScriptLock();if(!lock.tryLock(5000))return true;
+ let result='Переназначение не подтверждено.';
+ try{
+   cfg=config_();const p=PropertiesService.getScriptProperties();
+   require_(p.getProperty('CRM_WORK_MAINTENANCE')!=='yes','Maintenance');
+   const loaded=loadCRM_(cfg),s=loaded.state,key='u:'+event.id,now=new Date().toISOString();
+   if(s.seen.has(key))result='Операция уже выполнена.';
+   else{
+     const ops=staffTransferOps_(s,event.actor,m[1],m[2],cfg.staff,cfg.admins,now);
+     if(!ops.length)result='Нет открытых задач для переназначения.';
+     else{
+       require_(!journalCapacity_(loaded.history.getLastRow()).full,'Journal full');
+       analyticsCheckRow_(s,ops,key,'tg:'+event.actor,null);ops.forEach(op=>apply_(s,op));
+       const payload=JSON.stringify({ops});require_(payload.length<45000,'Event too large');
+       loaded.history.appendRow([key,now,'tg:'+event.actor,'','staff_transfer',s.cfg.version,payload,'OK']);SpreadsheetApp.flush();
+       result='Переназначено задач: '+ops.length+'. Осталось: '+Object.values(s.contacts).filter(c=>c.owner===m[1]&&!c.testArchived&&!['closed','invalid','optout'].includes(c.status)).length+'.';
+     }
+   }
+ }catch(_){}finally{lock.releaseLock();}
+ telegram_(cfg,'sendMessage',{chat_id:event.chat,text:result,protect_content:true});return true;
+}
 function staffAdminCommand_(event,cfg){
  const input=event.input;
+ if(staffTransferCommand_(event,cfg))return true;
  if(event.kind==='message'&&!cfg.staff.includes(event.actor)){
    if(!/^\/start(?:\s|$)/.test(input))return false;
    telegram_(cfg,'sendMessage',{chat_id:event.chat,text:'Ваш аккаунт не подключён к CRM. Передайте администратору этот Telegram ID: '+event.actor+'. После подтверждения снова нажмите /start.',protect_content:true});
@@ -2810,13 +2850,13 @@ function cardHistory_(s,c,a,offset=0){
  require_(c.owner===a&&!['optout','invalid'].includes(c.status)&&Number.isSafeInteger(offset)&&offset>=0&&offset<=200000&&offset%20===0,'Invalid history scope');
  const rows=[],mapped=new Set(Object.values(s.interactions).map(r=>r.actionKey));
  for(const r of Object.values(s.interactions)){
-   if(r.clientId!==c.id||r.actor!==a)continue;
+   if(r.clientId!==c.id)continue;
    rows.push({day:r.day,at:r.at,label:r.action==='sent'?'Отправка отмечена':r.action==='multi'?r.selected.map(outcomeLabel_).join(' · '):ACTION[r.action]||r.action,
      note:r.note||'',channel:CHANNELS[r.channel]||'Не указан',basis:'explicit',corrected:!!s.interactionVoids[r.id],confirmedContact:r.facts.confirmedContact,version:r.configVersion,
      reasons:(r.reasons||[]).map(k=>dynHistoricalLabel_(s,r,'reason',k,AN_REASONS_)),needs:(r.needs||[]).map(k=>dynHistoricalLabel_(s,r,'need',k,AN_NEEDS_)),key:r.id});
  }
  for(const [i,r] of s.activities.entries()){
-   if(r.id!==c.id||r.actor!==a||mapped.has(r.actionKey))continue;
+   if(r.id!==c.id||mapped.has(r.actionKey))continue;
    rows.push({day:r.day,at:r.at,label:ACTION[r.kind]||r.kind,note:r.note||'',channel:CHANNELS[r.actualChannel]||'Не указан',
      basis:'legacy',corrected:false,confirmedContact:null,version:r.version,reasons:[],needs:[],key:'legacy:'+String(i).padStart(8,'0')});
  }
@@ -2828,7 +2868,7 @@ function cardHistory_(s,c,a,offset=0){
 
 // UX-06: recent task transitions, separate from communication history.
 function taskTimeline_(s,c,a){
- const rows=Object.values(s.followupEvents).filter(r=>r.clientId===c.id&&r.actor===a);
+ const rows=Object.values(s.followupEvents).filter(r=>r.clientId===c.id);
  return rows.slice(-10).reverse().map(r=>({day:day_(r.at),kind:r.disposition,from:r.before?day_(r.before.due):'',to:r.after?day_(r.after.due):'',goal:r.after?FU_GOALS_[r.after.goal]:'',corrected:!!s.followupVoids[r.id]}));
 }
 function webSnapshot_(s,a,now,cardId,historyOffset=0){
@@ -2841,7 +2881,7 @@ function webSnapshot_(s,a,now,cardId,historyOffset=0){
    const history=cardHistory_(s,own,a,historyOffset),task=s.followups[own.id],due=task?.due||own.due||'',grant=currentWorkGrant_(own,d);
    card={id:own.id,rev:own.rev,name:own.fullName,phone:own.phone,stage:STAGES[stage_(s,own)].label,...visitInfo_(own,d),
      status:own.status,phase:own.phase,...(own.eligible===false?{communicationUnverified:true,canRecordSent:canRecord,...(grant?{allowedChannel:grant.channel,permissionPurpose:grant.purpose,permissionDay:d}:{})}:{}),...(own.testArchived?{testArchived:true}:{}),canContact:!own.testArchived&&(own.eligible!==false||!!grant)&&['claimed','ready','waiting'].includes(own.status)&&!(s.cfg.paused&&own.phase==='first'),due:own.due,followup:s.followups[own.id]?copy_(s.followups[own.id]):null,canRecord,canSend,canResume:['queued','waiting','ready'].includes(own.status)&&!(s.cfg.paused&&own.phase==='first'),
-     script:canSend?templateFor_(s,own).text:'',scriptVersion:own.version,...(own.eligible!==false&&!own.testArchived&&!['closed','invalid','optout'].includes(own.status)&&!(s.cfg.paused&&own.phase==='first')?{help:helpProjection_(s,own,task)}:{}),nextDueDay:due?day_(due):'',nextGoal:task?FU_GOALS_[task.goal]:'',lastNote:history.latestNote,lastInteraction:history.last,taskTimeline:taskTimeline_(s,own,a),
+     script:(canSend||grant&&!own.testArchived&&!(s.cfg.paused&&own.phase==='first'))?templateFor_(s,own).text:'',scriptVersion:own.version,...((own.eligible!==false||grant)&&!own.testArchived&&!['closed','invalid','optout'].includes(own.status)&&!(s.cfg.paused&&own.phase==='first')?{help:helpProjection_(s,own,task)}:{}),nextDueDay:due?day_(due):'',nextGoal:task?FU_GOALS_[task.goal]:'',lastNote:history.latestNote,lastInteraction:history.last,taskTimeline:taskTimeline_(s,own,a),
      history:history.rows,historyPage:{schema:1,offset:history.offset,pageSize:history.pageSize,total:history.total,hasNext:history.hasNext}};
  }
  const u=s.undo[a],uc=u&&s.contacts[u.id];
