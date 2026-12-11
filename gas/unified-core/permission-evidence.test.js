@@ -1,0 +1,38 @@
+const fs=require('node:fs'),path=require('node:path');
+function run(src){
+ const a=new Function(src+'\nreturn {valid:permissionEvidenceValid_,op:permissionEvidenceOp_,apply:apply_,current:permissionEvidenceCurrent_,grant:permissionEvidenceGrant_,check:analyticsCheckRow_};')();
+ let n=0;const ck=(x,m)=>{if(!x)throw Error(m);n++};
+ const reject=(f,m)=>{let failed=false;try{f()}catch(e){failed=true}ck(failed,m)};
+ const at='2026-12-11T09:00:00.000Z',later='2026-12-12T09:00:00.000Z';
+ const e={basis:'consent',channels:['wa','tg'],evidence:'fixture reference',expiresDay:'2026-12-13',purpose:'fixture purpose',verifiedAt:at,verifiedBy:'101'};
+ const make=()=>({mode:'PILOT',contacts:{c:{id:'c',rev:0,owner:'202',eligible:false,status:'ready',workGrant:{old:true}}},undo:{'202':{id:'c'}}});
+ const s=make(),c=s.contacts.c;
+ ck(a.valid(e),'valid evidence');ck(!a.valid({...e,channels:['wa','wa']}),'duplicate channel');
+ ck(!a.valid({...e,expiresDay:'2026-12-10'}),'invalid expiry');
+ reject(()=>a.op(s,'c',0,'202',at,e,['101']),'non-admin');
+ reject(()=>a.op(s,'c',1,'101',at,e,['101']),'stale card');
+ reject(()=>a.op(s,'c',0,'101',at,{...e,verifiedBy:'202'},['101']),'forged verifier');
+ const op=a.op(s,'c',0,'101',at,e,['101']);
+ a.check(s,[op],'m:101:fixture','tg:101',{actor:'101',action:'evidence_verify'});
+ reject(()=>a.check(s,[op],'u:1','tg:101',null),'wrong transport');
+ reject(()=>a.check(s,[op],'m:101:fixture','tg:202',{actor:'101',action:'evidence_verify'}),'wrong actor');
+ reject(()=>a.check(s,[op],'m:101:fixture','tg:101',{actor:'101',action:'evidence_revoke'}),'wrong action');
+ a.apply(s,op);ck(c.rev===1&&c.permissionEvidence.rev===1&&!c.workGrant&&!s.undo['202'],'invalidate old grant and undo');
+ ck(!!a.grant(c,'202',later,'wa',e.purpose),'next day');
+ ck(!a.grant(c,'101',later,'wa',e.purpose),'wrong owner');
+ ck(!a.grant(c,'202',later,'call',e.purpose),'wrong channel');
+ ck(!a.grant(c,'202',later,'wa','other purpose'),'wrong purpose');
+ ck(!a.current(c,'2026-12-14','wa',e.purpose),'expired');
+ ck(!a.current(c,'2026-12-10','wa',e.purpose),'before verification');
+ ck(!a.current({...c,status:'optout'},'2026-12-12','wa',e.purpose),'optout');
+ a.apply(s,{type:'contact',id:'c',patch:{rev:2,owner:'303',permissionEvidence:null}});
+ ck(c.permissionEvidence.rev===1&&!!a.grant(c,'303',later,'tg',e.purpose),'owner change preserves evidence');
+ ck(!a.grant(c,'202',later,'tg',e.purpose),'old owner blocked');
+ const rev=a.op(s,'c',2,'101',later,null,['101']);a.apply(s,rev);
+ ck(c.permissionEvidence.rev===2&&!a.grant(c,'303',later,'wa',e.purpose),'revoked');
+ reject(()=>a.apply(s,rev),'replayed revision');
+ const replay=make();a.apply(replay,op);a.apply(replay,{type:'contact',id:'c',patch:{rev:2,owner:'303',permissionEvidence:null}});a.apply(replay,rev);
+ ck(JSON.stringify(replay)===JSON.stringify(s),'deterministic replay');
+ return n;
+}
+if(require.main===module)console.log(JSON.stringify({passed:run(fs.readFileSync(path.join(__dirname,'Code.gs'),'utf8'))}));module.exports=run;
