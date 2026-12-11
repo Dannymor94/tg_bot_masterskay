@@ -904,14 +904,14 @@ function apply_(s,op) {
     require_(!!s.contacts[op.id],'Unknown contact');
     require_(op.patch.rev===s.contacts[op.id].rev+1,'Contact revision conflict');
     // Visit date belongs to the immutable seed profile, not historical business patches (including old undo).
-    const patch=Object.assign({},op.patch);delete patch.lastVisitDay;delete patch.eligible;delete patch.workGrant;delete patch.testArchived;
+    const patch=Object.assign({},op.patch);delete patch.lastVisitDay;delete patch.eligible;delete patch.workGrant;delete patch.testArchived;delete patch.historyOwners;
     if(Object.prototype.hasOwnProperty.call(patch,'owner')&&patch.owner!==s.contacts[op.id].owner&&s.contacts[op.id].workGrant)s.contacts[op.id].workGrant=null;
     Object.assign(s.contacts[op.id],patch);
   }else if(op.type==='staff_transfer_v1'){
     const c=s.contacts[op.id],valid=id=>typeof id==='string'&&/^[1-9]\d{0,15}$/.test(id)&&Number.isSafeInteger(Number(id));
     require_(c&&valid(op.actor)&&valid(op.from)&&valid(op.to)&&op.from!==op.to&&c.owner===op.from&&op.rev===c.rev+1&&!c.testArchived&&!['closed','invalid','optout'].includes(c.status)&&analyticsTime_(op.at),'Invalid transfer');
     const task=s.followups[c.id];
-    c.owner=op.to;c.rev=op.rev;c.workGrant=null;
+    c.historyOwners=[...new Set([...(c.historyOwners||[]),op.from])];c.owner=op.to;c.rev=op.rev;c.workGrant=null;
     if(c.status==='claimed')c.status=c.phase==='first'?'queued':'ready';
     if(task){require_(task.actor===op.from,'Invalid task owner');const after={...task,actor:op.to,id:'f:'+op.to+':'+c.id+':'+c.rev,revision:task.revision+1};const id='transfer:'+c.id+':'+c.rev;require_(!s.followupEvents[id],'Duplicate task transfer');s.followupEvents[id]={id,clientId:c.id,actor:op.to,at:op.at,disposition:'transfer',before:copy_(task),after:copy_(after)};s.followups[c.id]=after;}
     const old=s.plans[op.from+':'+day_(op.at)];if(old&&!touched_(s,op.from,day_(op.at)).has(c.id))old.ids=old.ids.filter(id=>id!==c.id);
@@ -2887,13 +2887,13 @@ function cardHistory_(s,c,a,offset=0){
  require_(c.owner===a&&!['optout','invalid'].includes(c.status)&&Number.isSafeInteger(offset)&&offset>=0&&offset<=200000&&offset%20===0,'Invalid history scope');
  const rows=[],mapped=new Set(Object.values(s.interactions).map(r=>r.actionKey));
  for(const r of Object.values(s.interactions)){
-   if(r.clientId!==c.id)continue;
+   if(r.clientId!==c.id||r.actor!==a&&!(c.historyOwners||[]).includes(r.actor))continue;
    rows.push({day:r.day,at:r.at,label:r.action==='sent'?'Отправка отмечена':r.action==='multi'?r.selected.map(outcomeLabel_).join(' · '):ACTION[r.action]||r.action,
      note:r.note||'',channel:CHANNELS[r.channel]||'Не указан',basis:'explicit',corrected:!!s.interactionVoids[r.id],confirmedContact:r.facts.confirmedContact,version:r.configVersion,
      reasons:(r.reasons||[]).map(k=>dynHistoricalLabel_(s,r,'reason',k,AN_REASONS_)),needs:(r.needs||[]).map(k=>dynHistoricalLabel_(s,r,'need',k,AN_NEEDS_)),key:r.id});
  }
  for(const [i,r] of s.activities.entries()){
-   if(r.id!==c.id||mapped.has(r.actionKey))continue;
+   if(r.id!==c.id||r.actor!==a&&!(c.historyOwners||[]).includes(r.actor)||mapped.has(r.actionKey))continue;
    rows.push({day:r.day,at:r.at,label:ACTION[r.kind]||r.kind,note:r.note||'',channel:CHANNELS[r.actualChannel]||'Не указан',
      basis:'legacy',corrected:false,confirmedContact:null,version:r.version,reasons:[],needs:[],key:'legacy:'+String(i).padStart(8,'0')});
  }
@@ -2905,7 +2905,7 @@ function cardHistory_(s,c,a,offset=0){
 
 // UX-06: recent task transitions, separate from communication history.
 function taskTimeline_(s,c,a){
- const rows=Object.values(s.followupEvents).filter(r=>r.clientId===c.id);
+ const rows=Object.values(s.followupEvents).filter(r=>r.clientId===c.id&&(r.actor===a||(c.historyOwners||[]).includes(r.actor)));
  return rows.slice(-10).reverse().map(r=>({day:day_(r.at),kind:r.disposition,from:r.before?day_(r.before.due):'',to:r.after?day_(r.after.due):'',goal:r.after?FU_GOALS_[r.after.goal]:'',corrected:!!s.followupVoids[r.id]}));
 }
 function webSnapshot_(s,a,now,cardId,historyOffset=0){
