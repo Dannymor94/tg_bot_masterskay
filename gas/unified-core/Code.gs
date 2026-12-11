@@ -1799,6 +1799,7 @@ function plan_(s,event,now,staff,admins){
         if(c.eligible!==true||s.followups[c.id]||touched_(s,a,d).has(c.id)||w.confirm!=='TEST_PROFILE')code='REQUEST';
         else{clear();emit({type:'test_archive_v1',id:c.id,actor:a,rev:c.rev+1,at:now});refillDay();r=dayList_(s,a,d);}
       }else if(c.eligible!==false)code='REQUEST';
+      else if(w.action==='grant_permission'&&c.permissionEvidence)code='REQUEST';
       else if(w.action==='revoke_permission'){
         if(!c.workGrant)code='REQUEST';
         else{clear();emit({type:'work_permission_v1',id:c.id,actor:a,rev:c.rev+1,at:now,grant:null});r=card_(s,c,a,d,false);}
@@ -2888,7 +2889,7 @@ function webParse_(raw){
  if(!v||typeof v!=='object'||Array.isArray(v)||v.protocol!==WEB_PROTOCOL_||
    typeof v.initData!=='string'||!v.initData||v.initData.length>8192||
    typeof v.requestId!=='string'||!/^[a-f0-9]{32}$/.test(v.requestId))return null;
- const fields={home:[],next:[],plan:[],staff_view:[],staff_access:['target','operation','expected'],staff_transfer:['target','recipient','expected'],admin_config:['version','field','value'],extra:['count'],report:['scope','period'],report_export:['scope','period'],catalog:['query','scope','stage','offset'],history:['contactId','rev','offset'],take:['contactId','rev'],open:['contactId','rev'],resume:['contactId','rev'],schedule:['contactId','rev','dueDay','goal'],note:['contactId','rev','note'],grant_permission:['contactId','rev','channel','basis','purpose','evidence'],revoke_permission:['contactId','rev'],archive_test:['contactId','rev','confirm'],optout:['contactId','rev'],invalid:['contactId','rev'],sent:['contactId','rev','channel'],skip:['contactId','rev'],
+ const fields={home:[],next:[],plan:[],evidence_view:['contactId','rev'],evidence_verify:['contactId','rev','basis','channels','purpose','evidence','expiresDay'],evidence_revoke:['contactId','rev'],staff_view:[],staff_access:['target','operation','expected'],staff_transfer:['target','recipient','expected'],admin_config:['version','field','value'],extra:['count'],report:['scope','period'],report_export:['scope','period'],catalog:['query','scope','stage','offset'],history:['contactId','rev','offset'],take:['contactId','rev'],open:['contactId','rev'],resume:['contactId','rev'],schedule:['contactId','rev','dueDay','goal'],note:['contactId','rev','note'],grant_permission:['contactId','rev','channel','basis','purpose','evidence'],revoke_permission:['contactId','rev'],archive_test:['contactId','rev','confirm'],optout:['contactId','rev'],invalid:['contactId','rev'],sent:['contactId','rev','channel'],skip:['contactId','rev'],
    outcome:['contactId','rev','selected','note','stay','channel'],undo:['undoKey']};
  if(typeof v.action!=='string'||!Object.prototype.hasOwnProperty.call(fields,v.action))return null;
  const extras=(v.action==='catalog'?['pageSize','generation']:v.action==='outcome'?['reasons','needs','dictionaryVersion','nextDueDay','nextGoal']:v.action==='sent'?['note','nextDueDay','nextGoal']:['report','report_export'].includes(v.action)?['from','to','campaignKey','channel','employee']:[]).filter(k=>Object.prototype.hasOwnProperty.call(v,k));
@@ -2918,6 +2919,7 @@ function webParse_(raw){
  if(v.action==='schedule'&&(!followDay_(v.dueDay)||!followGoal_(v.goal)))return null;
  if(v.action==='note'&&(typeof v.note!=='string'||!v.note.trim()||v.note.length>240))return null;
  if(v.action==='grant_permission'&&!workGrantValid_({actor:'1',at:'2026-01-01T00:00:00Z',channel:v.channel,basis:v.basis,purpose:v.purpose,evidence:v.evidence}))return null;
+ if(v.action==='evidence_verify'&&(!permissionEvidenceValid_({basis:v.basis,channels:v.channels,purpose:v.purpose,evidence:v.evidence,expiresDay:v.expiresDay,verifiedAt:'2000-01-01T00:00:00Z',verifiedBy:'1'})))return null;
  if(v.action==='archive_test'&&v.confirm!=='TEST_PROFILE')return null;
  if(v.action==='outcome'){
    if(!Array.isArray(v.selected)||!v.selected.length||v.selected.length>WEB_OUTCOME_KEYS_.length||new Set(v.selected).size!==v.selected.length||
@@ -2926,7 +2928,7 @@ function webParse_(raw){
      !(extras.includes('dictionaryVersion')?Number.isSafeInteger(v.dictionaryVersion)&&v.dictionaryVersion>=2&&v.dictionaryVersion<=999999999&&dynTagShape_(v.selected,extras.includes('reasons')?v.reasons:[],extras.includes('needs')?v.needs:[]):analyticsTags_(v.selected,extras.includes('reasons')?v.reasons:[],extras.includes('needs')?v.needs:[])))return null;
  }
  // Canonical operation identity excludes short-lived authentication; selected order is semantically irrelevant.
- const command={action:v.action};fields[v.action].forEach(k=>command[k]=k==='selected'?WEB_OUTCOME_KEYS_.filter(x=>v.selected.includes(x)):v[k]);
+ const command={action:v.action};fields[v.action].forEach(k=>command[k]=k==='selected'?WEB_OUTCOME_KEYS_.filter(x=>v.selected.includes(x)):k==='channels'?PERMISSION_CHANNELS_.filter(x=>v.channels.includes(x)):v[k]);
  if(v.action==='outcome'){if(v.dictionaryVersion)command.dictionaryVersion=v.dictionaryVersion;if(v.reasons?.length)command.reasons=v.dictionaryVersion?v.reasons.slice().sort():analyticsOrderedTags_(v.reasons,AN_REASONS_);if(v.needs?.length)command.needs=v.dictionaryVersion?v.needs.slice().sort():analyticsOrderedTags_(v.needs,AN_NEEDS_);}
  if(v.action==='sent'&&v.note)command.note=v.note;
  if(custom){command.nextDueDay=v.nextDueDay;command.nextGoal=v.nextGoal;}
@@ -3437,6 +3439,29 @@ function staffWeb_(loaded,cfg,p,a,req,maintenance){
  }
  return {ok:true,staffManagement:staffWebProjection_(s,cfg,p,Date.now())};
 }
+// DATA-03 administrative endpoint, disabled by default; no UI or outreach activation.
+function permissionEvidenceWeb_(loaded,cfg,p,a,req,now,maintenance,digest){
+ if(cfg.mode!=='PILOT'||!cfg.admins.includes(a))return {ok:false,code:'FORBIDDEN'};
+ if(p.getProperty('CRM_PERMISSION_EVIDENCE_ENABLED')!=='yes')return {ok:false,code:'DISABLED'};
+ const s=loaded.state,w=req.command,key='m:'+a+':'+req.requestId,c=s.contacts[w.contactId];
+ // Existing positive seed profiles use legacy paths; do not activate evidence on them yet.
+ if(!c||c.eligible!==false||c.testArchived)return {ok:false,code:'STALE'};
+ const projection=()=>({id:c.id,rev:c.rev,status:c.status,evidence:c.permissionEvidence?copy_(c.permissionEvidence):null});
+ if(s.seen.has(key)){
+  const prior=s.webReceipts[key];return prior&&prior.digest===digest&&prior.action===w.action?{ok:true,replayed:true,permission:projection()}:{ok:false,code:'CONFLICT'};
+ }
+ if(c.rev!==w.rev)return {ok:false,code:'STALE'};
+ if(w.action==='evidence_view')return {ok:true,permission:projection()};
+ if(maintenance)return {ok:false,code:'DISABLED'};
+ if(w.action==='evidence_revoke'&&!c.permissionEvidence?.evidence)return {ok:false,code:'REQUEST'};
+ if(!['evidence_verify','evidence_revoke'].includes(w.action))return {ok:false,code:'REQUEST'};
+ const evidence=w.action==='evidence_revoke'?null:{basis:w.basis,channels:w.channels,purpose:w.purpose,evidence:w.evidence,expiresDay:w.expiresDay,verifiedAt:now,verifiedBy:a};
+ let op;try{op=permissionEvidenceOp_(s,c.id,c.rev,a,now,evidence,cfg.admins);}catch(_){return {ok:false,code:'REQUEST'};}
+ const receipt={actor:a,id:req.requestId,digest,action:w.action};
+ analyticsCheckRow_(s,[op],key,'tg:'+a,receipt);apply_(s,op);
+ const payload=JSON.stringify({ops:[op],receipt});require_(payload.length<45000,'Event too large');
+ return {ok:true,permission:projection(),row:[key,now,'tg:'+a,c.id,w.action,s.cfg.version,payload,'OK']};
+}
 function webCRM_(e,cfg){
  const respond=x=>ContentService.createTextOutput(JSON.stringify(x)).setMimeType(ContentService.MimeType.JSON);
  const req=webParse_(e.postData.contents);
@@ -3460,7 +3485,9 @@ function webCRM_(e,cfg){
      const result=staffWeb_(loaded,cfg,props,a,req,maintenance);return reply({...result,session:auth.session,sessionExpires:auth.expires,build:CRM_BUILD_});
    }
    if(gate==='DISABLED'&&!loaded.state.seen.has('m:'+a+':'+req.requestId))return reply({ok:false,code:'DISABLED',maintenance:true});
-   const result=webPlan_(loaded,a,req,new Date().toISOString(),cfg.staff,cfg.admins,webDigest_(req.command),analyticsEnabled_(),creditEnabled_());
+   const result=['evidence_view','evidence_verify','evidence_revoke'].includes(req.command.action)?
+     permissionEvidenceWeb_(loaded,cfg,props,a,req,new Date().toISOString(),maintenance,webDigest_(req.command)):
+     webPlan_(loaded,a,req,new Date().toISOString(),cfg.staff,cfg.admins,webDigest_(req.command),analyticsEnabled_(),creditEnabled_());
    if(result.row){if(maintenance)return reply({ok:false,code:'DISABLED',maintenance:true});if(journalCapacity_(loaded.history.getLastRow()).full)return reply({ok:false,code:'CAPACITY'});loaded.history.appendRow(result.row);SpreadsheetApp.flush();}
    if(result.snapshot){result.snapshot.journal=journalCapacity_(loaded.history.getLastRow());maintenanceProjection_(result,maintenance);}
    delete result.row;
