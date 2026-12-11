@@ -1368,7 +1368,7 @@ function staffSettings_(s,staff,admins){
 
 function adminMenu_(analytics=false,compact=false,s=null){
   if(analytics&&compact&&s)return inline_('Управление\nКампания: '+s.cfg.campaign+'\nНовые задания: '+(s.cfg.paused?'на паузе':'активны')+'\nНастройки кампании и сценариев — в CRM.',[
-    [chatOpen_('admin','Настройки CRM')],
+    [chatOpen_('admin','Настройки CRM'),btn_('Сотрудники','admin:staff')],
     [btn_(s.cfg.paused?'Возобновить новые задания':'Пауза новых заданий','pause:'+s.cfg.version)],
     [btn_('Напоминания','admin:reminders'),btn_('Диагностика','admin:diag')],
     [btn_('Резерв управления','admin:legacy')],[btn_('К общению','home')]
@@ -1991,12 +1991,30 @@ function staffAdminCommand_(event,cfg){
    telegram_(cfg,'sendMessage',{chat_id:event.chat,text:'Ваш аккаунт не подключён к CRM. Передайте администратору этот Telegram ID: '+event.actor+'. После подтверждения снова нажмите /start.',protect_content:true});
    return true;
  }
- const match=event.kind==='message'?/^\/staff(add|remove) ([1-9]\d{0,15})$/.exec(input):/^staff:(add|remove):([1-9]\d{0,15}):([a-f0-9]{16})$/.exec(input);
+ const list=event.kind==='callback'&&(/^(?:admin:staff|staff:list:[0-9]{1,2}|staff:guide)$/.test(input));
+ if(list){
+   if(!cfg.admins.includes(event.actor)){
+     telegram_(cfg,'answerCallbackQuery',{callback_query_id:event.callback,text:'Недостаточно прав.'});return true;
+   }
+   const current=config_();if(!current.admins.includes(event.actor))return true;
+   const page=Math.min(Math.floor((current.staff.length-1)/10),Number(input.split(':')[2])||0);
+   const ids=current.staff.slice(page*10,page*10+10);
+   const rows=ids.filter(id=>!current.admins.includes(id)).map(id=>[btn_('Отозвать · '+id,'staff:prepare:remove:'+id)]);
+   const nav=[];if(page>0)nav.push(btn_('←','staff:list:'+(page-1)));if((page+1)*10<current.staff.length)nav.push(btn_('→','staff:list:'+(page+1)));
+   if(nav.length)rows.push(nav);
+   rows.push([btn_('Добавить сотрудника','staff:guide')],[btn_('Назад','admin')]);
+   const text=input==='staff:guide'?'Попросите сотрудника открыть бота и нажать /start. Он получит свой Telegram ID. Проверьте личность и отправьте /staffadd ID (вместо ID — его номер).': 'Сотрудники: '+current.staff.length+' · Администраторы: '+current.admins.length+'\n'+ids.map(id=>id+' · '+(current.admins.includes(id)?'Администратор':'Сотрудник')).join('\n')+'\nСтраница '+(page+1)+'/'+Math.ceil(current.staff.length/10);
+   telegram_(current,'answerCallbackQuery',{callback_query_id:event.callback});
+   telegram_(current,'sendMessage',{chat_id:event.chat,text,reply_markup:{inline_keyboard:rows},protect_content:true});return true;
+ }
+ const prepare=event.kind==='callback'?/^staff:prepare:(remove):([1-9]\d{0,15})$/.exec(input):null;
+ const match=prepare||(event.kind==='message'?/^\/staff(add|remove) ([1-9]\d{0,15})$/.exec(input):/^staff:(add|remove):([1-9]\d{0,15}):([a-f0-9]{16})$/.exec(input));
  if(!match)return false;
  const action=match[1],target=match[2];
  if(!cfg.admins.includes(event.actor))return true;
  const send=(text,markup)=>telegram_(cfg,'sendMessage',{chat_id:event.chat,text,reply_markup:markup,protect_content:true});
- if(event.kind==='message'){
+ if(event.kind==='message'||prepare){
+   if(prepare)telegram_(cfg,'answerCallbackQuery',{callback_query_id:event.callback});
    const nonce=Utilities.getUuid().replace(/-/g,'').slice(0,16);
    const p=PropertiesService.getScriptProperties(),lock=LockService.getScriptLock();
    if(!lock.tryLock(5000)){send('CRM занята. Повторите позже.');return true;}
