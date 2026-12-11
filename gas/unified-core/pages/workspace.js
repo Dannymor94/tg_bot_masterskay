@@ -174,9 +174,9 @@ function actionBlock(s,action){
 }
 
 function createController(send,id,notify){
- let snapshot=null,catalog=null,periodReport=null,pending=null,busy=false,view='home',draft=blankDraft(),schedule=null,adminDraft=null,workNote=null,policyDraft=null,stale=false,channel='',origin='home';
+ let snapshot=null,catalog=null,periodReport=null,staffManagement=null,pending=null,busy=false,view='home',draft=blankDraft(),schedule=null,adminDraft=null,workNote=null,policyDraft=null,stale=false,channel='',origin='home';
  const dirty=()=>!!(policyDraft||workNote||adminDraft||schedule||draft.selected.length||draft.reasons.length||draft.needs.length||draft.note||draft.stay||draft.dueMode!=='auto');
- const read=()=>({snapshot,catalog,periodReport,pending,busy,view,draft,schedule,adminDraft,workNote,policyDraft,stale,channel,origin,dirty:dirty()});
+ const read=()=>({snapshot,catalog,periodReport,staffManagement,pending,busy,view,draft,schedule,adminDraft,workNote,policyDraft,stale,channel,origin,dirty:dirty()});
  const changed=()=>notify(read());
  const clear=()=>{draft=blankDraft();schedule=null;adminDraft=null;workNote=null;policyDraft=null;};
  function navigate(v){if(busy||pending||(workNote||policyDraft)&&v!=='card'||!['home','clients','card','outcomes','schedule','report','admin','preferences'].includes(v)||v==='preferences'&&(!snapshot||dirty()||snapshot.capabilities?.adminSettings===1)||v==='admin'&&(snapshot?.capabilities?.adminSettings!==1||dirty()&&!adminDraft)||adminDraft&&v!=='admin'||v==='schedule'&&!schedule||v==='outcomes'&&schedule)return;if((v==='card'||v==='outcomes')&&!snapshot?.card)return;if(v==='card'&&['home','clients'].includes(view))origin=view;if(v!=='report')periodReport=null;view=v;changed();}
@@ -211,8 +211,9 @@ function createController(send,id,notify){
       else stale=true;
       return r;
     }
-    if(r.code==='AUTH'){snapshot=null;catalog=null;periodReport=null;pending=null;clear();channel='';view='home';stale=false;return r;}
+    if(r.code==='AUTH'){snapshot=null;catalog=null;periodReport=null;staffManagement=null;pending=null;clear();channel='';view='home';stale=false;return r;}
     if(['report','report_export'].includes(operation.action)&&['AUTH','FORBIDDEN'].includes(r.code)){pending=null;periodReport=null;}
+    if(operation.action.startsWith('staff_')&&['STALE','CONFLICT','FORBIDDEN'].includes(r.code)){staffManagement=null;pending=null;return r;}
     if(operation.action==='admin_config'&&['AUTH','FORBIDDEN'].includes(r.code)){pending=null;adminDraft=null;snapshot={...snapshot,admin:null,capabilities:{...snapshot.capabilities,adminSettings:0}};view='home';}
     if(['STALE','CONFLICT','REQUEST','DISABLED','VERSION','CAPACITY','FORBIDDEN'].includes(r.code)){pending=null;stale=['STALE','CONFLICT','VERSION'].includes(r.code);if(stale)catalog=null;}
     return r;
@@ -222,6 +223,10 @@ function createController(send,id,notify){
     const p=r.report;
     if(!p||p.schema!==1||!reportMatches(p,operation)||p.period?.timezone!=='Europe/Moscow'||!p.summary||(!p.followup&&!operation.channel)||!Array.isArray(p.trend)||p.trend.length!==(operation.period==='custom'?(Date.parse(operation.to)-Date.parse(operation.from))/86400000+1:({today:1,week:7,month:30})[operation.period])||!Array.isArray(p.members)||(p.scope==='mine'&&p.members.length))throw Error('report');
     periodReport=p;pending=null;stale=false;view='report';return r;
+   }
+   if(operation.action.startsWith('staff_')){
+    const m=r.staffManagement;if(!m||m.schema!==1||!Array.isArray(m.staff)||!Array.isArray(m.pending)||!Array.isArray(m.orphaned)||typeof m.expected!=='string'||!/^[a-f0-9]{64}$/.test(m.expected))throw Error('staff projection');
+    staffManagement=m;pending=null;stale=false;view='admin';return r;
    }
    if(!r.snapshot||!['DEMO','PILOT'].includes(r.snapshot.mode)||!r.snapshot.progress)throw Error('snapshot');
    if(operation.action==='catalog'&&(!r.catalog||r.catalog.schema!==1||!Array.isArray(r.catalog.rows)||r.catalog.rows.length>20||r.catalog.query!==operation.query||r.catalog.scope!==operation.scope||r.catalog.stage!==operation.stage))throw Error('catalog');
@@ -239,7 +244,7 @@ function createController(send,id,notify){
        if(operation.offset>0&&!p.reset){if(!old||p.generation!==old.generation||p.offset!==old.offset+old.pageSize||p.rows.some(x=>old.rows.some(y=>y.id===x.id)))throw Error('catalog changed');catalog={...p,rows:[...old.rows,...p.rows]};}
        else{if(p.offset!==0)throw Error('catalog reset');catalog=p;}
      }else catalog=p;
-     snapshot=r.snapshot;pending=null;stale=false;channel='';view='clients';origin='clients';clear();return r;
+     snapshot=r.snapshot;staffManagement=null;pending=null;stale=false;channel='';view='clients';origin='clients';clear();return r;
    }
    const sameCard=!!snapshot?.card&&snapshot.card.id===r.snapshot.card?.id,previousChannel=channel;
    snapshot=r.snapshot;pending=null;stale=false;
@@ -263,6 +268,17 @@ function createController(send,id,notify){
   if(action==='revoke_permission'&&view==='card'&&c?.canRevokePermission&&!dirty())return execute({action,contactId:c.id,rev:c.rev});
   if(action==='archive_test'&&view==='card'&&c?.canArchiveTest&&!dirty()&&entry==='TEST_PROFILE')return execute({action,contactId:c.id,rev:c.rev,confirm:entry});
   if(action==='note'&&view==='card'&&c?.canNote&&workNote&&workNote.id===c.id&&workNote.rev===c.rev&&workNote.text.trim())return execute({action,contactId:c.id,rev:c.rev,note:workNote.text.trim()});
+  if(action==='staff_view')return view==='admin'&&snapshot?.capabilities?.adminSettings===1&&!dirty()?execute({action}):null;
+  if(['staff_access','staff_transfer'].includes(action)){
+   if(view!=='admin'||snapshot?.capabilities?.adminSettings!==1||dirty()||!staffManagement||!entry)return null;
+   const m=staffManagement;
+   if(action==='staff_access'){
+    if(!(entry.operation==='add'&&m.pending.some(x=>x.id===entry.target)||entry.operation==='remove'&&m.staff.some(x=>x.id===entry.target&&!x.admin)))return null;
+    return execute({action,target:entry.target,operation:entry.operation,expected:m.expected});
+   }
+   if(!m.orphaned.some(x=>x.id===entry.target)||!m.staff.some(x=>x.id===entry.recipient))return null;
+   return execute({action,target:entry.target,recipient:entry.recipient,expected:m.expected});
+  }
   if(action==='home')return !dirty()||stale?execute({action}):null;
   if(action==='admin_config'&&view==='admin'&&snapshot?.capabilities?.adminSettings===1){const q=adminCommand(snapshot.admin,adminDraft);return q?execute(q):null;}
   if(action==='schedule')return view==='schedule'&&scheduleValid(snapshot,schedule)?execute({action,contactId:c.id,rev:c.rev,dueDay:schedule.dueDay,goal:schedule.goal}):null;
@@ -307,7 +323,7 @@ function mount(win){
  try{delight=win.CRMDelight.mount(doc,tg,win.localStorage,win.matchMedia?.('(prefers-reduced-motion: reduce)'));}catch(_){}
  const effect=fn=>{try{if(delight)fn(delight);}catch(_){}};
  function notice(text,kind='',pop=false){status.textContent=text;status.className=kind;if(toastTimer)clearTimeout(toastTimer);toast.hidden=true;if(pop){toast.textContent=(kind==='good'?'✓ ':kind==='bad'?'! ':'')+text;toast.className='action-toast '+kind;toast.hidden=false;if(kind!=='busy')toastTimer=setTimeout(()=>{toast.hidden=true;},kind==='bad'?6500:3000);}}
- const actionLabels={home:'Обновляем данные',next:'Открываем следующего клиента',plan:'Формируем план',extra:'Назначаем дополнительных клиентов',open:'Открываем карточку',take:'Закрепляем клиента',note:'Сохраняем заметку',resume:'Открываем диалог',sent:'Отмечаем отправку',outcome:'Сохраняем итог',schedule:'Сохраняем задачу',skip:'Переносим общение',undo:'Отменяем отметку',optout:'Исключаем из общения',invalid:'Отмечаем неверный номер',history:'Загружаем историю',catalog:'Загружаем клиентов',report:'Рассчитываем аналитику',report_export:'Готовим CSV',admin_config:'Сохраняем настройки'};
+ const actionLabels={home:'Обновляем данные',next:'Открываем следующего клиента',plan:'Формируем план',extra:'Назначаем дополнительных клиентов',open:'Открываем карточку',take:'Закрепляем клиента',note:'Сохраняем заметку',resume:'Открываем диалог',sent:'Отмечаем отправку',outcome:'Сохраняем итог',schedule:'Сохраняем задачу',skip:'Переносим общение',undo:'Отменяем отметку',optout:'Исключаем из общения',invalid:'Отмечаем неверный номер',history:'Загружаем историю',catalog:'Загружаем клиентов',report:'Рассчитываем аналитику',report_export:'Готовим CSV',admin_config:'Сохраняем настройки',staff_view:'Загружаем сотрудников',staff_access:'Изменяем доступ',staff_transfer:'Переназначаем клиентов'};
 
  async function send(command){
   const ac=new AbortController(),timer=setTimeout(()=>ac.abort(),20000);
@@ -417,7 +433,25 @@ function mount(win){
   const library=helpField(field.value);get('admin-import-box').hidden=!library;get('admin-import').disabled=blocked||!library;value.maxLength=library?1250:256;value.rows=library?8:3;
   field.disabled=blocked||!!d;value.disabled=blocked;get('admin-save').disabled=blocked||!adminCommand(a,d);get('admin-cancel').disabled=blocked||!d;
   get('admin-hint').textContent=library?(helpParse(value.value)===null?'До трёх разных текстов, каждый до 400 символов. Разделитель — отдельная строка ---.':'Подсказки доступны всей команде, в том числе по уже назначенным клиентам. Пустое поле удаляет варианты этой цели.'):field.value==='campaign_start'?'Новая кампания получит отдельный ID; уже назначенные клиенты сохранят старую версию.':field.value==='campaign_rename'?'История кампании сохранится.':'Изменения применяются к новым назначениям; текущий дневной план не пересчитывается.';
-  get('admin-staff').textContent='Сотрудников: '+a.staffCount+' · открытых контактов без действующего сотрудника: '+a.orphaned+'\n'+a.staff.map(x=>x.id+' · '+(x.admin?'Администратор':'Сотрудник')).join('\n')+'\nПрава меняет владелец через GAS.';
+  const host=get('admin-staff');host.replaceChildren();
+  const locked=blocked||!!d||s.dirty,m=s.staffManagement;
+  const line=text=>{const p=doc.createElement('p');p.textContent=text;host.append(p);return p;};
+  const button=(label,fn)=>{const b=doc.createElement('button');b.type='button';b.className='small secondary';b.textContent=label;b.disabled=locked;b.addEventListener('click',fn);host.append(b);return b;};
+  button(m?'Обновить список':'Открыть управление сотрудниками',()=>handle(c.act('staff_view')));
+  if(!m){line('Сотрудников: '+a.staffCount+' · задач без действующего сотрудника: '+a.orphaned);return;}
+  line('Новые сотрудники запускают бота и нажимают «Запросить доступ».');
+  line('Заявки: '+m.pending.length);
+  for(const x of m.pending){line((x.name||'Сотрудник')+' · '+x.id);button('Подключить',()=>{if(win.confirm('Подключить '+(x.name||x.id)+'?'))handle(c.act('staff_access',{target:x.id,operation:'add'}));});}
+  line('Действующие сотрудники: '+m.staff.length);
+  for(const x of m.staff){line((x.name||x.id)+' · '+(x.admin?'Администратор':'Сотрудник'));if(!x.admin)button('Отозвать доступ',()=>{if(win.confirm('Отозвать доступ '+(x.name||x.id)+'? История сохранится.'))handle(c.act('staff_access',{target:x.id,operation:'remove'}));});}
+  line('Задачи без действующего сотрудника');
+  if(!m.orphaned.length)line('Нет задач для передачи.');
+  for(const x of m.orphaned){
+   line((x.name||x.id)+' · задач: '+x.count);
+   const select=doc.createElement('select');select.disabled=locked;select.setAttribute('aria-label','Новый ответственный');
+   for(const person of m.staff){const o=doc.createElement('option');o.value=person.id;o.textContent=person.name||person.id;select.append(o);}host.append(select);
+   button('Передать до 20 задач',()=>{if(win.confirm('Передать задачи выбранному сотруднику? История и сроки сохранятся.'))handle(c.act('staff_transfer',{target:x.id,recipient:select.value}));});
+  }
  }
 
  function renderDay(s){
@@ -635,6 +669,7 @@ function mount(win){
   if(r.ok){
    if(r.snapshot)lastSynced=Date.now();const receipt=r.receipt;
    if(r.reportExport){const x=r.reportExport;get('report-export-text').value=x.csv;get('report-export-text').hidden=false;try{const url=win.URL.createObjectURL(new win.Blob(['\uFEFF',x.csv],{type:'text/csv;charset=utf-8'}));const a=doc.createElement('a');a.href=url;a.download=x.filename;a.click();setTimeout(()=>win.URL.revokeObjectURL(url),1000);}catch(_){}notice('CSV подготовлен. Если файл не скачался, скопируйте текст.','good',true);return;}
+   if(r.staffManagement){notice(operation==='staff_view'?'Список сотрудников обновлён':'Изменения сохранены','good',true);return;}
    if(r.report){notice('Аналитика обновлена','good',true);return;}
    if(r.catalog&&!r.catalog.reset){notice('Список обновлён · показано '+(c.read().catalog?.rows.length||0),'good',true);return;}
    if(operation==='history'){notice('История загружена','good',true);return;}
