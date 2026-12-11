@@ -216,6 +216,7 @@ function createController(send,id,notify){
     }
     if(r.code==='AUTH'){snapshot=null;catalog=null;periodReport=null;staffManagement=null;evidenceAdmin=null;pending=null;clear();channel='';view='home';stale=false;return r;}
     if(['report','report_export'].includes(operation.action)&&['AUTH','FORBIDDEN'].includes(r.code)){pending=null;periodReport=null;}
+    if(operation.action.startsWith('evidence_')&&r.code==='FORBIDDEN'){evidenceAdmin=null;evidenceDraft=null;pending=null;stale=true;return r;}
     if(operation.action.startsWith('staff_')&&['STALE','CONFLICT','FORBIDDEN'].includes(r.code)){staffManagement=null;pending=null;return r;}
     if(operation.action==='admin_config'&&['AUTH','FORBIDDEN'].includes(r.code)){pending=null;adminDraft=null;snapshot={...snapshot,admin:null,capabilities:{...snapshot.capabilities,adminSettings:0}};view='home';}
     if(['STALE','CONFLICT','REQUEST','DISABLED','VERSION','CAPACITY','FORBIDDEN'].includes(r.code)){pending=null;stale=['STALE','CONFLICT','VERSION'].includes(r.code);if(stale)catalog=null;}
@@ -241,7 +242,7 @@ function createController(send,id,notify){
    }
    if(['evidence_verify','evidence_revoke'].includes(operation.action)){
     const p=r.permission;if(!p||p.id!==operation.contactId||!Number.isSafeInteger(p.rev)||p.rev<=operation.rev)throw Error('evidence receipt');
-    const wasAdmin=view==='admin';if(wasAdmin)evidenceAdmin={search:evidenceAdmin?.search?{...evidenceAdmin.search,rows:evidenceAdmin.search.rows.map(x=>x.id===p.id?{...x,rev:p.rev,permission:p.evidence?.evidence?'verified':'revoked'}:x)}:null,selected:p};
+    const wasAdmin=view==='admin';if(wasAdmin)evidenceAdmin={search:evidenceAdmin?.search?{...evidenceAdmin.search,rows:evidenceAdmin.search.rows.map(x=>x.id===p.id?{...x,rev:p.rev,permission:p.evidence?.evidence?(p.evidence.evidence.expiresDay<snapshot.day?'expired':'verified'):'revoked'}:x)}:null,selected:p};
     pending=null;clear();channel='';catalog=null;stale=true;view='home';snapshot={...snapshot,card:null};return {...r,returnAdmin:wasAdmin};
    }
    if(!r.snapshot||!['DEMO','PILOT'].includes(r.snapshot.mode)||!r.snapshot.progress)throw Error('snapshot');
@@ -458,8 +459,8 @@ function mount(win){
   get('admin-evidence-query').disabled=locked||!!s.evidenceDraft;get('admin-evidence-search').disabled=locked||!!s.evidenceDraft;
   const m=s.evidenceAdmin,p=m?.selected,d=s.evidenceDraft,e=p?.evidence?.evidence;
   get('admin-evidence-results').replaceChildren();get('admin-evidence-count').textContent=m?.search?'Найдено: '+m.search.total+(m.search.total>20?' · уточните поиск (первые 20)':''):'Введите имя или телефон клиента.';
-  for(const x of m?.search?.rows||[]){const b=doc.createElement('button');b.type='button';b.className='secondary small';b.textContent=x.name+' · '+({verified:'Есть основание',revoked:'Отозвано',unknown:'Не подтверждено'}[x.permission]||'Проверить');b.disabled=locked||!!d;b.addEventListener('click',()=>handle(c.act('evidence_view',x)));get('admin-evidence-results').append(b);}
-  get('admin-evidence-target').textContent=p?p.name+' · '+(e?'Цель: '+e.purpose+' · до '+e.expiresDay:p.evidence?'Основание отозвано':'Нет подтверждённого основания'):'';
+  for(const x of m?.search?.rows||[]){const b=doc.createElement('button');b.type='button';b.className='secondary small';b.textContent=x.name+(x.phoneSuffix?' · •••• '+x.phoneSuffix:'')+' · '+({verified:'Есть основание',expired:'Срок истёк',revoked:'Отозвано',unknown:'Не подтверждено'}[x.permission]||'Проверить');b.disabled=locked||!!d;b.addEventListener('click',()=>handle(c.act('evidence_view',x)));get('admin-evidence-results').append(b);}
+  get('admin-evidence-target').textContent=p?p.name+' · '+(e?'Цель: '+e.purpose+' · до '+e.expiresDay+' · '+e.channels.map(k=>channels[k]).join(', ')+' · Источник: '+e.evidence+(e.script?' · Текст: '+e.script:''):p.evidence?'Основание отозвано':'Нет подтверждённого основания'):'';
   get('admin-evidence-editor').hidden=!p;const canVerify=!!p&&!['closed','invalid','optout'].includes(p.status);
   for(const k of ['basis','purpose','evidence','expiresDay','script']){const el=get('admin-evidence-'+k),v=d?.[k]||'';if(el.value!==v)el.value=v;el.disabled=locked||maintenance||!canVerify;}
   for(const k of ['wa','tg','max','call']){const el=get('admin-evidence-check-'+k);el.checked=!!d?.channels?.includes(k);el.disabled=locked||maintenance||!canVerify;}
