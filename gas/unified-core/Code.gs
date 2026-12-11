@@ -912,7 +912,7 @@ function apply_(s,op) {
     const task=s.followups[c.id];
     c.owner=op.to;c.rev=op.rev;c.workGrant=null;
     if(c.status==='claimed')c.status=c.phase==='first'?'queued':'ready';
-    if(task){require_(task.actor===op.from,'Invalid task owner');s.followups[c.id]={...task,actor:op.to,id:'f:'+op.to+':'+c.id+':'+c.rev,revision:task.revision+1};}
+    if(task){require_(task.actor===op.from,'Invalid task owner');const after={...task,actor:op.to,id:'f:'+op.to+':'+c.id+':'+c.rev,revision:task.revision+1};const id='transfer:'+c.id+':'+c.rev;require_(!s.followupEvents[id],'Duplicate task transfer');s.followupEvents[id]={id,clientId:c.id,actor:op.to,at:op.at,disposition:'transfer',before:copy_(task),after:copy_(after)};s.followups[c.id]=after;}
     const old=s.plans[op.from+':'+day_(op.at)];if(old&&!touched_(s,op.from,day_(op.at)).has(c.id))old.ids=old.ids.filter(id=>id!==c.id);
     delete s.undo[op.from];delete s.pending[op.from];
   }else if(op.type==='work_permission_v1'){
