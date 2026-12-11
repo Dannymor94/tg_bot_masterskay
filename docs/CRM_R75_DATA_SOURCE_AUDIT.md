@@ -1,0 +1,8 @@
+# DATA-01 — read-only source audit, 2026-12-11
+
+CRM seed: 2583 profiles, 2582 unknown pairs and 1 positive pair (not independent proof of current permission). No modifications made. Candidate A: original client export, 2567 rows with 11-digit normalized phones, 2566 unique matches to CRM, all 2567 negative on both permission flags. Candidate B: operational client tracker, 418 normalizable unique phones, 411 match CRM; 417 false marketing flags with no date/method, 1 true with date and method. The latter matches exactly one CRM row whose seed flags are unknown. Source chronology, scope, authenticity, withdrawal and identity beyond phone match remain unverified. No automatic promotion. Other similarly named sheets inspected by headers are unrelated to the required permission evidence. Normalization strips nondigits, maps leading 8 to 7 for 11-digit numbers, excludes other lengths; counts are not full source row counts and are preliminary, not identity reconciliation. No contact identifiers, names, private IDs or customer-level evidence in repository.
+
+## DATA-02 acceptance
+Read-only preview must report missing/unmatched, duplicates, contradictory flags, identity conflicts, evidence freshness, purpose/channel, withdrawal, eligible and blocked separately. Default restricted; negative/unknown cannot be promoted by phone match, historical visits or staff access. Require explicit validated evidence and exact snapshot digest before any approved mutation. Preserve source, seed and history. No messages sent.
+
+Status: DATA-01 partial PASS for discovery and aggregate audit; authoritative current source unresolved. DATA-02 preliminary aggregate comparison only; implementation pending. Production remains unchanged.
