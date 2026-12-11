@@ -45,7 +45,7 @@ async function main(){
       const q=api.parse(JSON.stringify(input));
       const result=q?api.web({state},actor,q,now,staff,admins,'b'.repeat(64),true,true):{ok:false,code:'REQUEST'};
       delete result.row;
-      return route.fulfill({status:200,contentType:'application/json',headers:{'Access-Control-Allow-Origin':'*'},body:JSON.stringify({protocol,release:'1.2.0-r7',build:'1.2.0-r7.4.2',requestId:input.requestId,...result})});
+      return route.fulfill({status:200,contentType:'application/json',headers:{'Access-Control-Allow-Origin':'*'},body:JSON.stringify({protocol,release:'1.2.0-r7',build:'1.2.0-r7.4.3',requestId:input.requestId,...result})});
     }
     return route.abort();
    });
@@ -139,7 +139,7 @@ async function main(){
       if(r.row){const payload=JSON.parse(r.row[6]);working.seen.add(r.row[0]);working.webReceipts[r.row[0]]=payload.receipt;state=working;journal.push(r.row);}
       delete r.row;
       if(drop&&['outcome','sent'].includes(input.action)){drop=false;return route.abort();}
-      return route.fulfill({status:200,contentType:'application/json',headers:{'Access-Control-Allow-Origin':'*'},body:JSON.stringify({protocol,release:'1.2.0-r7',build:'1.2.0-r7.4.2',session:token,sessionExpires:1796846400,requestId:input.requestId,...r})});
+      return route.fulfill({status:200,contentType:'application/json',headers:{'Access-Control-Allow-Origin':'*'},body:JSON.stringify({protocol,release:'1.2.0-r7',build:'1.2.0-r7.4.3',session:token,sessionExpires:1796846400,requestId:input.requestId,...r})});
     }
     return route.abort();
    });

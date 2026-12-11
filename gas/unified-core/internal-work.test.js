@@ -1,15 +1,15 @@
-// r7.4.2 operations regression; synthetic only, never contacts actual clients.
+// r7.4.3 operations regression; synthetic only, never contacts actual clients.
 const fs=require('node:fs'),path=require('node:path');
 const src=fs.readFileSync(path.join(__dirname,'Code.gs'),'utf8');
 const ui=fs.readFileSync(path.join(__dirname,'pages/workspace.js'),'utf8');
 function run(src,ui){
- const a=new Function(src+'\nreturn {init:initial_,apply:apply_,web:webPlan_,parse:webParse_,gate:workTransportGate_,maint:maintenanceProjection_,progress:progress_,report:report_,free:freeContacts_,tg:plan_,check:analyticsCheckRow_};')();
+ const a=new Function(src+'\nreturn {init:initial_,apply:apply_,web:webPlan_,parse:webParse_,gate:workTransportGate_,maint:maintenanceProjection_,progress:progress_,report:report_,free:freeContacts_,tg:plan_,check:analyticsCheckRow_,transfer:staffTransferOps_};')();
  const m={exports:{}};new Function('module',ui)(m);
  const settings={mode:'PILOT',storage:'event_log_v1',daily_goal:'10',follow_days:'3',campaign:'Synthetic',goal:'Test'},scripts=['first','reply','follow','referral','clarify'].map(k=>[k,1,'Synthetic {name}']);
  const rows=Array.from({length:2583},(_,i)=>['pilot-'+String(i+1).padStart(6,'0'),'Тест '+(i+1),'1202555'+String(i+1).padStart(4,'0'),'new','',0,'','Тест','unknown','unknown',i<1800?new Date(Date.UTC(2026,6,28)-i*86400000).toISOString().slice(0,10):'']);
  const now='2026-12-10T21:00:00Z',day='2026-12-11',st=a.init(settings,rows,scripts);let id=0,passed=0;
  const ck=(v,msg)=>{if(!v)throw Error(msg);passed++},journal=[];
- const req=(action,fields={},build='r7.4.2')=>a.parse(JSON.stringify({protocol:'crm-demo-v1',release:'1.2.0-r7',clientBuild:build,initData:'synthetic',requestId:(++id).toString(16).padStart(32,'0'),action,...fields}));
+ const req=(action,fields={},build='r7.4.3')=>a.parse(JSON.stringify({protocol:'crm-demo-v1',release:'1.2.0-r7',clientBuild:build,initData:'synthetic',requestId:(++id).toString(16).padStart(32,'0'),action,...fields}));
  const go=(action,fields={},actor='101')=>{const q=req(action,fields),x=a.web({state:st},actor,q,now,['101','202'],['101'],String(id).padStart(64,'0'),true,true);if(x.row){journal.push(x.row);st.seen.add(x.row[0]);st.webReceipts[x.row[0]]=JSON.parse(x.row[6]).receipt;}return x;};
  ck(!a.progress(st,'101',day).includes('Прежняя методика'),'no false midnight legacy');
  ck(a.report(st,day,['101'],'101').text.includes('План ещё не сформирован'),'report no plan');
@@ -25,9 +25,43 @@ function run(src,ui){
  const note=go('note',{contactId:c.id,rev:c.rev,note:'Synthetic note'});ck(note.ok&&note.snapshot.progress.count===0&&note.snapshot.card.lastNote==='Synthetic note','note no credit');c=note.snapshot.card;
  const outcome=go('outcome',{contactId:c.id,rev:c.rev,selected:['talked'],note:'Synthetic dialogue',stay:true,channel:'call'});ck(outcome.ok&&outcome.snapshot.progress.count===1,'manual fact');
  const afterReply=outcome.snapshot.card;const logged=go('sent',{contactId:afterReply.id,rev:afterReply.rev,channel:'wa'});ck(logged.ok&&logged.snapshot.progress.count===1&&!st.contacts[afterReply.id].eligible,'actual manual send fact, no second credit or permission');
+ const employeePlan=go('plan',{},'202');ck(employeePlan.ok&&employeePlan.snapshot.plan.length===10,'employee plan');
+ ck(employeePlan.snapshot.plan.every(r=>!start.snapshot.plan.some(x=>x.id===r.id)),'employee plans disjoint');
+ const employeeCard=go('next',{},'202').snapshot.card;
+ ck(employeeCard.canGrantPermission&&!employeeCard.canArchiveTest,'employee can record basis but not archive');
+ const grantFields={contactId:employeeCard.id,rev:employeeCard.rev,channel:'wa',basis:'request',purpose:'Synthetic requested response',evidence:'Synthetic documented request'};
+ ck(!go('grant_permission',grantFields,'101').ok,'foreign grant rejected');
+ const permitted=go('grant_permission',grantFields,'202');
+ ck(permitted.ok&&permitted.snapshot.card.allowedChannel==='wa'&&permitted.snapshot.card.canContact,'employee verified channel');
+ ck(m.exports.channelPermitted(permitted.snapshot,'wa',Date.parse(now))&&!m.exports.channelPermitted(permitted.snapshot,'tg',Date.parse(now)),'only verified channel');
+ const granted=permitted.snapshot.card;
+ const revoked=go('revoke_permission',{contactId:granted.id,rev:granted.rev},'202');
+ ck(revoked.ok&&!revoked.snapshot.card.canContact,'employee revocation');
  const replay=a.init(settings,rows,scripts);for(const row of journal){const p=JSON.parse(row[6]);a.check(replay,p.ops,row[0],row[2],p.receipt);p.ops.forEach(o=>a.apply(replay,o));replay.seen.add(row[0]);replay.webReceipts[row[0]]=p.receipt;}
  ck(JSON.stringify(replay.contacts)===JSON.stringify(st.contacts)&&JSON.stringify(replay.plans)===JSON.stringify(st.plans),'journal replay');
  ck(Object.values(replay.contacts).every(c=>c.eligible===false),'flags immutable');
+ const ts=a.init(settings,rows.slice(0,40),scripts),jr=[];
+ const tr=(actor,action,fields={})=>{const q=req(action,fields),r=a.web({state:ts},actor,q,now,['101','202'],['101'],String(id).padStart(64,'0'),true,true);if(r.row){jr.push(r.row);ts.seen.add(r.row[0]);ts.webReceipts[r.row[0]]=JSON.parse(r.row[6]).receipt;}return r;};
+ const original=tr('202','next').snapshot.card;
+ const annotated=tr('202','note',{contactId:original.id,rev:original.rev,note:'Inherited synthetic note'}).snapshot.card;
+ const approved=tr('202','grant_permission',{contactId:annotated.id,rev:annotated.rev,channel:'wa',basis:'request',purpose:'Synthetic requested response',evidence:'Synthetic documented request'}).snapshot.card;
+ ck(approved.script.length>0&&approved.help,'verified card has script and help');
+ ck(tr('202','schedule',{contactId:approved.id,rev:approved.rev,dueDay:'2026-12-15',goal:'reply'}).ok,'original followup');
+ const before=JSON.parse(JSON.stringify(ts.followups[original.id]));
+ let denied=false;try{a.transfer(ts,'202','202','101',['101'],['101'],now)}catch(_){denied=true;}ck(denied,'nonadmin transfer rejected');
+ denied=false;try{a.transfer(ts,'101','202','101',['101','202'],['101'],now)}catch(_){denied=true;}ck(denied,'active employee transfer rejected');
+ const ops=a.transfer(ts,'101','202','101',['101'],['101'],now);ck(ops.length===10,'ten transfers');
+ a.check(ts,ops,'u:999999','tg:101',null);ops.forEach(o=>a.apply(ts,o));jr.push(['u:999999',now,'tg:101','','staff_transfer',1,JSON.stringify({ops}),'OK']);
+ const moved=ts.contacts[original.id],task=ts.followups[original.id];
+ ck(moved.owner==='101'&&moved.status==='waiting'&&moved.workGrant===null,'ownership stage permission');
+ ck(task.actor==='101'&&task.due===before.due&&task.originalDue===before.originalDue&&task.goal===before.goal&&task.createdAt===before.createdAt,'followup preserved');
+ const opened=tr('101','open',{contactId:moved.id,rev:moved.rev});
+ ck(opened.ok&&opened.snapshot.card.lastNote==='Inherited synthetic note'&&!opened.snapshot.card.canContact,'new owner history');
+ ck(!tr('202','open',{contactId:moved.id,rev:moved.rev}).ok,'old owner denied');
+ ck(tr('101','schedule',{contactId:moved.id,rev:moved.rev,dueDay:'2026-12-16',goal:'reply'}).ok,'new owner reschedule');
+ const recovered=a.init(settings,rows.slice(0,40),scripts);
+ for(const row of jr){const p=JSON.parse(row[6]);a.check(recovered,p.ops,row[0],row[2],p.receipt);p.ops.forEach(o=>a.apply(recovered,o));}
+ ck(JSON.stringify(recovered.contacts)===JSON.stringify(ts.contacts)&&JSON.stringify(recovered.followups)===JSON.stringify(ts.followups)&&JSON.stringify(recovered.followupEvents)===JSON.stringify(ts.followupEvents),'transfer replay');
  const short=a.init(settings,rows,scripts);a.apply(short,{type:'plan',key:'101:'+day,plan:{quota:10,ids:[],analytics:{schema:2,scope:'person_day',configVersion:1}}});
  const x=a.web({state:short},'101',req('plan'),now,['101'],['101'],'a'.repeat(64),true,true);ck(x.ok&&x.snapshot.plan.length===10&&x.snapshot.progress.basis==='confirmed','refill same-day empty plan');
  const old=a.init(settings,rows,scripts);a.apply(old,{type:'plan',key:'101:2026-12-10',plan:{quota:10,ids:[]}});ck(a.progress(old,'101','2026-12-10').includes('Прежняя методика'),'historical legacy retained');
@@ -37,7 +71,7 @@ function run(src,ui){
  ck(m.exports.internalLimit(step.snapshot),'UI stops automatic next when internal plan exhausted');
  ck(m.exports.transportResponse({protocol:'crm-demo-v1',release:'1.2.0-r7',ok:false,code:'REQUEST',requestId:null},{requestId:'a'}).code==='VERSION','old strict parser response classified as VERSION');
  ck(m.exports.transportResponse({protocol:'crm-demo-v1',release:'1.2.0-r7',ok:true,requestId:'a',build:'1.2.0-r7.4.1',snapshot:{mode:'PILOT'}},{requestId:'a'}).code==='VERSION','live build mismatch');
- ck(m.exports.transportResponse({protocol:'crm-demo-v1',release:'1.2.0-r7',ok:true,requestId:'a',build:'1.2.0-r7.4.2',snapshot:{mode:'PILOT'}},{requestId:'a'}).ok,'exact live build accepted');
+ ck(m.exports.transportResponse({protocol:'crm-demo-v1',release:'1.2.0-r7',ok:true,requestId:'a',build:'1.2.0-r7.4.3',snapshot:{mode:'PILOT'}},{requestId:'a'}).ok,'exact live build accepted');
  const frozen=a.maint({snapshot:{...next.snapshot,capabilities:{...next.snapshot.capabilities},card:{...next.snapshot.card}},catalog:{rows:[{canTake:true,canOpen:true}]}},true);
  ck(frozen.snapshot.workMaintenance&&!frozen.snapshot.card.canRecord&&!frozen.snapshot.card.canNote&&!frozen.snapshot.card.canSend&&!frozen.snapshot.card.canContact&&!frozen.catalog.rows[0].canTake&&frozen.catalog.rows[0].canOpen,'maintenance projection preserves read only access');
  ck(next.snapshot.card.canRecord,'projection never changes persisted state');

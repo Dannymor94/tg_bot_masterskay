@@ -1,0 +1,12 @@
+# CRM r7.4.3 — controlled rollout
+
+2026-12-11. Candidate e8909c0, PR #109. Python CI 48827318756 PASS; GAS/JS 36 suites and Chromium 195 checks PASS in 48827318844. Tests use synthetic data. Private Drive backup created and metadata verified: owner-only, all eight tab names and grid dimensions equal to source. No private file IDs in repository. Full restoration not tested; copy is not a GAS source/deployment/settings backup. Refresh backup after stopping writers if source has changed.
+
+## Deployment gates
+1. Owner pauses all staff activity and manual sheet edits; verify single GAS writer. Save current deployed source, deployment version and private script properties (never paste secrets into chat or repo). Confirm fresh backup. Do not import or reset client rows.
+2. Set CRM_WORK_MAINTENANCE=yes in current script properties; verify diagnostic. Stage candidate Code.gs and run selfTestCRM and checkCRMLaunch. Update existing deployment, preserve endpoint/webhook. Keep maintenance during Pages update; publish matching index.html/workspace.js and assets only after verifying candidate build. Check diagnostic, counts, journal replay, catalog/history read-only and build gate.
+3. Remove maintenance only after verification. Real acceptance: second Telegram account requests access; admin approves, employee reopens app and gets own plan; verify no overlap, role restrictions, actual journal row, revoke and reopen; use controlled test profile, no artificial client outcomes or unsolicited outreach. Verify transfer only on controlled tasks. Preserve all history. Do not enable reminders.
+4. If failure before new incompatible events, old deployment may be restored only after verifying journal compatibility and membership/settings reconciliation. After any staff_transfer_v1, work_permission_v1 or test_archive_v1, old r7.4.2 reader cannot safely replay journal; keep compatible reader in maintenance and forward-fix. Never restore backup over valid newer activity. If access audit PENDING, reconcile under lock; do not blindly retry. Old properties may contain stale membership; never restore without reconciliation.
+
+## Remaining gates
+GAS editor/deployment access is not available in current connector session. Live deployment, exact prior deployment version, actual journal writes, full backup restoration, staff-panel-specific browser acceptance and two-real-account UAT remain unverified. No production changes made. No merge or publication until operator gates satisfied.
