@@ -1363,7 +1363,7 @@ function staffSettings_(s,staff,admins){
  const ids=[...new Set(staff)],active=new Set(ids);
  const orphaned=Object.values(s.contacts).filter(c=>c.owner&&!active.has(c.owner)&&!['closed','invalid','optout'].includes(c.status)).length;
  const rows=ids.slice(0,60).map(id=>id+' · '+(admins.includes(id)?'Администратор':'Сотрудник'));
- return inline_('Сотрудники: '+ids.length+' · Администраторы: '+new Set(admins).size+'\n'+rows.join('\n')+(ids.length>60?'\nПоказаны первые 60.':'')+'\nОткрытые контакты без действующего сотрудника: '+orphaned+'\nДоступ изменяет владелец через GAS; контакты не переназначаются автоматически.',[[btn_('Назад','admin')]]);
+ return inline_('Сотрудники: '+ids.length+' · Администраторы: '+new Set(admins).size+'\n'+rows.join('\n')+(ids.length>60?'\nПоказаны первые 60.':'')+'\nОткрытые контакты без действующего сотрудника: '+orphaned+'\nДобавить: /staffadd ID. Отозвать: /staffremove ID. Новый сотрудник получает свой ID через /start. Контакты не переназначаются автоматически.',[[btn_('Назад','admin')]]);
 }
 
 function adminMenu_(analytics=false,compact=false,s=null){
@@ -1983,12 +1983,61 @@ function syncScreen_(cfg,event,response,messageId){
   if(result.ids.length)props.setProperty(key,JSON.stringify(result.ids));else props.deleteProperty(key);
   return result.ok;
 }
+// MOB: private-chat enrollment by verified numeric Telegram identity.
+function staffAdminCommand_(event,cfg){
+ const input=event.input;
+ if(event.kind==='message'&&!cfg.staff.includes(event.actor)){
+   if(!/^\/start(?:\s|$)/.test(input))return false;
+   telegram_(cfg,'sendMessage',{chat_id:event.chat,text:'Ваш аккаунт не подключён к CRM. Передайте администратору этот Telegram ID: '+event.actor+'. После подтверждения снова нажмите /start.',protect_content:true});
+   return true;
+ }
+ const match=event.kind==='message'?/^\/staff(add|remove) ([1-9]\d{0,15})$/.exec(input):/^staff:(add|remove):([1-9]\d{0,15})$/.exec(input);
+ if(!match)return false;
+ const action=match[1],target=match[2];
+ if(!cfg.admins.includes(event.actor))return true;
+ const send=(text,markup)=>telegram_(cfg,'sendMessage',{chat_id:event.chat,text,reply_markup:markup,protect_content:true});
+ if(event.kind==='message'){
+   send((action==='add'?'Подключить сотрудника ':'Отозвать доступ сотрудника ')+target+'?',{inline_keyboard:[[btn_('Подтвердить','staff:'+action+':'+target)]]});return true;
+ }
+ const lock=LockService.getScriptLock();
+ if(!lock.tryLock(5000)){telegram_(cfg,'answerCallbackQuery',{callback_query_id:event.callback,text:'CRM занята. Повторите позже.'});return true;}
+ let result='Операция отклонена.';
+ try{
+   cfg=config_();
+   if(!cfg.admins.includes(event.actor))return true;
+   const p=PropertiesService.getScriptProperties();
+   if(p.getProperty('CRM_WORK_MAINTENANCE')==='yes')result='CRM на обслуживании.';
+   else if(cfg.admins.includes(target))result='Администраторов можно менять только через защищённые настройки владельца.';
+   else if(!Number.isSafeInteger(Number(target)))result='Некорректный Telegram ID.';
+   else {
+     const exists=cfg.staff.includes(target);
+     if((action==='add')===exists)result=exists?'Сотрудник уже подключён.':'Доступ уже отозван.';
+     else {
+       const staff=action==='add'?[...cfg.staff,target]:cfg.staff.filter(id=>id!==target);
+       const values=staffChange_(cfg,{staff,admins:cfg.admins,expectedStaff:cfg.staff,expectedAdmins:cfg.admins});
+       // Bounded audit; fail closed rather than silently dropping historical records.
+       const audit=JSON.parse(p.getProperty('CRM_STAFF_ACCESS_AUDIT')||'[]');
+       require_(Array.isArray(audit),'Invalid staff audit');
+       audit.push({actor:event.actor,target,action,at:new Date().toISOString(),update:event.id});
+       const raw=JSON.stringify(audit);require_(raw.length<=8000,'Staff audit capacity');
+       p.setProperties({...values,CRM_STAFF_ACCESS_AUDIT:raw},false);
+       const next=config_();require_(next.staff.includes(target)===(action==='add'),'Staff readback mismatch');
+       result=action==='add'?'Сотрудник подключён.':'Доступ отозван. История сохранена; открытые задачи требуют переназначения.';
+     }
+   }
+ }catch(_){result='Изменение не подтверждено. Проверьте список сотрудников перед повтором.';}finally{lock.releaseLock();}
+ telegram_(cfg,'answerCallbackQuery',{callback_query_id:event.callback,text:'Проверка завершена'});
+ send(result);return true;
+}
 function doPost(e){
   let cfg;try{cfg=config_();}catch(_){return ack_();}
   if(e&&e.postData&&/^text\/plain(?:\s*;|$)/i.test(String(e.postData.type||''))&&!e.pathInfo&&!(e.parameters&&e.parameters.key!==undefined))return webCRM_(e,cfg);
   if(!authorizedRequest_(e,cfg.secret)||!e.postData||typeof e.postData.contents!=='string'||
     e.postData.contents.length>65536)return ack_();
   let u;try{u=JSON.parse(e.postData.contents);}catch(_){return ack_();}
+  const candidate=u?.callback_query?.from||u?.message?.from;
+  const onboarding=Number.isSafeInteger(candidate?.id)&&candidate.id>0?parseCRM_(u,[String(candidate.id)]):null;
+  if(onboarding)try{if(staffAdminCommand_(onboarding,cfg))return ack_();}catch(_){return ack_();}
   const event=parseCRM_(u,cfg.staff);if(!event)return ack_();
   event.compact=chatCompactEnabled_();event.analyticsEnabled=analyticsEnabled_();event.creditEnabled=creditEnabled_();event.reminderPolicy=reminderPolicy_(PropertiesService.getScriptProperties());
   if(event.kind==='message'&&event.input==='/mini')return miniIssue_(cfg,event);
