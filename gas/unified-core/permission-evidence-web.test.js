@@ -1,0 +1,31 @@
+const fs=require('node:fs'),path=require('node:path');
+function run(src){
+ const a=new Function(src+'\nreturn {web:permissionEvidenceWeb_,parse:webParse_};')();
+ let n=0;const ck=(x,m)=>{if(!x)throw Error(m);n++};
+ const now='2026-12-11T09:00:00.000Z',cfg={mode:'PILOT',admins:['101']},props={getProperty:()=> 'yes'},off={getProperty:()=>null};
+ const state={mode:'PILOT',contacts:{'pilot-000001':{id:'pilot-000001',rev:0,owner:'202',eligible:false,status:'ready',workGrant:{old:true}}},undo:{},seen:new Set(),webReceipts:{},cfg:{version:1}};
+ const loaded={state},req={requestId:'a'.repeat(32),command:{action:'evidence_verify',contactId:'pilot-000001',rev:0,basis:'consent',channels:['wa'],purpose:'fixture purpose',evidence:'fixture reference',expiresDay:'2026-12-13'}},digest='b'.repeat(64);
+ const call=(r=req,actor='101',p=props,maintenance=false,d=digest)=>a.web(loaded,cfg,p,actor,r,now,maintenance,d);
+ ck(call(req,'202').code==='FORBIDDEN','staff blocked');
+ ck(call(req,'101',off).code==='DISABLED','default off');
+ ck(call(req,'101',props,true).code==='DISABLED','maintenance');
+ ck(call({...req,command:{...req.command,rev:1}}).code==='STALE','stale');
+ ck(call({...req,command:{...req.command,expiresDay:'2026-12-10'}}).code==='REQUEST','past expiry');
+ ck(state.contacts['pilot-000001'].rev===0,'no failed mutation');
+ const r=call();ck(r.ok&&r.row&&r.permission.rev===1&&!state.contacts['pilot-000001'].workGrant,'verify');
+ const key=r.row[0];state.seen.add(key);state.webReceipts[key]=JSON.parse(r.row[6]).receipt;
+ ck(call().replayed&&!call().row,'retry no append');
+ ck(call(req,'101',props,false,'c'.repeat(64)).code==='CONFLICT','digest conflict');
+ const view={requestId:'d'.repeat(32),command:{action:'evidence_view',contactId:'pilot-000001',rev:1}};
+ ck(call(view).permission.evidence.evidence.channels[0]==='wa','view');
+ const revoke={requestId:'e'.repeat(32),command:{action:'evidence_revoke',contactId:'pilot-000001',rev:1}};
+ ck(call(revoke).permission.evidence.evidence===null,'revoke');
+ ck(call({...revoke,command:{...revoke.command,rev:2}}).code==='REQUEST','repeat revoke');
+ const raw={protocol:'crm-demo-v1',initData:'fixture',requestId:'a'.repeat(32),...req.command};
+ ck(!!a.parse(JSON.stringify(raw)),'parse verify');
+ ck(!a.parse(JSON.stringify({...raw,channels:['wa','wa']})),'duplicate channels');
+ ck(!a.parse(JSON.stringify({...raw,verifiedBy:'101'})),'forged server field');
+ ck(!a.parse(JSON.stringify({...raw,channels:['unknown']})),'invalid channel');
+ return n;
+}
+if(require.main===module)console.log(JSON.stringify({passed:run(fs.readFileSync(path.join(__dirname,'Code.gs'),'utf8'))}));module.exports=run;
