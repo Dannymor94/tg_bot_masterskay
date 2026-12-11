@@ -1,0 +1,47 @@
+const fs=require('node:fs'),path=require('node:path');
+function run(src,ui){
+ const journal=[],cfg={mode:'PILOT',staff:['101','202','303'],admins:['101'],sheetId:'fixture'},p={getProperty:k=>({'CRM_STAFF_NAME_202':'Fixture Employee','CRM_STAFF_NAME_303':'Fixture Recipient'}[k]||null)};
+ const app={flush:()=>{}};
+ const a=new Function('SpreadsheetApp','configMock',src+'\nconfig_=configMock;staffAuditRecover_=()=>{};webDigest_=x=>JSON.stringify(x);return {init:initial_,apply:apply_,web:webPlan_,staff:staffWeb_,project:staffWebProjection_,op:staffAvailabilityOp_,transfer:staffTransferOps_,report:reportRead_,options:reportOptions_,check:analyticsCheckRow_,parse:webParse_,day:day_};')(app,()=>cfg);
+ const m={exports:{}};new Function('module',ui)(m);
+ const settings={mode:'PILOT',storage:'event_log_v1',daily_goal:'10',follow_days:'3',campaign:'Fixture',goal:'Fixture goal'},scripts=['first','reply','follow','referral','clarify'].map(k=>[k,1,'Fixture {name}']);
+ const rows=Array.from({length:40},(_,i)=>['pilot-'+String(i+1).padStart(6,'0'),'Тест '+(i+1),'1202555'+String(i+1).padStart(4,'0'),'new','',0,'','Тест','unknown','unknown']);
+ const state=a.init(settings,rows,scripts),loaded={state,history:{appendRow:r=>journal.push(r),getLastRow:()=>journal.length+1}},now=new Date().toISOString(),day=a.day(now);let serial=0,n=0;
+ const ck=(x,msg)=>{if(!x)throw Error(msg);n++};const reject=(f,msg)=>{let b=false;try{f()}catch{b=true}ck(b,msg)};
+ const req=(action,fields={})=>({requestId:(++serial).toString(16).padStart(32,'0'),command:{action,...fields}});
+ const commit=r=>{if(r.row)journal.push(r.row);for(const row of journal){if(!state.seen.has(row[0])){state.seen.add(row[0]);state.webReceipts[row[0]]=JSON.parse(row[6]).receipt;}}return r;};
+ const go=(actor,action,fields={})=>{const q=req(action,fields);return commit(a.web(loaded,actor,q,now,cfg.staff,cfg.admins,q.requestId.padStart(64,'0'),true,true,true));};
+ const view=()=>a.staff(loaded,cfg,p,'101',req('staff_view'),false).staffManagement;
+ const action=(operation,target='202')=>req('staff_availability',{target,operation,expected:view().expected});
+ const call=(q,actor='101',maintenance=false)=>commit(a.staff(loaded,cfg,p,actor,q,maintenance));
+ const c=go('202','next').snapshot.card;const initial=go('202','sent',{contactId:c.id,rev:c.rev,channel:'wa',nextDueDay:day,nextGoal:'follow'});ck(initial.ok&&initial.snapshot.progress.count===1,'record real fixture fact');
+ let active=initial.snapshot.card;const grant=go('202','grant_permission',{contactId:active.id,rev:active.rev,channel:'wa',basis:'request',purpose:'Fixture purpose',evidence:'Fixture source'});ck(grant.ok&&grant.snapshot.card.canContact,'scoped grant before pause');
+ const v=view();ck(v.staff.find(x=>x.id==='202').name==='Fixture Employee'&&v.staff.find(x=>x.id==='202').load.open===10,'staff name and load');
+ const pause=action('pause');ck(call(pause,'202').code==='FORBIDDEN','employee cannot pause');
+ ck(call(pause,'101',true).code==='DISABLED','maintenance blocks');
+ ck(call({...pause,command:{...pause.command,expected:'stale'}}).code==='STALE','stale rejected');
+ ck(call(action('pause','101')).code==='REQUEST','admin pause forbidden');
+ const ok=call(pause);ck(ok.ok&&state.staffAvailability['202'].paused&&!state.contacts[active.id].workGrant,'pause clears work grant');
+ const len=journal.length;ck(call(pause).replayed&&journal.length===len,'pause retry');
+ ck(go('202','next').code==='DISABLED'&&go('202','note',{contactId:active.id,rev:grant.snapshot.card.rev,note:'Old card'}).code==='DISABLED','paused writes blocked');
+ const home=go('202','home').snapshot;ck(home.staffPaused&&home.progress.count===1&&!home.card.canContact&&!home.card.canRecord&&!home.card.phone,'read-only projection and preserved progress');
+ ck(!m.exports.channelAvailable(home,'wa'),'UI blocks channel');
+ const cat=go('202','catalog',{query:'',scope:'all',stage:'all',offset:0});ck(cat.ok&&cat.catalog.rows.every(x=>!x.canTake),'catalog read only');
+ ck(go('202','report',{scope:'mine',period:'today'}).ok,'personal analytics available');
+ const transfer=req('staff_transfer',{target:'202',recipient:'303',expected:view().expected});
+ const originalDue=state.followups[c.id].due;const moved=call(transfer);ck(moved.ok&&state.contacts[c.id].owner==='303'&&state.followups[c.id].actor==='303'&&state.followups[c.id].due===originalDue,'transfer preserves due');
+ ck(!view().orphaned.some(x=>x.id==='202'),'transferred all ten');
+ ck(call(transfer).replayed,'transfer retry');
+ const resume=action('resume');ck(call(resume).ok&&!state.staffAvailability['202'].paused,'resume');
+ ck(!go('202','open',{contactId:c.id,rev:state.contacts[c.id].rev}).ok,'old owner blocked after resume');
+ ck(go('202','plan').ok,'resume plan access');
+ const rpt=a.report(state,'101',{scope:'team',period:'today',employee:'202'},now,['101','303'],['101'],true);
+ ck(rpt.ok&&rpt.report.members[0].actor==='202'&&rpt.report.summary.confirmedClients===1,'former staff remains attributable');
+ ck(a.options(state,'101',['101','303'],['101']).employees.includes('202'),'historical report filter');
+ ck(!a.options(state,'303',['101','303'],['101']).employees.length,'employee cannot enumerate team report filters');
+ reject(()=>a.transfer(state,'101','202','303',cfg.staff,cfg.admins,now),'active source cannot transfer');
+ const replay=a.init(settings,rows,scripts);for(const row of journal){const x=JSON.parse(row[6]);a.check(replay,x.ops,row[0],row[2],x.receipt);x.ops.forEach(o=>a.apply(replay,o));replay.seen.add(row[0]);replay.webReceipts[row[0]]=x.receipt;}
+ ck(JSON.stringify(replay.contacts)===JSON.stringify(state.contacts)&&JSON.stringify(replay.staffAvailability)===JSON.stringify(state.staffAvailability)&&JSON.stringify(replay.followups)===JSON.stringify(state.followups),'deterministic availability replay');
+ return n;
+}
+if(require.main===module)console.log(JSON.stringify({passed:run(fs.readFileSync(path.join(__dirname,'Code.gs'),'utf8'),fs.readFileSync(path.join(__dirname,'pages/workspace.js'),'utf8'))}));module.exports=run;
