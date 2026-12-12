@@ -40,12 +40,13 @@ function createSpikeSecret() {
   return 'Secret configured';
 }
 
-function demoLog_(cfg) {
-  const book = SpreadsheetApp.openById(cfg.sheetId);
+function demoLog_(cfg,book,settingsRow) {
+  book=book||SpreadsheetApp.openById(cfg.sheetId);
   const settings = book.getSheetByName('Настройки');
   const sheet = book.getSheetByName(LOG_SHEET);
-  if (!settings || !sheet || settings.getRange('A2').getValue() !== 'mode' ||
-      settings.getRange('B2').getValue() !== (cfg.mode||'DEMO')) {
+  const modeRow=settingsRow===undefined&&settings?settings.getRange(2,1,1,2).getValues()[0]:settingsRow;
+  if (!settings || !sheet || !modeRow || modeRow[0] !== 'mode' ||
+      modeRow[1] !== (cfg.mode||'DEMO')) {
     throw new Error('Workbook mode does not match configured data mode.');
   }
   const header = sheet.getRange(1, 1, 1, 4).getValues()[0].join('|');
@@ -1050,28 +1051,45 @@ function rows_(sheet,width){
   require_(n<=CRM_JOURNAL_LIMIT_+1,'CRM sheet capacity reached');
   return n<2?[]:sheet.getRange(2,1,n-1,width).getValues().filter(r=>r.some(v=>v!==''));
 }
+// Read header and payload together, preserving physical row capacity and blank-row semantics.
+function boundedCRMRows_(sheet,width){
+  require_(!!sheet,'Missing sheet');
+  const n=sheet.getLastRow();
+  require_(n<=CRM_JOURNAL_LIMIT_+1,'CRM sheet capacity reached');
+  const raw=sheet.getRange(1,1,Math.max(1,n),width).getValues();
+  return {header:raw[0],raw:raw.slice(1),lastRow:n};
+}
 function loadCRM_(cfg,seedOverride,metrics){
-  const started=Date.now(),spike=demoLog_(cfg),book=SpreadsheetApp.openById(cfg.sheetId),settings=Object.create(null);
-  rows_(book.getSheetByName('Настройки'),3).forEach(r=>{
+  const started=Date.now(),book=SpreadsheetApp.openById(cfg.sheetId),opened=Date.now(),settings=Object.create(null);
+  const settingsData=boundedCRMRows_(book.getSheetByName('Настройки'),3),settingsRead=Date.now();
+  const spike=demoLog_(cfg,book,settingsData.raw[0]||[]);
+  const spikeRead=Date.now();
+  settingsData.raw.filter(r=>r.some(v=>v!=='')).forEach(r=>{
     require_(!Object.prototype.hasOwnProperty.call(settings,r[0]),'Duplicate setting');
     settings[String(r[0])]=String(r[1]);
   });
   const clients=book.getSheetByName('Клиенты'),pilot=cfg.mode==='PILOT';
   require_(settings.mode===(cfg.mode||'DEMO'),'Mode mismatch');
-  let clientWidth=7;
+  let clientWidth=7,seed=seedOverride;
   if(pilot){
-    require_(clients,'Missing pilot clients');const header=clients.getRange(1,1,1,11).getValues()[0];
+    require_(clients,'Missing pilot clients');
+    const data=seedOverride===undefined?boundedCRMRows_(clients,11):null;
+    const header=data?data.header:clients.getRange(1,1,1,11).getValues()[0];
     require_(header.slice(0,10).join('|')===PILOT_CLIENT_HEADER_.join('|')&&(header[10]===''||header[10]==='last_visit_day'),'Invalid pilot client header');
     clientWidth=header[10]==='last_visit_day'?11:10;
+    if(data)seed=data.raw.map(r=>r.slice(0,clientWidth)).filter(r=>r.some(v=>v!==''));
   }
-  // The extension preview may replay the same immutable journal against a proposed seed in memory.
-  const seed=seedOverride===undefined?rows_(clients,clientWidth):seedOverride,scripts=rows_(book.getSheetByName('Скрипты'),3),seedRead=Date.now();
+  if(seed===undefined)seed=rows_(clients,clientWidth);
+  const clientsRead=Date.now(),scripts=rows_(book.getSheetByName('Скрипты'),3),seedRead=Date.now();
   const state=initial_(settings,seed,scripts),initialized=Date.now();
   const history=book.getSheetByName('История');
-  require_(history&&history.getRange(1,1,1,8).getValues()[0].join('|')===HISTORY_HEADER.join('|'),'Invalid journal header');
-  const journal=rows_(history,8),journalRead=Date.now();
+  require_(history,'Invalid journal header');
+  const data=boundedCRMRows_(history,8);
+  require_(data.header.join('|')===HISTORY_HEADER.join('|'),'Invalid journal header');
+  const journal=data.raw.filter(r=>r.some(v=>v!==''));
+  const journalRead=Date.now();
   replayCRMJournal_(state,journal);
-  if(metrics){const end=Date.now();Object.assign(metrics,{seedReadMs:seedRead-started,initializeMs:initialized-seedRead,journalReadMs:journalRead-initialized,replayMs:end-journalRead,totalMs:end-started,clients:seed.length,events:journal.length,capacity:journalCapacity_(history.getLastRow())});}
+  if(metrics){const end=Date.now();Object.assign(metrics,{readPath:'batched-native-v1',openMs:opened-started,settingsReadMs:settingsRead-opened,spikeReadMs:spikeRead-settingsRead,clientsReadMs:clientsRead-spikeRead,scriptsReadMs:seedRead-clientsRead,seedReadMs:seedRead-started,initializeMs:initialized-seedRead,journalReadMs:journalRead-initialized,replayMs:end-journalRead,totalMs:end-started,clients:seed.length,events:journal.length,capacity:journalCapacity_(data.lastRow)});}
   return {state,history,spike};
 }
 function replayCRMJournal_(state,journal,indexed=true){
