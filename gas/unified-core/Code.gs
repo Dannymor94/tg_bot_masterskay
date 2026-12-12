@@ -2458,7 +2458,7 @@ function pilotExtendPlan_(rows,x,state,limit,today,skipCatalogConflicts=false){
  summary.changed=summary.headerUpgrade||summary.datesUpdated>0||count>0;
  return {rows:out,summary};
 }
-function pilotExtendRead_(cfg,p){
+function pilotExtendRead_(cfg,p,syncMeta=null){
  require_(cfg.mode==='PILOT','Existing extension requires the current PILOT workbook');
  const book=SpreadsheetApp.openById(cfg.sheetId),client=book.getSheetByName('Клиенты');
  require_(client&&client.getLastColumn()<=11&&client.getMaxColumns()>=11&&client.getLastRow()>=2&&client.getLastRow()<=PILOT_INITIAL_LIMIT_+1,'Unexpected client sheet dimensions');
@@ -2468,7 +2468,7 @@ function pilotExtendRead_(cfg,p){
  const sourceId=p.getProperty('CRM_IMPORT_SOURCE_ID')||cfg.sheetId,tabName=str_(p.getProperty('CRM_IMPORT_SOURCE_TAB')),visitHeader=str_(p.getProperty('CRM_IMPORT_LAST_VISIT_HEADER'));
  require_(sourceId!==p.getProperty('CRM_DEMO_SHEET_ID')&&tabName&&visitHeader,'Set explicit private source tab and visit column');
  // An explicitly mapped source can be an existing non-operational tab of the SAME workbook.
- if(sourceId===cfg.sheetId)require_(!['Клиенты','Настройки','Скрипты','История',LOG_SHEET,'Справочники','Меню'].includes(tabName),'Use a dedicated non-operational import source tab');
+ if(sourceId===cfg.sheetId)require_(!['Клиенты','Настройки','Скрипты','История',LOG_SHEET,'Справочники','Меню','Доступ сотрудников'].includes(tabName),'Use a dedicated non-operational import source tab');
  const tab=SpreadsheetApp.openById(sourceId).getSheetByName(tabName);
  require_(tab&&tab.getLastRow()<=20000&&tab.getLastColumn()<=100,'Source unavailable or too large');
  const raw=tab.getDataRange().getDisplayValues(),today=day_(new Date().toISOString());
@@ -2478,11 +2478,11 @@ function pilotExtendRead_(cfg,p){
  const x=pilotSource_(raw,{visitHeader,today,strict:true,catalogOnly:importMode==='catalog_only'}),plan=pilotExtendPlan_(rows,x,loaded.state,limit,today,skipCatalogConflicts);
  if(plan.summary.ready)pilotExtendStateCheck_(loaded.state,loadCRM_(cfg,plan.rows.slice(1)).state,plan.rows);
  require_(pilotExtendProtectedDigest_(book)===protectedDigest,'Protected sheets changed during preview');
- const digest=webDigest_({type:'existing-pilot-extension-v1',importMode,skipCatalogConflicts,target:cfg.sheetId,sourceId,tabName,visitHeader,limit,today,raw,rows,protectedDigest});
+ const digest=webDigest_({type:'existing-pilot-extension-v1',...(syncMeta?{syncMeta}:{}),importMode,skipCatalogConflicts,target:cfg.sheetId,sourceId,tabName,visitHeader,limit,today,raw,rows,protectedDigest});
  return {book,client,rows,loaded,plan,protectedDigest,digest,sourceTab:tab,sourceDigest:webDigest_(raw),importMode,skipCatalogConflicts};
 }
 function pilotExtendProtectedDigest_(book){
- const names=['Настройки','Скрипты','История',LOG_SHEET,'Справочники','Меню'];
+ const names=['Настройки','Скрипты','История',LOG_SHEET,'Справочники','Меню','Доступ сотрудников'];
  return webDigest_(names.map((n,i)=>{const sh=book.getSheetByName(n);if(i>=4&&!sh)return [n,null];require_(sh,'Missing protected CRM sheet');const range=sh.getDataRange();return [n,range.getValues(),range.getFormulas()];}));
 }
 function pilotExtendStateCheck_(before,after,rows){
@@ -2586,7 +2586,11 @@ function applyCRMExistingPilotImport(){
  const lock=LockService.getScriptLock();require_(lock.tryLock(5000),'CRM busy');
  try{
   const p=PropertiesService.getScriptProperties(),cfg=config_(),x=pilotExtendRead_(cfg,p);
-  require_(p.getProperty('CRM_WORK_MAINTENANCE')!=='yes','CRM maintenance blocks import');
+  return pilotExtendApplyLocked_(cfg,p,x);
+ }finally{lock.releaseLock();}
+}
+function pilotExtendApplyLocked_(cfg,p,x){
+  require_(p.getProperty('CRM_WORK_MAINTENANCE')==='yes','Approve exact preview: CRM maintenance required');
   require_(x.plan.summary.ready,'Resolve import conflicts before applying');
   if(!x.plan.summary.changed){const result={...x.plan.summary,applied:false,noop:true};console.log(JSON.stringify(result));return result;}
   require_(p.getProperty('CRM_PILOT_EXTEND_APPROVED_DIGEST')===x.digest&&p.getProperty('CRM_PILOT_EXTEND_MAINTENANCE')==='yes','Approve exact preview and maintenance window');
@@ -2608,6 +2612,46 @@ function applyCRMExistingPilotImport(){
   require_(pilotExtendProtectedDigest_(x.book)===x.protectedDigest,'Protected sheets changed; stop and reconcile');
   pilotExtendStateCheck_(x.loaded.state,loadCRM_(cfg).state,rows);
   const result={...x.plan.summary,applied:true};console.log(JSON.stringify(result));return result;
+}
+// SYNC-01: manually exported, private, explicitly mapped source; no automated outreach or API token.
+function visitSyncMeta_(p,cfg,today){
+ const sourceId=p.getProperty('CRM_IMPORT_SOURCE_ID'),tab=str_(p.getProperty('CRM_IMPORT_SOURCE_TAB')),visitHeader=str_(p.getProperty('CRM_IMPORT_LAST_VISIT_HEADER')),exportedDay=str_(p.getProperty('CRM_SYNC_SOURCE_EXPORTED_DAY'));
+ require_(cfg.mode==='PILOT'&&sourceId&&sourceId!==cfg.sheetId&&sourceId!==p.getProperty('CRM_DEMO_SHEET_ID')&&tab&&visitHeader,'Set distinct private export source and explicit columns');
+ require_(followDay_(today)&&followDay_(exportedDay)&&exportedDay<=today&&(Date.parse(today)-Date.parse(exportedDay))/86400000<=7,'Export day missing, future or older than 7 days');
+ require_(p.getProperty('CRM_PILOT_IMPORT_MODE')==='catalog_only','Sync must be catalog_only');
+ return {schema:1,sourceId,tab,visitHeader,exportedDay};
+}
+function visitSyncRead_(cfg,p){
+ const meta=visitSyncMeta_(p,cfg,day_(new Date().toISOString()));
+ const x=pilotExtendRead_(cfg,p,meta);
+ require_(x.importMode==='catalog_only','Unexpected sync mode');
+ require_(x.plan.rows.slice(x.rows.length).every(r=>r[8]==='unknown'&&r[9]==='unknown'),'Sync cannot grant new permissions');
+ return x;
+}
+function previewCRMVisitSync(){
+ const lock=LockService.getScriptLock();require_(lock.tryLock(5000),'CRM busy');
+ try{
+  const p=PropertiesService.getScriptProperties(),cfg=config_(),x=visitSyncRead_(cfg,p);
+  const result={schema:1,readOnly:true,sourceFreshness:'operator_attested',...x.plan.summary,digest:x.digest,automaticallyApproved:0};
+  console.log(JSON.stringify(result));return result;
+ }finally{lock.releaseLock();}
+}
+function applyCRMVisitSync(){
+ const lock=LockService.getScriptLock();require_(lock.tryLock(5000),'CRM busy');
+ try{
+  const p=PropertiesService.getScriptProperties(),cfg=config_();
+  require_(p.getProperty('CRM_WORK_MAINTENANCE')==='yes','CRM maintenance required');
+  require_(!p.getProperty('CRM_STAFF_ACCESS_PENDING'),'Resolve pending staff access first');
+  const x=visitSyncRead_(cfg,p);
+  if(!x.plan.summary.changed)return pilotExtendApplyLocked_(cfg,p,x);
+  // An exact fresh backup must agree with the live journal and protected seed before any write.
+  const backupId=p.getProperty('CRM_RECOVERY_COPY_ID');
+  require_(backupId&&backupId!==cfg.sheetId&&backupId!==p.getProperty('CRM_DEMO_SHEET_ID')&&backupId!==p.getProperty('CRM_IMPORT_SOURCE_ID'),'Set distinct private recovery copy');
+  const b=SpreadsheetApp.openById(backupId);
+  require_(recoveryStateFingerprint_(x.loaded.state)===recoveryStateFingerprint_(loadCRM_({...cfg,sheetId:backupId}).state)&&
+    pilotExtendProtectedDigest_(b)===x.protectedDigest&&
+    recoverySheetFingerprint_(b,'Клиенты')===recoverySheetFingerprint_(x.book,'Клиенты'),'Recovery copy differs from current CRM');
+  return pilotExtendApplyLocked_(cfg,p,x);
  }finally{lock.releaseLock();}
 }
 
