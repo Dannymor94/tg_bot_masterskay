@@ -326,6 +326,13 @@ async function main(){
    await p.locator('#contact-field-fullName').fill('Не сохранять');
    await p.locator('#contact-cancel').click();
    ck(await p.locator('#name').textContent()==='Анна Тестовая','cancel does not change profile');
+   const backReads=calls.filter(x=>x.actor==='101'&&x.action==='catalog').length,backRows=journal.length;
+   await p.locator('#card-back').click();
+   await p.locator('#client-list button').filter({hasText:'Анна Тестовая'}).waitFor({state:'visible'});
+   ck(calls.filter(x=>x.actor==='101'&&x.action==='catalog').length===backReads+1&&journal.length===backRows,'profile back reloads invalidated catalog exactly once without mutation');
+   await p.locator('#client-list button').filter({hasText:'Анна Тестовая'}).click();
+   await p.locator('#contact-edit').waitFor({state:'visible'});
+   ck((await p.locator('#contact-profile-summary').textContent()).includes('@fixture_person'),'reopened card has saved profile');
    ck(!errors.length,'r75 browser JS errors: '+errors.join(';'));
    await employee.ctx.close();await admin.ctx.close();
   }
