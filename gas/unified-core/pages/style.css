@@ -92,3 +92,5 @@ button.danger{border:1px solid #a34a45;color:var(--text);background:color-mix(in
 .contact-quick{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:6px 0}.contact-quick button{min-height:44px;white-space:normal;overflow-wrap:anywhere}#contact-quick-editor label{display:block;margin-top:8px}#contact-quick-editor input{width:100%;min-height:44px}#contact-quick-editor .row{margin-top:8px}@media(max-width:350px){.contact-quick{grid-template-columns:1fr}}:root[data-font=large] .contact-quick,:root[data-font=xlarge] .contact-quick{grid-template-columns:1fr}
 
 .quick-outcome-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:6px 0}.quick-outcome-grid button{min-height:44px;white-space:normal;overflow-wrap:anywhere}#day-lanes{margin:4px 0 8px}#prep-actions button{min-height:44px;margin:4px 0}@media(max-width:350px){.quick-outcome-grid{grid-template-columns:1fr}}:root[data-font=large] .quick-outcome-grid,:root[data-font=xlarge] .quick-outcome-grid{grid-template-columns:1fr}
+
+#help-change:empty{display:none}#wa-compose{min-height:48px;margin-bottom:6px}

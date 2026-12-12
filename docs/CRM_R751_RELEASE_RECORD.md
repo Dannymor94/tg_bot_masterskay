@@ -38,3 +38,6 @@ Exact a62651d CI PASS: 48993749749 / 48993749785. P2-02 verified; P1-01 code mit
 
 ## CONTACT-QUICK
 User approved minimal amendment before rollout. Quick TG/MAX and scoped permission retention via contact_profile_v2; v1 replay unchanged. Targeted UI 29, existing backend 27, scoped 14 PASS. New CI and manifest pending; previous green candidate no longer used for publication. See CRM_R751_CONTACT_QUICK.md. No live changes.
+
+## UX-COMFORT first batch
+Approved targeted convenience changes after audit. UI context 33 targeted PASS, syntax/DOM check, new browser checks pending. No new server commands, production data changes or deployment. Prior green manifest superseded. See CRM_R751_UX_COMFORT.md.

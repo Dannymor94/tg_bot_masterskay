@@ -248,6 +248,7 @@ async function main(){
    async function connect(actor){
     const ctx=await browser.newContext({viewport:{width:390,height:800},reducedMotion:'reduce'}),page=await ctx.newPage();
     page.on('pageerror',e=>errors.push(String(e)));
+    await page.addInitScript(()=>{window.copied=[];Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async v=>{window.copied.push(v);}}});});
     await page.route('**/*',async route=>{
      const url=route.request().url();
      if(url.startsWith(origin+'/'))return route.continue();
@@ -284,9 +285,10 @@ async function main(){
    await e.locator('#start').click();await e.locator('#card').waitFor({state:'visible'});
    ck(await e.locator('#name').textContent()==='Анна Тестовая','r75 eligible client priority');
    ck(await e.locator('#pick-tg').isDisabled()&&!await e.locator('#pick-wa').isDisabled(),'r75 scoped channel buttons');
-   await e.locator('#pick-wa').click();await e.waitForFunction(()=>window.opened.length===1);
-   ck(calls.some(x=>x.actor==='202'&&x.action==='evidence_use')&&await e.evaluate(()=>window.opened[0].startsWith('https://wa.me/')),'r75 one-click checked channel');
    ck((await e.locator('#help-text').inputValue()).includes('Здравствуйте, Анна'),'r75 approved script');
+   const beforeCombined=journal.length;await e.locator('#help-text').fill('Синтетический уточнённый текст');await e.locator('#wa-compose').click();await e.waitForFunction(()=>window.opened.length===1);
+   ck(calls.some(x=>x.actor==='202'&&x.action==='evidence_use')&&await e.evaluate(()=>window.opened[0].startsWith('https://wa.me/')&&window.copied.at(-1)==='Синтетический уточнённый текст'),'comfort one-click copy and checked WA');
+   ck(journal.length===beforeCombined+1&&await e.locator('#help-text').inputValue()==='Синтетический уточнённый текст','grant once and same script draft preserved');
    const quickBefore=journal.length;await e.locator('#quick-sent').click();ck(await e.locator('#choices button').filter({hasText:'Написал, жду ответа'}).getAttribute('aria-pressed')==='true'&&journal.length===quickBefore,'comfort quick result preselected no write');await e.locator('#reset').click();await e.locator('#cancel').click();
    await p.locator('summary').filter({hasText:'Сотрудники и доступ'}).click();
    await p.getByRole('button',{name:'Открыть управление сотрудниками',exact:true}).click();
