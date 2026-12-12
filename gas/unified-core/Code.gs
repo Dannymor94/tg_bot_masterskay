@@ -1006,7 +1006,7 @@ function crmProfileIdentities_(x){
 }
 function crmProfileDuplicate_(s,id,profile){
  const keys=crmProfileIdentities_(profile);
- return Object.values(s.contacts).some(c=>c.id!==id&&[...crmProfileIdentities_(crmProfile_(c))].some(k=>keys.has(k)));
+ return Object.values(s.contacts).some(c=>c.id!==id&&[...crmProfileIdentities_(crmProfile_(c)),...(s.profileReserved?.[c.id]||[])].some(k=>keys.has(k)));
 }
 function crmProfileEditable_(s,c,a){
  return s.mode==='PILOT'&&!!c&&c.owner===a&&!c.testArchived&&!['optout','invalid','closed'].includes(c.status)&&!staffPaused_(s,a);
@@ -1015,7 +1015,11 @@ function crmProfileChanged_(before,after){return CRM_PROFILE_KEYS_.filter(k=>bef
 function crmProfileApply_(s,op){
  const c=s.contacts[op.id],profile=crmProfileNormalize_(op.profile,day_(op.at));
  require_(Object.keys(op).sort().join('|')==='actor|at|id|profile|rev|type'&&crmProfileEditable_(s,c,op.actor)&&analyticsTime_(op.at)&&op.rev===c.rev+1&&profile&&JSON.stringify(profile)===JSON.stringify(op.profile)&&!crmProfileDuplicate_(s,c.id,profile),'Invalid profile amendment');
- const changed=crmProfileChanged_(crmProfile_(c),profile);require_(changed.length>0,'Empty profile amendment');
+ const previous=crmProfile_(c),changed=crmProfileChanged_(previous,profile);require_(changed.length>0,'Empty profile amendment');
+ if(!s.profileSeed)s.profileSeed=Object.create(null);
+ if(!s.profileSeed[c.id])s.profileSeed[c.id]={fullName:c.fullName,firstName:c.firstName,phone:c.phone};
+ if(!s.profileReserved)s.profileReserved=Object.create(null);
+ s.profileReserved[c.id]=[...new Set([...(s.profileReserved[c.id]||[]),...crmProfileIdentities_(previous),...crmProfileIdentities_(profile)])];
  // Address changes must never inherit permission for the old destination.
  if(changed.some(k=>['phone','wa','tg','max'].includes(k))){
   c.eligible=false;c.workGrant=null;
@@ -2678,8 +2682,7 @@ function pilotExtendPlan_(rows,x,state,limit,today,skipCatalogConflicts=false){
  require_(rows[0].slice(0,10).join('|')===PILOT_CLIENT_HEADER_.join('|')&&['','last_visit_day'].includes(rows[0][10]),'Invalid existing seed header');
  require_(rows[0][10]!==''||rows.slice(1).every(r=>r[10]===''),'Unmapped existing visit column');
  require_(state.mode==='PILOT'&&Object.keys(state.contacts).length===rows.length-1,'Existing seed/state mismatch');
- // Import reconciliation must be explicitly redesigned before extending a journal with profile edits.
- require_(!Object.keys(state.profileChanges||{}).length,'Profile amendments require import reconciliation');
+
  const candidates=x.catalogOnly?x.catalogCandidates:x.eligible;
  const out=[PILOT_CLIENT_HEADER_V2_.slice()],byPhone=new Map(),blocked=new Set(x.blockedPhones),source=new Map(candidates.map(c=>[c.phone,c]));
  const summary={existing:rows.length-1,sourceRows:x.summary.rows,sourceEligible:x.summary.eligible,sourceDeniedRows:x.summary.deniedRows,sourceInvalidRows:x.summary.invalid,sourceDuplicates:x.summary.duplicates,sourceBlockedNumbers:x.summary.blockedNumbers,sourceUnknownVisit:x.summary.unknownVisitEligible,matched:0,datesUpdated:0,added:0,excludedExisting:0,blockedExisting:0,identityConflicts:0,invalidVisitRows:x.summary.invalidVisitRows,headerUpgrade:rows[0][10]==='',remainingNew:0};
@@ -2687,7 +2690,8 @@ function pilotExtendPlan_(rows,x,state,limit,today,skipCatalogConflicts=false){
  let maxId=0;
  for(const row of rows.slice(1)){
   const id=str_(row[0]),c=state.contacts[id],profile=pilotProfile_(row),phone=digits_(profile.phone);
-  require_(c&&/^pilot-\d{6}$/.test(id)&&!byPhone.has(phone)&&c.phone===profile.phone&&c.fullName===profile.fullName&&c.firstName===profile.firstName,'Existing seed identity conflict');
+  const identity=state.profileSeed?.[id]||c;
+  require_(c&&identity&&/^pilot-\d{6}$/.test(id)&&!byPhone.has(phone)&&identity.phone===profile.phone&&identity.fullName===profile.fullName&&identity.firstName===profile.firstName,'Existing seed identity conflict');
   require_(row.every(v=>typeof v==='string'||typeof v==='number')&&row.every(v=>typeof v!=='string'||!v.startsWith('=')),'Unsafe existing seed value');
   require_(visitDay_(row[10],today)!==null&&str_(row[10])===visitDay_(row[10],today),'Invalid existing visit date');
   byPhone.set(phone,id);maxId=Math.max(maxId,Number(id.slice(6)));
@@ -2696,12 +2700,22 @@ function pilotExtendPlan_(rows,x,state,limit,today,skipCatalogConflicts=false){
   else if(blocked.has(phone)){summary.blockedExisting++;}
   else if(match){
    summary.matched++;
-   if(match.name!==profile.fullName||match.first!==profile.firstName){summary.identityConflicts++;if(skipCatalogConflicts)summary.skippedIdentityConflicts++;}
-   else if(match.lastVisitDay>row[10]){next[10]=match.lastVisitDay;summary.datesUpdated++;}
+   const amended=!!state.profileChanges?.[id];
+   if(!(match.name===profile.fullName&&match.first===profile.firstName||amended&&match.name===c.fullName&&match.first===c.firstName)){summary.identityConflicts++;if(skipCatalogConflicts)summary.skippedIdentityConflicts++;}
+   else if(!amended&&match.lastVisitDay>row[10]){next[10]=match.lastVisitDay;summary.datesUpdated++;}
   }
   out.push(next);
  }
- const fresh=candidates.filter(c=>!byPhone.has(c.phone));
+ // Reserve every edited phone (original/current/secondary) before extending the immutable seed.
+ // Do not guess whether a historical number now belongs to a different person.
+ const reserved=new Map();
+ for(const c of Object.values(state.contacts))for(const k of [...crmProfileIdentities_(crmProfile_(c)),...(state.profileReserved?.[c.id]||[])])if(k.startsWith('phone:')){
+   const n=k.slice(6);require_(!reserved.has(n)||reserved.get(n)===c.id,'Ambiguous historical phone reservation');reserved.set(n,c.id);
+ }
+ for(const [n,id] of reserved)if(!byPhone.has(n)&&blocked.has(n)&&!['optout','invalid'].includes(state.contacts[id].status))summary.blockedExisting++;
+ const reservedMatches=candidates.filter(c=>!byPhone.has(c.phone)&&reserved.has(c.phone));
+ if(reservedMatches.length){summary.reservedPhoneMatches=reservedMatches.length;for(const m of reservedMatches){const c=state.contacts[reserved.get(m.phone)],seed=state.profileSeed?.[c.id]||c;if(!(m.name===c.fullName&&m.first===c.firstName||m.name===seed.fullName&&m.first===seed.firstName)){summary.identityConflicts++;if(skipCatalogConflicts)summary.skippedIdentityConflicts++;}}}
+ const fresh=candidates.filter(c=>!byPhone.has(c.phone)&&!reserved.has(c.phone));
  const count=Math.min(limit,fresh.length,PILOT_INITIAL_LIMIT_-summary.existing);
  require_(maxId+count<=999999,'Client ID range exhausted');
  for(const c of fresh.slice(0,count)){
@@ -2747,7 +2761,7 @@ function pilotExtendStateCheck_(before,after,rows){
  require_(nextKeys.length===rows.length-1&&oldKeys.every(id=>after.contacts[id]),'Client count/identity readback failed');
  const strip=c=>{const x=Object.assign({},c);delete x.lastVisitDay;return x;};
  require_(oldKeys.every(id=>JSON.stringify(strip(before.contacts[id]))===JSON.stringify(strip(after.contacts[id]))),'Existing client state changed');
- require_(rows.slice(1).every(r=>after.contacts[r[0]]?.lastVisitDay===r[10]),'Visit date readback failed');
+ require_(rows.slice(1).every(r=>after.contacts[r[0]]?.lastVisitDay===(before.profileChanges?.[r[0]]?before.contacts[r[0]].lastVisitDay:r[10])),'Visit date readback failed');
  const rest=s=>{const x=Object.assign({},s,{seen:[...s.seen]});delete x.contacts;return x;};
  require_(JSON.stringify(rest(before))===JSON.stringify(rest(after)),'Existing journal projection changed');
 }
