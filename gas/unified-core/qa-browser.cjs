@@ -308,7 +308,7 @@ async function main(){
    await p.locator('#contact-edit').waitFor({state:'visible'});
    await p.locator('#contact-edit').click();
    await p.locator('#contact-field-wa').fill('+12025550102');
-   ck(await p.locator('#card-back').isDisabled(),'contact draft blocks leaving card');
+   ck(await p.locator('#card-back').isDisabled()&&await p.locator('#nav-home').isDisabled()&&await p.locator('#nav-clients').isDisabled(),'contact draft blocks leaving card');
    await p.locator('#contact-save').click();
    await p.waitForFunction(()=>document.getElementById('status').textContent.includes('уже есть у другого клиента'));
    ck(await p.locator('#contact-field-wa').inputValue()==='+12025550102','duplicate retains input');
