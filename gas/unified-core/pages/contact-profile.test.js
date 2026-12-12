@@ -9,6 +9,15 @@ async function run(src){
  ck(api.quickUsername(' Example_Test ')==='@example_test'&&api.quickUsername('@Example_Test')==='@example_test'&&!api.quickUsername('https://t.me/abcde')&&!api.quickUsername('@a'),'quick username normalization');
  ck(api.preferredMessenger(snap)==='wa'&&api.preferredMessenger({...snap,defaultMessenger:'max'})==='max'&&api.preferredMessenger({...snap,defaultMessenger:'max',card:{...card,contactProfile:{...profile,preferredMessenger:'tg'}}})==='tg','default and individual precedence');
  ck(api.contactDestination(state,'wa').url==='https://wa.me/79000000002','separate WA');
+ const msg='Мария, здравствуйте! & + ? # %\nСледующая строка.';
+ const wa=api.composeTarget(state,'wa',msg),tg=api.composeTarget(state,'tg',msg);
+ ck(wa.prefilled&&decodeURIComponent(wa.url.split('?text=')[1])===msg&&tg.prefilled&&decodeURIComponent(tg.url.split('?text=')[1])===msg,'exact Unicode text in WA/TG');
+ ck(!api.composeTarget(state,'wa','я'.repeat(1600)).prefilled&&!api.composeTarget(state,'max',msg).prefilled&&!api.composeTarget(state,'wa',msg,false).prefilled,'long/MAX/disabled use copy fallback');
+ ck(!api.composeTarget({...state,dirty:true},'wa',msg)&&!api.composeTarget({...state,snapshot:{...snap,workMaintenance:true}},'tg',msg),'same guards');
+ ck(api.autoPreferences({prefill:false,fastConfirm:true,showNext:'no'}).prefill===false&&api.autoPreferences({prefill:false,fastConfirm:true,showNext:'no'}).fastConfirm&&api.autoPreferences({showNext:'no'}).showNext,'typed settings');
+ const prepared={id:card.id,rev:card.rev,channel:'wa',message:msg,prefill:true,target:wa,at:1000};
+ ck(api.readyCompose(state,prepared,msg,2000)&&!api.readyCompose(state,prepared,msg,11001)&&!api.readyCompose(state,prepared,msg+'!',2000),'temporary prepared target validity');
+ ck(!api.readyCompose({...state,snapshot:{...snap,card:{...card,rev:2}}},prepared,msg,2000),'stale card blocked');
  ck(api.contactDestination(state,'tg').url==='https://t.me/example_test','TG username');
  ck(api.contactDestination(state,'max').url===profile.max,'MAX profile');
  ck(api.contactDestination(state,'call').url==='tel:'+profile.phone,'main phone');

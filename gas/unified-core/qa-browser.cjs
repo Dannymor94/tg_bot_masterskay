@@ -286,8 +286,8 @@ async function main(){
    ck(await e.locator('#name').textContent()==='Анна Тестовая','r75 eligible client priority');
    ck(await e.locator('#pick-tg').isDisabled()&&!await e.locator('#pick-wa').isDisabled(),'r75 scoped channel buttons');
    ck((await e.locator('#help-text').inputValue()).includes('Здравствуйте, Анна'),'r75 approved script');
-   const beforeCombined=journal.length;await e.locator('#help-text').fill('Синтетический уточнённый текст');await e.locator('#wa-compose').click();await e.waitForFunction(()=>window.opened.length===1);
-   ck(calls.some(x=>x.actor==='202'&&x.action==='evidence_use')&&await e.evaluate(()=>window.opened[0].startsWith('https://wa.me/')&&window.copied.at(-1)==='Синтетический уточнённый текст'),'comfort one-click copy and checked WA');
+   const beforeCombined=journal.length;await e.locator('#help-text').fill('Синтетический уточнённый текст');await e.locator('#wa-compose').click();await e.waitForFunction(()=>window.opened.length===1||document.getElementById('wa-compose').textContent.includes('Открыть готовый диалог'));if(await e.evaluate(()=>window.opened.length===0))await e.locator('#wa-compose').click();await e.waitForFunction(()=>window.opened.length===1);
+   ck(calls.some(x=>x.actor==='202'&&x.action==='evidence_use')&&await e.evaluate(()=>window.opened[0].startsWith('https://wa.me/')&&new URL(window.opened[0]).searchParams.get('text')==='Синтетический уточнённый текст'&&window.copied.length===0),'comfort one-click copy and checked WA');
    ck(journal.length===beforeCombined+1&&await e.locator('#help-text').inputValue()==='Синтетический уточнённый текст','grant once and same script draft preserved');
    const quickBefore=journal.length;await e.locator('#quick-sent').click();ck(await e.locator('#choices button').filter({hasText:'Написал, жду ответа'}).getAttribute('aria-pressed')==='true'&&journal.length===quickBefore,'comfort quick result preselected no write');await e.locator('#reset').click();await e.locator('#cancel').click();
    await p.locator('summary').filter({hasText:'Сотрудники и доступ'}).click();
