@@ -3021,6 +3021,7 @@ function applyCRMLegacySeedHold(){
  try{
   const cfg=config_(),p=PropertiesService.getScriptProperties(),backupId=p.getProperty('CRM_RECOVERY_COPY_ID');
   require_(cfg.mode==='PILOT'&&p.getProperty('CRM_WORK_MAINTENANCE')==='yes'&&!p.getProperty('CRM_STAFF_ACCESS_PENDING'),'PILOT maintenance and settled staff required');
+  require_(staffConsistencyRead_(cfg,p).summary.consistent,'Resolve staff access audit first');
   const loaded=loadCRM_(cfg),s=loaded.state,preview=legacySeedHoldPreview_(s,webDigest_);
   if(!preview.pending){p.deleteProperty('CRM_LEGACY_HOLD_APPROVED_DIGEST');const result={applied:false,noop:true,pending:0};console.log(JSON.stringify(result));return result;}
   require_(preview.pending===1&&p.getProperty('CRM_LEGACY_HOLD_APPROVED_DIGEST')===preview.digest,'Approve exact one-profile preview');
@@ -3352,7 +3353,7 @@ function sessionAuth_(req,now,cfg,sign){
 }
 
 // Shared-core API. Disabled by default. No doGet or public HTML RPC.
-const WEB_PROTOCOL_='crm-demo-v1',CRM_RELEASE_='1.2.0-r7',CRM_BUILD_='1.2.0-r7.5.0';
+const WEB_PROTOCOL_='crm-demo-v1',CRM_RELEASE_='1.2.0-r7',CRM_BUILD_='1.2.0-r7.5.1';
 function webParse_(raw){
  if(typeof raw!=='string'||raw.length>14000)return null;
  let v;try{v=JSON.parse(raw);}catch(_){return null;}
@@ -3804,7 +3805,7 @@ function webPlan_(loaded,a,request,now,staff,admins,digest,analyticsEnabled=fals
 }
 function workTransportGate_(cfg,req,p){
  if(cfg.mode!=='PILOT')return null;
- if(req.clientBuild!=='r7.5.0')return 'VERSION';
+ if(req.clientBuild!=='r7.5.1')return 'VERSION';
  if(p.getProperty('CRM_WORK_MAINTENANCE')==='yes'&&!['home','catalog','open','history','report','report_export','evidence_search','evidence_view'].includes(req.command.action))return 'DISABLED';
  return null;
 }

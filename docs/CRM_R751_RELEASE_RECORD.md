@@ -32,3 +32,6 @@ fbf06d6 exact CI PASS: 48958783898 / 48958783931. P2-01 fixed and CI confirmed. 
 
 ## RELEASE-01 follow-up
 54bcedf Python/JS PASS, Chromium FAIL (48960008439). Fixed queued+unverified hint without weakening test. Added editor-only legacy hold and compatible replay test; targeted UI 22 / server 17 PASS in isolated JS. Full CI and operator hold/backup/restore pending. See CRM_R751_LEGACY_HOLD.md.
+
+## Candidate preparation
+Exact a62651d CI PASS: 48993749749 / 48993749785. P2-02 verified; P1-01 code mitigation and synthetic replay pass, real one-profile hold pending approved maintenance action. Versioned candidate r7.5.1 prepared with synchronized gate/cache, manifest test, explicit staff consistency precondition, old-build rejection tests. New exact-head CI pending. Compatible recovery uses same decoder under maintenance. No live restore, hold, merge or deployment. See CRM_R751_CANDIDATE_RUNBOOK.md.
