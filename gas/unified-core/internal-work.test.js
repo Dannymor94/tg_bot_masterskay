@@ -14,6 +14,8 @@ function run(src,ui){
  ck(!a.progress(st,'101',day).includes('Прежняя методика'),'no false midnight legacy');
  ck(a.report(st,day,['101'],'101').text.includes('План ещё не сформирован'),'report no plan');
  ck(a.gate({mode:'PILOT'},req('home',{},'r7.4.1'),{getProperty:()=>null})==='VERSION','old UI gate');
+ ck(a.gate({mode:'PILOT'},req('home',{},'r7.4.3'),{getProperty:()=>null})==='VERSION','deployed r743 UI cannot mutate r75');
+ ck(a.gate({mode:'PILOT'},req('home',{},'r7.5.0'),{getProperty:()=>null})===null,'r75 release gate exact');
  ck(a.gate({mode:'PILOT'},req('plan'),{getProperty:()=>'yes'})==='DISABLED','maintenance');
  ck(a.gate({mode:'PILOT'},req('home'),{getProperty:()=>'yes'})===null,'maintenance read');
  const start=go('plan');ck(start.ok&&start.snapshot.plan.length===10&&start.snapshot.progress.count===0,'plan 10 no credit');
