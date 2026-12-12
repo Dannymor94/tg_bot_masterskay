@@ -1042,8 +1042,8 @@ function rows_(sheet,width){
   require_(n<=CRM_JOURNAL_LIMIT_+1,'CRM sheet capacity reached');
   return n<2?[]:sheet.getRange(2,1,n-1,width).getValues().filter(r=>r.some(v=>v!==''));
 }
-function loadCRM_(cfg,seedOverride){
-  const spike=demoLog_(cfg),book=SpreadsheetApp.openById(cfg.sheetId),settings=Object.create(null);
+function loadCRM_(cfg,seedOverride,metrics){
+  const started=Date.now(),spike=demoLog_(cfg),book=SpreadsheetApp.openById(cfg.sheetId),settings=Object.create(null);
   rows_(book.getSheetByName('Настройки'),3).forEach(r=>{
     require_(!Object.prototype.hasOwnProperty.call(settings,r[0]),'Duplicate setting');
     settings[String(r[0])]=String(r[1]);
@@ -1057,10 +1057,13 @@ function loadCRM_(cfg,seedOverride){
     clientWidth=header[10]==='last_visit_day'?11:10;
   }
   // The extension preview may replay the same immutable journal against a proposed seed in memory.
-  const state=initial_(settings,seedOverride===undefined?rows_(clients,clientWidth):seedOverride,rows_(book.getSheetByName('Скрипты'),3));
+  const seed=seedOverride===undefined?rows_(clients,clientWidth):seedOverride,scripts=rows_(book.getSheetByName('Скрипты'),3),seedRead=Date.now();
+  const state=initial_(settings,seed,scripts),initialized=Date.now();
   const history=book.getSheetByName('История');
   require_(history&&history.getRange(1,1,1,8).getValues()[0].join('|')===HISTORY_HEADER.join('|'),'Invalid journal header');
-  replayCRMJournal_(state,rows_(history,8));
+  const journal=rows_(history,8),journalRead=Date.now();
+  replayCRMJournal_(state,journal);
+  if(metrics){const end=Date.now();Object.assign(metrics,{seedReadMs:seedRead-started,initializeMs:initialized-seedRead,journalReadMs:journalRead-initialized,replayMs:end-journalRead,totalMs:end-started,clients:seed.length,events:journal.length,capacity:journalCapacity_(history.getLastRow())});}
   return {state,history,spike};
 }
 function replayCRMJournal_(state,journal,indexed=true){
@@ -1081,6 +1084,56 @@ function replayCRMJournal_(state,journal,indexed=true){
   });
  }finally{REPLAY_ACTIVITY_INDEX_.delete(state);}
  return state;
+}
+// Editor-only diagnostics. Read-only and aggregate; no customer data or credentials in logs.
+function journalForecast_(journal,lastRow,now){
+ const today=day_(now),start=day_(due_(now,-14)),days=Object.create(null);
+ let first='';
+ for(const row of journal){const at=String(row[1]);if(!analyticsTime_(at))continue;const d=day_(at);if(d>today)continue;if(!first||d<first)first=d;if(d>=start&&d<today)days[d]=(days[d]||0)+1;}
+ const from=first&&first>start?first:start,observed=first?Math.max(0,Math.round((Date.parse(today)-Date.parse(from))/86400000)):0;
+ const completedDaysWithEvents=Object.keys(days).length,events=Object.values(days).reduce((a,b)=>a+b,0),cap=journalCapacity_(lastRow),remaining=Math.max(0,cap.limit-cap.used);
+ const average=observed>=3&&completedDaysWithEvents>=3?events/observed:null;
+ return {remaining,observedCalendarDays:observed,completedDaysWithEvents,eventsInWindow:events,averageEventsPerCalendarDay:average===null?null:Math.round(average*100)/100,estimatedCalendarDaysToFull:average>0?Math.floor(remaining/average):null,includesIdleDays:true};
+}
+function measureCRMPerformance(){
+ const lock=LockService.getScriptLock(),start=Date.now();require_(lock.tryLock(5000),'CRM busy');
+ const lockWaitMs=Date.now()-start;
+ try{
+  const cfg=config_(),metrics={},loaded=loadCRM_(cfg,undefined,metrics),s=loaded.state,now=new Date().toISOString();
+  const actor=cfg.admins[0]||cfg.staff[0],t=Date.now();
+  webSnapshot_(s,actor,now,null);const homeProjectionMs=Date.now()-t,t2=Date.now();
+  clientCatalog_(s,actor,now,{query:'',scope:'all',stage:'all',offset:0});const catalogProjectionMs=Date.now()-t2,t3=Date.now();
+  reportRead_(s,actor,{scope:cfg.admins.includes(actor)?'team':'mine',period:'week'},now,cfg.staff,cfg.admins,true);const weekReportMs=Date.now()-t3;
+  const forecast=journalForecast_(rows_(loaded.history,8),loaded.history.getLastRow(),now);
+  const result={schema:1,readOnly:true,release:CRM_BUILD_,mode:cfg.mode,lockWaitMs,...metrics,homeProjectionMs,catalogProjectionMs,weekReportMs,forecast};
+  console.log(JSON.stringify(result));return result;
+ }finally{lock.releaseLock();}
+}
+function recoveryStateFingerprint_(state){
+ // Compare complete replay state, including Set entries; do not log the digest or source contents.
+ return webDigest_({...state,seen:[...state.seen]});
+}
+function recoverySheetFingerprint_(book,name){
+ const sh=book.getSheetByName(name);if(!sh)return null;
+ const n=sh.getLastRow(),w=sh.getLastColumn();require_(n<=CRM_JOURNAL_LIMIT_+1&&w<=100,'Recovery sheet exceeds safe bounds');
+ if(!n||!w)return webDigest_([]);
+ return webDigest_(sh.getRange(1,1,n,w).getValues());
+}
+function verifyCRMRecoveryCopy(){
+ const lock=LockService.getScriptLock();require_(lock.tryLock(5000),'CRM busy');
+ try{
+  const cfg=config_(),p=PropertiesService.getScriptProperties(),backupId=p.getProperty('CRM_RECOVERY_COPY_ID');
+  require_(cfg.mode==='PILOT'&&p.getProperty('CRM_WORK_MAINTENANCE')==='yes','PILOT maintenance required');
+  require_(backupId&&backupId!==cfg.sheetId&&backupId!==p.getProperty('CRM_DEMO_SHEET_ID'),'Set distinct private recovery copy');
+  require_(!p.getProperty('CRM_STAFF_ACCESS_PENDING'),'Resolve pending access audit first');
+  const start=Date.now(),main=loadCRM_(cfg),backup=loadCRM_({...cfg,sheetId:backupId});
+  const stateMatches=recoveryStateFingerprint_(main.state)===recoveryStateFingerprint_(backup.state);
+  const a=SpreadsheetApp.openById(cfg.sheetId),b=SpreadsheetApp.openById(backupId);
+  const names=[...new Set([...a.getSheets().map(sh=>sh.getName()),...b.getSheets().map(sh=>sh.getName())])].sort();
+  const sheets=names.map(name=>({name,matches:recoverySheetFingerprint_(a,name)===recoverySheetFingerprint_(b,name)}));
+  const result={schema:1,readOnly:true,stateMatches,sheetCount:sheets.length,mismatchedSheets:sheets.filter(x=>!x.matches).length,contacts:Object.keys(main.state.contacts).length,events:main.state.seen.size,elapsedMs:Date.now()-start,workbookMatches:stateMatches&&sheets.every(x=>x.matches),scriptPropertiesVerified:false,restorePerformed:false};
+  console.log(JSON.stringify(result));return result;
+ }finally{lock.releaseLock();}
 }
 function checkCRMConfiguration(){
   const cfg=config_();assertTestBot_(cfg);
