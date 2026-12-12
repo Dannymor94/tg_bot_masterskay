@@ -141,7 +141,7 @@ function contactModeText(snap,now=Date.now()){
  if(snap.staffPaused)return 'Рабочие задачи на паузе. Переходы временно отключены.';
  if(!c||c.testArchived||['closed','invalid','optout'].includes(c.status))return 'Карточка завершена или исключена. Переходы отключены.';
  if(snap.paused&&c.phase==='first')return 'Новые обращения на паузе.';
- if(c.status==='queued')return 'Нажмите «Взять в работу», чтобы продолжить.';
+ if(c.status==='queued')return 'Нажмите «Взять в работу», чтобы продолжить.'+(c.communicationUnverified?' Перед обращением подтвердите основание для нужного канала.':'');
  const keys=['wa','tg','max','call'],available=keys.filter(k=>channelAvailable(snap,k,now));
  if(!available.length&&c.communicationUnverified)return 'Перед обращением подтвердите основание для нужного канала. Внутренняя работа доступна.';
  if(!available.length)return 'Нет доступного канала. Проверьте контактные данные и состояние карточки.';

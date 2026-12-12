@@ -17,6 +17,7 @@ async function run(src){
  ck(api.contactDestination({...state,dirty:true},'wa')===null,'draft');
  ck(api.contactPanelVisible({...snap,card:{...card,status:'queued',canContact:false,canRecord:false}}),'queued owned card keeps channels visible');
  ck(api.contactModeText({...snap,card:{...card,status:'queued'}}).includes('Взять в работу'),'queued reason');
+ ck(api.contactModeText({...snap,card:{...card,status:'queued',communicationUnverified:true}}).includes('подтвердите основание'),'queued unverified explains both conditions');
  ck(api.contactModeText({...snap,workMaintenance:true}).includes('обслуживании'),'maintenance reason');
  ck(api.contactModeText({...snap,staffPaused:true}).includes('паузе'),'staff pause reason');
  ck(api.contactModeText({...snap,card:{...card,communicationUnverified:true,canContact:false}}).includes('подтвердите основание'),'unverified reason');

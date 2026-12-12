@@ -272,6 +272,7 @@ const AN_CHANNELS_=['wa','tg','max','call','other','unknown'];
 function analyticsEnabled_(){return PropertiesService.getScriptProperties().getProperty('CRM_ANALYTICS_V1_ENABLED')==='yes';}
 function analyticsCheckRow_(s,ops,key,actor,receipt){
   followCheckRow_(s,ops,actor,receipt);
+  for(const op of ops.filter(o=>o.type==='legacy_seed_hold_v1'))require_(ops.length===1&&key==='h:'+op.id+':'+op.rev&&actor==='editor:legacy_hold'&&!receipt,'Legacy hold provenance mismatch');
   for(const op of ops.filter(o=>o.type==='contact_profile_v1'))require_(ops.length===1&&key.startsWith('m:')&&actor==='tg:'+op.actor&&receipt?.actor===op.actor&&receipt.action==='contact_edit','Profile provenance mismatch');
   for(const op of ops.filter(o=>o.type==='staff_availability_v1'))require_(key.startsWith('m:')&&actor==='tg:'+op.actor&&receipt?.actor===op.actor&&receipt.action==='staff_availability','Availability provenance mismatch');
   for(const op of ops.filter(o=>o.type==='permission_evidence_v1'))require_(key.startsWith('m:')&&actor==='tg:'+op.actor&&receipt?.actor===op.actor&&receipt.action===(op.change?.evidence===null?'evidence_revoke':'evidence_verify'),'Evidence provenance mismatch');
@@ -1042,6 +1043,11 @@ function apply_(s,op) {
     if(s.profileChanges?.[op.id])for(const k of ['name','fullName','firstName','phone','contactAddresses'])delete patch[k];
     if(Object.prototype.hasOwnProperty.call(patch,'owner')&&patch.owner!==s.contacts[op.id].owner&&s.contacts[op.id].workGrant)s.contacts[op.id].workGrant=null;
     Object.assign(s.contacts[op.id],patch);
+  }else if(op.type==='legacy_seed_hold_v1'){
+    const c=s.contacts[op.id];require_(Object.keys(op).sort().join('|')==='at|id|rev|type'&&s.mode==='PILOT'&&c&&c.eligible===true&&!c.testArchived&&!['closed','invalid','optout'].includes(c.status)&&!c.permissionEvidence&&op.rev===c.rev+1&&analyticsTime_(op.at),'Invalid legacy seed hold');
+    c.eligible=false;c.workGrant=null;c.rev=op.rev;
+    for(const a of Object.keys(s.undo||{}))if(s.undo[a]?.id===c.id)delete s.undo[a];
+    if(c.owner)delete s.pending[c.owner];
   }else if(op.type==='contact_profile_v1'){crmProfileApply_(s,op);
   }else if(op.type==='staff_availability_v1'){
     const valid=id=>typeof id==='string'&&/^[1-9]\d{0,15}$/.test(id)&&Number.isSafeInteger(Number(id));
@@ -1161,8 +1167,9 @@ function replayCRMJournal_(state,journal,indexed=true){
  try{
   journal.forEach(r=>{
     const key=String(r[0]),payload=JSON.parse(String(r[6]));
-    require_(/^(u:[0-9]+|m:[1-9]\d{0,15}:[a-f0-9]{32}|d:[1-9]\d{0,8})$/.test(key)&&!state.seen.has(key)&&Array.isArray(payload.ops),'Invalid event');
+    require_(/^(u:[0-9]+|m:[1-9]\d{0,15}:[a-f0-9]{32}|d:[1-9]\d{0,8}|h:pilot-\d{6}:[1-9]\d*)$/.test(key)&&!state.seen.has(key)&&Array.isArray(payload.ops),'Invalid event');
     if(key.startsWith('d:')){require_(analyticsTime_(String(r[1]))&&r[3]===''&&r[4]==='dynamic_config'&&Number(r[5])===state.cfg.version&&r[7]==='OK','Invalid configuration row metadata');dynJournalApply_(state,key,String(r[2]),payload);state.seen.add(key);return;}
+    if(key.startsWith('h:'))require_(payload.ops.length===1&&payload.ops[0].type==='legacy_seed_hold_v1'&&Object.keys(payload).join('|')==='ops'&&r[3]===payload.ops[0].id&&String(r[1])===payload.ops[0].at&&r[4]==='legacy_seed_hold'&&Number(r[5])===state.cfg.version&&r[7]==='OK','Invalid legacy hold metadata');
     if(key.startsWith('m:')){
       const parts=key.split(':'),receipt=payload.receipt;
       require_(receipt&&receipt.actor===parts[1]&&receipt.id===parts[2]&&/^[a-f0-9]{64}$/.test(receipt.digest)&&typeof receipt.action==='string','Invalid web receipt');
@@ -2570,7 +2577,7 @@ function doPost(e){
       const msg='Ваш рабочий доступ временно на паузе. История сохранена. Для возобновления обратитесь к администратору.';
       try{if(event.kind==='callback')telegram_(cfg,'answerCallbackQuery',{callback_query_id:event.callback,text:msg,show_alert:true});else telegram_(cfg,'sendMessage',{chat_id:event.chat,text:msg,reply_markup:{inline_keyboard:[[chatOpen_()]]},protect_content:true});}catch(_){}return ack_();
     }
-    if(cfg.mode==='PILOT'&&PropertiesService.getScriptProperties().getProperty('CRM_WORK_MAINTENANCE')==='yes'){
+    if(cfg.mode==='PILOT'&&(PropertiesService.getScriptProperties().getProperty('CRM_WORK_MAINTENANCE')==='yes'||legacySeedHoldCandidates_(s).length)){
       if(event.kind==='callback')try{telegram_(cfg,'answerCallbackQuery',{callback_query_id:event.callback,text:'CRM на обслуживании. Запись остановлена.',show_alert:true});}catch(_){}
       else try{telegram_(cfg,'sendMessage',{chat_id:event.chat,text:'CRM на обслуживании. Запись остановлена.',protect_content:true});}catch(_){}return ack_();
     }
@@ -2989,10 +2996,52 @@ function prepareCRMPilotWorkbook(){
   console.log(JSON.stringify(result));return result;
  }finally{lock.releaseLock();}
 }
+// RELEASE-01: legacy positive seed is not proof of permission. Editor-only, explicit and journaled.
+function legacySeedHoldCandidates_(s){
+ return s.mode==='PILOT'?Object.values(s.contacts).filter(c=>c.eligible===true&&!c.testArchived&&!['closed','invalid','optout'].includes(c.status)):[];
+}
+function legacySeedHoldPreview_(s,hash){
+ const rows=legacySeedHoldCandidates_(s).map(c=>({id:c.id,rev:c.rev})).sort((a,b)=>a.id.localeCompare(b.id));
+ return {pending:rows.length,digest:hash({type:'legacy_seed_hold_v1',rows,state:hash({...s,seen:[...s.seen]})})};
+}
+function legacySeedHoldRow_(s,now){
+ const rows=legacySeedHoldCandidates_(s);require_(rows.length===1&&!rows[0].permissionEvidence&&analyticsTime_(now),'Expected exactly one legacy positive profile');
+ const c=rows[0],op={type:'legacy_seed_hold_v1',id:c.id,rev:c.rev+1,at:now},key='h:'+c.id+':'+op.rev;
+ require_(!s.seen.has(key),'Legacy hold already recorded');analyticsCheckRow_(s,[op],key,'editor:legacy_hold',null);
+ return [key,now,'editor:legacy_hold',c.id,'legacy_seed_hold',s.cfg.version,JSON.stringify({ops:[op]}),'OK'];
+}
+function previewCRMLegacySeedHold(){
+ const lock=LockService.getScriptLock();require_(lock.tryLock(5000),'CRM busy');
+ try{const cfg=config_(),p=PropertiesService.getScriptProperties();require_(cfg.mode==='PILOT'&&p.getProperty('CRM_WORK_MAINTENANCE')==='yes','PILOT maintenance required');
+  const s=loadCRM_(cfg).state,result={readOnly:true,...legacySeedHoldPreview_(s,webDigest_)};console.log(JSON.stringify(result));return result;
+ }finally{lock.releaseLock();}
+}
+function applyCRMLegacySeedHold(){
+ const lock=LockService.getScriptLock();require_(lock.tryLock(5000),'CRM busy');
+ try{
+  const cfg=config_(),p=PropertiesService.getScriptProperties(),backupId=p.getProperty('CRM_RECOVERY_COPY_ID');
+  require_(cfg.mode==='PILOT'&&p.getProperty('CRM_WORK_MAINTENANCE')==='yes'&&!p.getProperty('CRM_STAFF_ACCESS_PENDING'),'PILOT maintenance and settled staff required');
+  const loaded=loadCRM_(cfg),s=loaded.state,preview=legacySeedHoldPreview_(s,webDigest_);
+  if(!preview.pending){p.deleteProperty('CRM_LEGACY_HOLD_APPROVED_DIGEST');const result={applied:false,noop:true,pending:0};console.log(JSON.stringify(result));return result;}
+  require_(preview.pending===1&&p.getProperty('CRM_LEGACY_HOLD_APPROVED_DIGEST')===preview.digest,'Approve exact one-profile preview');
+  require_(backupId&&backupId!==cfg.sheetId&&backupId!==p.getProperty('CRM_DEMO_SHEET_ID'),'Set distinct private recovery copy');
+  const backup=loadCRM_({...cfg,sheetId:backupId});
+  require_(recoveryStateFingerprint_(s)===recoveryStateFingerprint_(backup.state),'Recovery state mismatch');
+  const a=SpreadsheetApp.openById(cfg.sheetId),b=SpreadsheetApp.openById(backupId);
+  const names=[...new Set([...a.getSheets().map(sh=>sh.getName()),...b.getSheets().map(sh=>sh.getName())])];
+  require_(names.every(name=>recoverySheetFingerprint_(a,name)===recoverySheetFingerprint_(b,name)),'Recovery workbook mismatch');
+  require_(!journalCapacity_(loaded.history.getLastRow()).full,'Journal full');
+  const row=legacySeedHoldRow_(s,new Date().toISOString());
+  p.deleteProperty('CRM_LEGACY_HOLD_APPROVED_DIGEST');
+  replayCRMJournal_(s,[row]);loaded.history.appendRow(row);SpreadsheetApp.flush();
+  const after=loadCRM_(cfg).state;require_(recoveryStateFingerprint_(after)===recoveryStateFingerprint_(s)&&!legacySeedHoldCandidates_(after).length,'Hold readback failed; stop and inspect');
+  const result={applied:true,pending:0,contacts:Object.keys(after.contacts).length,events:after.seen.size};console.log(JSON.stringify(result));return result;
+ }finally{lock.releaseLock();}
+}
 function checkCRMLaunch(){
  const cfg=config_();assertTestBot_(cfg);
  const loaded=loadCRM_(cfg),p=PropertiesService.getScriptProperties(),info=telegram_(cfg,'getWebhookInfo');
- const result={release:CRM_BUILD_,apiRelease:CRM_RELEASE_,journal:journalCapacity_(loaded.history.getLastRow()),dynamicConfig:{version:loaded.state.dynamicConfig?.version||1,active:!!loaded.state.dynamicConfig},mode:cfg.mode,contacts:Object.keys(loaded.state.contacts).length,catalogOnly:Object.values(loaded.state.contacts).filter(c=>c.eligible===false).length,internalWork:Object.values(loaded.state.contacts).filter(c=>!['optout','invalid','closed'].includes(c.status)).length,communicationUnverified:Object.values(loaded.state.contacts).filter(c=>c.eligible===false).length,testArchived:Object.values(loaded.state.contacts).filter(c=>c.testArchived).length,activeWorkPermissions:Object.values(loaded.state.contacts).filter(c=>!!currentWorkGrant_(c,day_(new Date().toISOString()))).length,excluded:Object.values(loaded.state.contacts).filter(c=>['optout','invalid'].includes(c.status)).length,workMaintenance:p.getProperty('CRM_WORK_MAINTENANCE')==='yes',events:loaded.state.seen.size,staff:cfg.staff.length,admins:cfg.admins.length,
+ const result={release:CRM_BUILD_,apiRelease:CRM_RELEASE_,journal:journalCapacity_(loaded.history.getLastRow()),dynamicConfig:{version:loaded.state.dynamicConfig?.version||1,active:!!loaded.state.dynamicConfig},mode:cfg.mode,contacts:Object.keys(loaded.state.contacts).length,catalogOnly:Object.values(loaded.state.contacts).filter(c=>c.eligible===false).length,internalWork:Object.values(loaded.state.contacts).filter(c=>!['optout','invalid','closed'].includes(c.status)).length,communicationUnverified:Object.values(loaded.state.contacts).filter(c=>c.eligible===false).length,testArchived:Object.values(loaded.state.contacts).filter(c=>c.testArchived).length,activeWorkPermissions:Object.values(loaded.state.contacts).filter(c=>!!currentWorkGrant_(c,day_(new Date().toISOString()))).length,excluded:Object.values(loaded.state.contacts).filter(c=>['optout','invalid'].includes(c.status)).length,workMaintenance:p.getProperty('CRM_WORK_MAINTENANCE')==='yes',legacySeedHoldPending:legacySeedHoldCandidates_(loaded.state).length,events:loaded.state.seen.size,staff:cfg.staff.length,admins:cfg.admins.length,
   endpointMatches:p.getProperty('CRM_WEBAPP_URL')===CRM_EXPECTED_API_,webhookMatches:info.url===webhookTarget_(cfg)||info.url===legacyTarget_(cfg),
   staffConsistency:staffConsistencyRead_(cfg,p).summary,pendingUpdates:info.pending_update_count||0,web:p.getProperty('CRM_WEB_DEMO_ENABLED')==='yes',hub:chatCompactEnabled_(),analytics:analyticsEnabled_(),credit:creditEnabled_(),reminders:reminderPolicy_(p).enabled};
  console.log(JSON.stringify(result));return result;
@@ -4006,10 +4055,11 @@ function webCRM_(e,cfg){
    cfg=config_();const auth=sessionAuth_(req,Math.floor(Date.now()/1000),cfg,c=>miniSign_(c,cfg.token));if(auth?.actor!==a)return reply({ok:false,code:'AUTH'});
    if(PropertiesService.getScriptProperties().getProperty('CRM_WEB_DEMO_ENABLED')!=='yes')return reply({ok:false,code:'DISABLED'});
    if(cfg.mode==='PILOT'&&req.release!==CRM_RELEASE_)return reply({ok:false,code:'VERSION'});
-   const props=PropertiesService.getScriptProperties(),maintenance=cfg.mode==='PILOT'&&props.getProperty('CRM_WORK_MAINTENANCE')==='yes';
+   const props=PropertiesService.getScriptProperties();let maintenance=cfg.mode==='PILOT'&&props.getProperty('CRM_WORK_MAINTENANCE')==='yes';
    try{staffRememberProfile_(cfg,props,a,auth.profile);}catch(_){/* Metadata must not block CRM. */}
-   const gate=workTransportGate_(cfg,req,props);if(gate&&gate!=='DISABLED')return reply({ok:false,code:gate});
+   let gate=workTransportGate_(cfg,req,props);if(gate&&gate!=='DISABLED')return reply({ok:false,code:gate});
    const loaded=loadCRM_(cfg);
+   if(legacySeedHoldCandidates_(loaded.state).length){maintenance=true;if(!['home','catalog','open','history','report','report_export','evidence_search','evidence_view'].includes(req.command.action))gate='DISABLED';}
    if(['staff_view','staff_access','staff_transfer','staff_availability'].includes(req.command.action)){
      const result=staffWeb_(loaded,cfg,props,a,req,maintenance);return reply({...result,session:auth.session,sessionExpires:auth.expires,build:CRM_BUILD_});
    }

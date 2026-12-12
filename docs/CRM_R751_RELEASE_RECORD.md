@@ -29,3 +29,6 @@ Reviewed 62ead8007faf0e3a7107438685baef48da079ae8: exact CI 48957674519 + 489576
 
 ## Operational channel UX
 fbf06d6 exact CI PASS: 48958783898 / 48958783931. P2-01 fixed and CI confirmed. P2-02 channel visibility/explanation patched in this commit; targeted mocked UI 21 PASS, new full CI pending. P1-01 and real deployment gates remain open. See CRM_R751_CHANNEL_VISIBILITY.md.
+
+## RELEASE-01 follow-up
+54bcedf Python/JS PASS, Chromium FAIL (48960008439). Fixed queued+unverified hint without weakening test. Added editor-only legacy hold and compatible replay test; targeted UI 22 / server 17 PASS in isolated JS. Full CI and operator hold/backup/restore pending. See CRM_R751_LEGACY_HOLD.md.
