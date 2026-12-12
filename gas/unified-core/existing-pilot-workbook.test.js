@@ -11,7 +11,7 @@ function run(src){
  let n=0;const ck=(ok,msg)=>{if(!ok)throw Error(msg);n++};const fail=(fn,rx,msg)=>{let err;try{fn()}catch(e){err=e}ck(err&&rx.test(String(err)),msg+': '+err)};
  function setup(){
   let valueWrites=0,formatWrites=0,rowAdds=0,lockHeld=false,corrupt=false,botCheck=null;
-  const logs=[],properties={CRM_IMPORT_SOURCE_TAB:'Импорт клиентов',CRM_IMPORT_LAST_VISIT_HEADER:h[6],CRM_PILOT_IMPORT_LIMIT:'2200',CRM_DEMO_SHEET_ID:'demo'};
+  const logs=[],properties={CRM_WORK_MAINTENANCE:'yes',CRM_IMPORT_SOURCE_TAB:'Импорт клиентов',CRM_IMPORT_LAST_VISIT_HEADER:h[6],CRM_PILOT_IMPORT_LIMIT:'2200',CRM_DEMO_SHEET_ID:'demo'};
   const data={
    'Настройки':[['Ключ','Значение','Описание'],...Object.entries(settings).map(([k,v])=>[k,v,''])],
    'Скрипты':[['key','version','text'],...scripts],
@@ -39,19 +39,25 @@ function run(src){
    getRange:(r,c,nn=1,mm=1)=>typeof r==='string'?range(name,Number(r.slice(1)),r.charCodeAt(0)-64,1,1):range(name,r,c,nn,mm),
    insertRowsAfter:(r,k)=>{if(name!=='Клиенты')throw Error('protected insert');rowAdds+=k;maxRows[name]+=k;}
   };
-  const book={getSheetByName:sheet},app={openById:id=>{if(id!=='pilot')throw Error('unexpected workbook');return book;},flush:()=>{}};
+  let backup=null;
+  const book={getSheetByName:sheet},copySheet=(name,table)=>{
+   if(!table?.[name])return null;const rows=table[name],n=rows.length,w=Math.max(0,...rows.map(row=>{let i=row.length;while(i>0&&row[i-1]==='')i--;return i;}));
+   const range=(r,c,nr=1,nc=1)=>{if(typeof r==='string'){c=r.charCodeAt(0)-64;r=Number(r.slice(1));}return {getValue:()=>rows[r-1]?.[c-1]??'',getValues:()=>Array.from({length:nr},(_,i)=>Array.from({length:nc},(_,j)=>rows[r+i-1]?.[c+j-1]??'')),getFormulas:()=>Array.from({length:nr},()=>Array(nc).fill(''))};};
+   return {getLastRow:()=>n,getLastColumn:()=>w,getRange:range,getDataRange:()=>range(1,1,n,w)};
+  };
+  const app={openById:id=>{if(id==='pilot')return book;if(id==='source')return {getSheetByName:sheet};if(id==='backup'&&backup)return {getSheetByName:name=>copySheet(name,backup)};throw Error('unexpected workbook');},flush:()=>{}};
   const prop={getProperty:k=>properties[k]??null,deleteProperty:k=>{delete properties[k];}};
   const lock={tryLock:()=>{if(lockHeld)return false;lockHeld=true;return true;},releaseLock:()=>{lockHeld=false;}};
   const digestMap=new Map(),hash=cmd=>{const k=json(cmd);if(!digestMap.has(k))digestMap.set(k,String(digestMap.size+1).padStart(64,'0'));return digestMap.get(k);};
   const api=new Function('SpreadsheetApp','PropertiesService','LockService','console','hash','botCheck',src+
-   '\nconfig_=()=>({mode:"PILOT",sheetId:"pilot",staff:["101"],admins:["101"]});assertTestBot_=()=>botCheck();webDigest_=hash;day_=()=> "2026-12-10";return {preview:previewCRMExistingPilotImport,apply:applyCRMExistingPilotImport,load:loadCRM_,parse:webParse_,web:webPlan_};')
+   '\nconfig_=()=>({mode:"PILOT",sheetId:"pilot",staff:["101"],admins:["101"]});assertTestBot_=()=>botCheck();webDigest_=hash;day_=()=> "2026-12-10";return {preview:previewCRMExistingPilotImport,apply:applyCRMExistingPilotImport,syncPreview:previewCRMVisitSync,syncApply:applyCRMVisitSync,load:loadCRM_,parse:webParse_,web:webPlan_};')
    (app,{getScriptProperties:()=>prop},{getScriptLock:()=>lock},{log:v=>logs.push(v)},hash,()=>{if(botCheck)botCheck();});
   const cfg={mode:'PILOT',sheetId:'pilot'},state=api.load(cfg).state;
   const req=api.parse(json({protocol:'crm-demo-v1',release:'1.2.0-r7',initData:'synthetic',requestId:'1'.padStart(32,'0'),action:'next'}));
   const res=api.web({state},'101',req,now,['101'],['101'],'f'.repeat(64),true,true);data['История'].push(res.row);
   const original=clone(data);
   const approve=p=>{properties.CRM_PILOT_EXTEND_APPROVED_DIGEST=p.digest;properties.CRM_PILOT_EXTEND_MAINTENANCE='yes';};
-  return {api,cfg,data,original,properties,logs,formulaCells,approve,corrupt:()=>{corrupt=true},onBotCheck:fn=>{botCheck=fn},hold:()=>{lockHeld=true},stats:()=>({valueWrites,formatWrites,rowAdds,lockHeld})};
+  return {api,cfg,data,original,properties,logs,formulaCells,approve,backup:()=>{backup=clone(data);properties.CRM_RECOVERY_COPY_ID='backup';return backup;},corrupt:()=>{corrupt=true},onBotCheck:fn=>{botCheck=fn},hold:()=>{lockHeld=true},stats:()=>({valueWrites,formatWrites,rowAdds,lockHeld})};
  }
  let x=setup(),p=x.api.preview();
  ck(p.ready&&p.added===1&&p.datesUpdated===1&&p.headerUpgrade,'preview old pilot');
@@ -98,6 +104,23 @@ function run(src){
  x.properties.CRM_PILOT_CATALOG_SKIP_CONFLICTS='yes';p=x.api.preview();ck(p.ready&&p.skippedIdentityConflicts===1&&p.digest!==conflict.digest,'explicit skip bound to digest');
  x.approve(p);x.properties.CRM_PILOT_STORAGE_CONFIRMED='yes';const skipApplied=x.api.apply();ck(skipApplied.applied&&skipApplied.skippedIdentityConflicts===1&&json(x.data['Клиенты'][1])===json(seed)&&!x.properties.CRM_PILOT_CATALOG_SKIP_CONFLICTS,'skip writes only new rows, no identity change, flag consumed');
  x=setup();x.properties.CRM_PILOT_IMPORT_MODE='unknown';fail(()=>x.api.preview(),/Invalid import mode/,'unknown import mode rejected');
+ const stageSync=y=>Object.assign(y.properties,{CRM_IMPORT_SOURCE_ID:'source',CRM_PILOT_IMPORT_MODE:'catalog_only',CRM_SYNC_SOURCE_EXPORTED_DAY:today});
+ x=setup();stageSync(x);
+ delete x.properties.CRM_WORK_MAINTENANCE;const read=x.api.syncPreview();ck(read.ready&&read.readOnly&&read.automaticallyApproved===0,'sync preview while live is read-only');
+ x.approve(read);x.properties.CRM_PILOT_STORAGE_CONFIRMED='yes';fail(()=>x.api.syncApply(),/maintenance required/,'sync requires global maintenance');
+ x.properties.CRM_WORK_MAINTENANCE='yes';fail(()=>x.api.syncApply(),/private recovery copy/,'sync requires fresh backup');
+ x.backup();const snap=x.api.syncPreview();x.approve(snap);x.properties.CRM_PILOT_STORAGE_CONFIRMED='yes';
+ const appliedSync=x.api.syncApply();ck(appliedSync.applied&&x.data['Клиенты'][2].slice(8,10).join('|')==='unknown|unknown','sync applies catalog-only');
+ ck(x.api.syncApply().noop&&x.stats().valueWrites===1,'sync repeat no duplicate');
+ x=setup();stageSync(x);x.backup();p=x.api.syncPreview();x.approve(p);x.properties.CRM_PILOT_STORAGE_CONFIRMED='yes';x.data['История'].push(['u:123',now,'tg:101','','view',1,JSON.stringify({ops:[]}),'OK']);p=x.api.syncPreview();x.approve(p);
+ fail(()=>x.api.syncApply(),/Recovery copy differs/,'stale backup blocked');
+ ck(x.stats().valueWrites===0,'stale backup no writes');
+ x=setup();stageSync(x);x.properties.CRM_SYNC_SOURCE_EXPORTED_DAY='2026-12-01';fail(()=>x.api.syncPreview(),/older than 7 days/,'stale export blocked');
+ x.properties.CRM_SYNC_SOURCE_EXPORTED_DAY='2026-12-11';fail(()=>x.api.syncPreview(),/future/,'future export blocked');
+ x.properties.CRM_SYNC_SOURCE_EXPORTED_DAY=today;x.properties.CRM_PILOT_IMPORT_MODE='authorized';fail(()=>x.api.syncPreview(),/catalog_only/,'sync cannot authorize new profiles');
+ stageSync(x);x.properties.CRM_IMPORT_SOURCE_ID='pilot';fail(()=>x.api.syncPreview(),/distinct private export/,'same workbook rejected in sync');
+ x=setup();p=x.api.preview();x.approve(p);delete x.properties.CRM_WORK_MAINTENANCE;fail(()=>x.api.apply(),/maintenance required/,'legacy import requires real maintenance');
+ ck(x.stats().valueWrites===0,'maintenance off no writes');
  return n;
 }
 if(require.main===module)console.log(JSON.stringify({passed:run(src)}));module.exports=run;
