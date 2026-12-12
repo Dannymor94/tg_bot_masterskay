@@ -45,7 +45,7 @@ async function main(){
       const q=api.parse(JSON.stringify(input));
       const result=q?api.web({state},actor,q,now,staff,admins,'b'.repeat(64),true,true):{ok:false,code:'REQUEST'};
       delete result.row;
-      return route.fulfill({status:200,contentType:'application/json',headers:{'Access-Control-Allow-Origin':'*'},body:JSON.stringify({protocol,release:'1.2.0-r7',build:'1.2.0-r7.5.0',requestId:input.requestId,...result})});
+      return route.fulfill({status:200,contentType:'application/json',headers:{'Access-Control-Allow-Origin':'*'},body:JSON.stringify({protocol,release:'1.2.0-r7',build:'1.2.0-r7.5.1',requestId:input.requestId,...result})});
     }
     return route.abort();
    });
@@ -139,7 +139,7 @@ async function main(){
       if(r.row){const payload=JSON.parse(r.row[6]);working.seen.add(r.row[0]);working.webReceipts[r.row[0]]=payload.receipt;state=working;journal.push(r.row);}
       delete r.row;
       if(drop&&['outcome','sent'].includes(input.action)){drop=false;return route.abort();}
-      return route.fulfill({status:200,contentType:'application/json',headers:{'Access-Control-Allow-Origin':'*'},body:JSON.stringify({protocol,release:'1.2.0-r7',build:'1.2.0-r7.5.0',session:token,sessionExpires:1796846400,requestId:input.requestId,...r})});
+      return route.fulfill({status:200,contentType:'application/json',headers:{'Access-Control-Allow-Origin':'*'},body:JSON.stringify({protocol,release:'1.2.0-r7',build:'1.2.0-r7.5.1',session:token,sessionExpires:1796846400,requestId:input.requestId,...r})});
     }
     return route.abort();
    });
@@ -248,6 +248,7 @@ async function main(){
    async function connect(actor){
     const ctx=await browser.newContext({viewport:{width:390,height:800},reducedMotion:'reduce'}),page=await ctx.newPage();
     page.on('pageerror',e=>errors.push(String(e)));
+    await page.addInitScript(()=>{window.copied=[];Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async v=>{window.copied.push(v);}}});});
     await page.route('**/*',async route=>{
      const url=route.request().url();
      if(url.startsWith(origin+'/'))return route.continue();
@@ -259,7 +260,7 @@ async function main(){
       const result=['evidence_search','evidence_view','evidence_verify','evidence_revoke'].includes(action)?api75.evidence(loaded,cfg,props,actor,q,at,false,digest):['staff_view','staff_availability','staff_transfer'].includes(action)?api75.staff(loaded,cfg,props,actor,q,false):api75.web(loaded,actor,q,at,cfg.staff,cfg.admins,digest,true,true,true);
       if(result.row)journal.push(result.row);for(const row of journal)if(!state.seen.has(row[0])){state.seen.add(row[0]);state.webReceipts[row[0]]=JSON.parse(row[6]).receipt;}
       delete result.row;
-      return route.fulfill({status:200,contentType:'application/json',headers:{'Access-Control-Allow-Origin':'*'},body:JSON.stringify({protocol,release:'1.2.0-r7',build:'1.2.0-r7.5.0',requestId:input.requestId,...result})});
+      return route.fulfill({status:200,contentType:'application/json',headers:{'Access-Control-Allow-Origin':'*'},body:JSON.stringify({protocol,release:'1.2.0-r7',build:'1.2.0-r7.5.1',requestId:input.requestId,...result})});
      }
      return route.abort();
     });
@@ -284,9 +285,11 @@ async function main(){
    await e.locator('#start').click();await e.locator('#card').waitFor({state:'visible'});
    ck(await e.locator('#name').textContent()==='Анна Тестовая','r75 eligible client priority');
    ck(await e.locator('#pick-tg').isDisabled()&&!await e.locator('#pick-wa').isDisabled(),'r75 scoped channel buttons');
-   await e.locator('#pick-wa').click();await e.waitForFunction(()=>window.opened.length===1);
-   ck(calls.some(x=>x.actor==='202'&&x.action==='evidence_use')&&await e.evaluate(()=>window.opened[0].startsWith('https://wa.me/')),'r75 one-click checked channel');
    ck((await e.locator('#help-text').inputValue()).includes('Здравствуйте, Анна'),'r75 approved script');
+   const beforeCombined=journal.length;await e.locator('#help-text').fill('Синтетический уточнённый текст');await e.locator('#wa-compose').click();await e.waitForFunction(()=>window.opened.length===1);
+   ck(calls.some(x=>x.actor==='202'&&x.action==='evidence_use')&&await e.evaluate(()=>window.opened[0].startsWith('https://wa.me/')&&window.copied.at(-1)==='Синтетический уточнённый текст'),'comfort one-click copy and checked WA');
+   ck(journal.length===beforeCombined+1&&await e.locator('#help-text').inputValue()==='Синтетический уточнённый текст','grant once and same script draft preserved');
+   const quickBefore=journal.length;await e.locator('#quick-sent').click();ck(await e.locator('#choices button').filter({hasText:'Написал, жду ответа'}).getAttribute('aria-pressed')==='true'&&journal.length===quickBefore,'comfort quick result preselected no write');await e.locator('#reset').click();await e.locator('#cancel').click();
    await p.locator('summary').filter({hasText:'Сотрудники и доступ'}).click();
    await p.getByRole('button',{name:'Открыть управление сотрудниками',exact:true}).click();
    await p.getByRole('button',{name:'Временно приостановить',exact:true}).click();
@@ -302,6 +305,45 @@ async function main(){
    await p.getByRole('button',{name:'Возобновить работу',exact:true}).click();
    await p.getByRole('button',{name:'Временно приостановить',exact:true}).waitFor({state:'visible'});
    ck(!state.staffAvailability['202'].paused&&state.contacts['pilot-000001'].owner==='101','r75 resume does not return transferred clients');
+   // CONTACT: real DOM editing on the assigned card, duplicate rejection and save.
+   await p.locator('#nav-clients').click();
+   await p.locator('#client-list button').filter({hasText:'Анна Тестовая'}).click();
+   await p.locator('#contact-edit').waitFor({state:'visible'});
+   const quickRows=journal.filter(r=>r[4]==='contact_edit').length;
+   await p.locator('#contact-quick-tg').click();await p.locator('#contact-quick-username').fill('Fixture_Quick');await p.locator('#contact-quick-save').click();await p.waitForFunction(()=>document.getElementById('status').textContent==='Карточка сохранена'&&document.getElementById('contact-quick-editor').hidden);
+   ck(state.contacts['pilot-000001'].contactAddresses.tg==='@fixture_quick'&&state.contacts['pilot-000001'].permissionEvidence.evidence.channels.join()==='wa','quick TG keeps existing WA evidence');
+   await p.locator('#contact-quick-max').click();await p.waitForFunction(()=>document.getElementById('status').textContent==='Карточка сохранена'&&document.getElementById('contact-quick-max').hidden);
+   ck(state.contacts['pilot-000001'].contactAddresses.max===state.contacts['pilot-000001'].phone&&journal.filter(r=>r[4]==='contact_edit').length===quickRows+2,'quick MAX persists existing phone exactly once');
+   ck(state.contacts['pilot-000001'].permissionEvidence.evidence.channels.join()==='wa'&&await p.locator('#pick-tg').isDisabled()&&await p.locator('#pick-max').isDisabled(),'no permission gained by quick additions');
+   await p.locator('#contact-edit').click();
+   await p.locator('#contact-field-wa').fill('+12025550102');
+   ck(await p.locator('#card-back').isDisabled()&&await p.locator('#nav-home').isDisabled()&&await p.locator('#nav-clients').isDisabled(),'contact draft blocks leaving card');
+   await p.locator('#contact-save').click();
+   await p.waitForFunction(()=>document.getElementById('status').textContent.includes('уже есть у другого клиента'));
+   ck(await p.locator('#contact-field-wa').inputValue()==='+12025550102','duplicate retains input');
+   await p.locator('#contact-field-wa').fill('+12025550109');
+   await p.locator('#contact-field-tg').fill('@fixture_person');
+   await p.locator('#contact-field-max').fill('https://max.ru/u/fixture_person');
+   const editsBefore=journal.filter(r=>r[4]==='contact_edit').length;
+   await p.locator('#contact-save').click();
+   await p.waitForFunction(()=>document.getElementById('status').textContent==='Карточка сохранена');
+   ck(journal.filter(r=>r[4]==='contact_edit').length===editsBefore+1,'profile one journal row');
+   ck(state.contacts['pilot-000001'].contactAddresses.wa==='+12025550109'&&state.contacts['pilot-000001'].permissionEvidence.evidence===null,'profile address updates and revokes old evidence');
+   ck(await p.locator('#pick-wa').isDisabled(),'new address not authorized by old evidence');
+   ck(await p.locator('#card-contact-actions').isVisible()&&await p.locator('#pick-tg').isVisible()&&await p.locator('#pick-max').isVisible()&&await p.locator('#pick-call').isVisible(),'unverified profile shows all channel buttons');
+   ck((await p.locator('#contact-mode').textContent()).includes('подтвердите основание'),'unverified profile explains disabled transitions');
+   ck((await p.locator('#contact-profile-summary').textContent()).includes('@fixture_person'),'saved channels visible');
+   await p.locator('#contact-edit').click();
+   await p.locator('#contact-field-fullName').fill('Не сохранять');
+   await p.locator('#contact-cancel').click();
+   ck(await p.locator('#name').textContent()==='Анна Тестовая','cancel does not change profile');
+   const backReads=calls.filter(x=>x.actor==='101'&&x.action==='catalog').length,backRows=journal.length;
+   await p.locator('#card-back').click();
+   await p.locator('#client-list button').filter({hasText:'Анна Тестовая'}).waitFor({state:'visible'});
+   ck(calls.filter(x=>x.actor==='101'&&x.action==='catalog').length===backReads+1&&journal.length===backRows,'profile back reloads invalidated catalog exactly once without mutation');
+   await p.locator('#client-list button').filter({hasText:'Анна Тестовая'}).click();
+   await p.locator('#contact-edit').waitFor({state:'visible'});
+   ck((await p.locator('#contact-profile-summary').textContent()).includes('@fixture_person'),'reopened card has saved profile');
    ck(!errors.length,'r75 browser JS errors: '+errors.join(';'));
    await employee.ctx.close();await admin.ctx.close();
   }

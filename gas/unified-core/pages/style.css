@@ -86,3 +86,13 @@ button.danger{border:1px solid #a34a45;color:var(--text);background:color-mix(in
 #script-box textarea{min-height:96px}#script-box select{width:100%;min-height:44px;font:inherit;background:var(--control-bg);color:var(--text);border:1px solid var(--control-line);border-radius:8px;padding:8px}#extra-outcomes summary,#needs-more summary,#script-box details summary,#reason-drilldown summary,#need-drilldown summary{min-height:44px;display:flex;align-items:center;cursor:pointer}#extra-choices button{--semantic:#466b83;border:2px solid var(--semantic);background:color-mix(in srgb,var(--semantic) 12%,var(--bg));color:var(--text)}#extra-choices button.on{background:var(--semantic);color:white}#extra-choices .outcome-interest{--semantic:#2f7047}#extra-choices .outcome-feedback{--semantic:#62519a}#extra-choices .outcome-objection{--semantic:#98571d}#extra-choices .outcome-referral{--semantic:#8d407e}
 
 #unavailable-tags{border:2px solid #986025}#unavailable-tags p{font-size:.875rem}#tag-list-unavailable button.on{border-color:#986025;background:#85531e;color:#fff}
+
+#contact-profile-summary{overflow-wrap:anywhere}#contact-edit-fields label{display:block;margin-top:.65rem}#contact-edit-fields .row{margin-top:.75rem}#contact-profile-history p{overflow-wrap:anywhere;font-size:.85em}
+
+.contact-quick{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:6px 0}.contact-quick button{min-height:44px;white-space:normal;overflow-wrap:anywhere}#contact-quick-editor label{display:block;margin-top:8px}#contact-quick-editor input{width:100%;min-height:44px}#contact-quick-editor .row{margin-top:8px}@media(max-width:350px){.contact-quick{grid-template-columns:1fr}}:root[data-font=large] .contact-quick,:root[data-font=xlarge] .contact-quick{grid-template-columns:1fr}
+
+.quick-outcome-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:6px 0}.quick-outcome-grid button{min-height:44px;white-space:normal;overflow-wrap:anywhere}#day-lanes{margin:4px 0 8px}#prep-actions button{min-height:44px;margin:4px 0}@media(max-width:350px){.quick-outcome-grid{grid-template-columns:1fr}}:root[data-font=large] .quick-outcome-grid,:root[data-font=xlarge] .quick-outcome-grid{grid-template-columns:1fr}
+
+#help-change:empty{display:none}#wa-compose{min-height:48px;margin-bottom:6px}
+
+#contact-preference-row label{display:block;font-weight:600;margin:6px 0}#contact-preference-row select,#admin-messenger-value{width:100%;min-height:44px;font:inherit}#contact-preference-row small{display:block;color:var(--hint)}

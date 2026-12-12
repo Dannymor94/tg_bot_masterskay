@@ -1,0 +1,32 @@
+const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
+function run(src){
+ let n=0;const ck=(ok,msg)=>{if(!ok)throw Error(msg);n++};
+ const api=new Function(src+'\nreturn {init:initial_,apply:apply_,web:webPlan_,profile:crmProfile_,preview:legacySeedHoldPreview_,row:legacySeedHoldRow_,replay:replayCRMJournal_,gate:workTransportGate_,project:maintenanceProjection_};')();
+ const hash=x=>crypto.createHash('sha256').update(JSON.stringify(x)).digest('hex'),now='2026-12-12T12:00:00Z',actor='101',staff=['101','202'],admins=['101'];
+ const settings={mode:'PILOT',storage:'event_log_v1',daily_goal:'10',follow_days:'3',campaign:'Fixture',goal:'Fixture goal'},scripts=['first','reply','follow','referral','clarify'].map(k=>[k,1,'Fixture {name}']);
+ const seeds=[['pilot-000001','Тест Мария','79000000001','new','',0,'','Мария','да','да','2026-10-01'],['pilot-000002','Тест Анна','79000000002','new','',0,'','Анна','unknown','unknown','2026-10-02']];
+ const build=()=>{const s=api.init(settings,seeds,scripts);for(const r of seeds)api.apply(s,{type:'contact',id:r[0],patch:{rev:1,owner:actor,status:r===seeds[0]?'claimed':'queued',version:1}});return s;};
+ const s=build(),id=seeds[0][0],c=s.contacts[id],before=api.profile(c);
+ const p=api.preview(s,hash);ck(p.pending===1&&p.digest.length===64,'aggregate preview');ck(api.preview(s,hash).digest===p.digest,'stable preview');
+ const row=api.row(s,now);ck(c.eligible===true&&s.seen.size===0,'row planning read only');
+ api.replay(s,[row]);ck(c.eligible===false&&c.rev===2&&c.owner===actor&&c.status==='claimed','hold preserves workflow');ck(JSON.stringify(api.profile(c))===JSON.stringify(before),'hold preserves all profile data');ck(api.preview(s,hash).pending===0&&s.seen.size===1,'hold exactly one row');
+ const req=(action,rev=2,extra={})=>({requestId:'a'.repeat(32),command:{action,contactId:id,rev,...extra}});
+ const check=api.web({state:s},actor,req('contact_check',2,{channel:'wa'}),now,staff,admins,'b'.repeat(64),true,true,true);
+ ck(!check.ok&&check.code==='STALE','legacy outbound denied');
+ const home=api.web({state:s},actor,{requestId:'c'.repeat(32),command:{action:'home'}},now,staff,admins,'d'.repeat(64),true,true,true);
+ ck(home.snapshot.card.communicationUnverified&&home.snapshot.card.canEditContact&&!home.snapshot.card.canContact,'preparation and editing available');
+ const protectedHome=api.project(home,true);ck(!protectedHome.snapshot.card.canEditContact&&!protectedHome.snapshot.card.canContact,'compatible maintenance reader');
+ const grant=api.web({state:s},actor,req('grant_permission',2,{channel:'wa',basis:'request',purpose:'Fixture purpose',evidence:'Fixture reference'}),now,staff,admins,'e'.repeat(64),true,true,false);
+ ck(grant.ok&&grant.row,'individual verified grant still possible');
+ const profile={...api.profile(c),wa:'+79000000003'};
+ const edit=api.web({state:s},actor,{requestId:'f'.repeat(32),command:{action:'contact_edit',contactId:id,rev:c.rev,profile}},now,staff,admins,'1'.repeat(64),true,true,false);
+ ck(edit.ok&&edit.row&&!c.workGrant,'profile event revokes grant');
+ const restored=build();api.replay(restored,[row,grant.row,edit.row]);ck(JSON.stringify(restored.contacts)===JSON.stringify(s.contacts),'isolated restore from seed plus journal');
+ ck(restored.seen.size===3&&!restored.contacts[id].eligible,'restore retains hold and amendments');
+ let rejected=false;try{api.replay(restored,[row]);}catch(_){rejected=true;}ck(rejected,'duplicate journal row rejected');
+ rejected=false;try{const bad=row.slice();bad[2]='tg:101';api.replay(build(),[bad]);}catch(_){rejected=true;}ck(rejected,'forged actor rejected');
+ rejected=false;try{api.row(restored,now);}catch(_){rejected=true;}ck(rejected,'no second hold');
+ const gate=api.gate({mode:'PILOT'},{clientBuild:'r7.5.1',command:{action:'contact_edit'}},{getProperty:()=> 'yes'});ck(gate==='DISABLED','maintenance gate blocks contact write');
+ return n;
+}
+if(require.main===module)console.log(JSON.stringify({passed:run(fs.readFileSync(path.join(__dirname,'Code.gs'),'utf8'))}));module.exports=run;
