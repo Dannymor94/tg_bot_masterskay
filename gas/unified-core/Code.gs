@@ -3542,7 +3542,11 @@ function staffAuditRecover_(cfg,p){
  if(!entry){sheet.appendRow([t.at,'tg:'+t.actor,'tg:'+t.target,t.action,t.source,t.source+':'+t.key,'PENDING']);SpreadsheetApp.flush();entry=staffAuditFind_(sheet,t.source,t.key);}
  require_(entry&&entry.values[1]==='tg:'+t.actor&&entry.values[2]==='tg:'+t.target&&entry.values[3]===t.action,'Audit identity mismatch');
  // Never re-grant access on recovery. Compare the durable epoch and membership.
- const applied=cfg.staff.includes(t.target)===(t.action==='add')&&String(p.getProperty('CRM_STAFF_EPOCH_'+t.target))===t.epoch;
+ const membershipMatches=cfg.staff.includes(t.target)===(t.action==='add');
+ const epochMatches=String(p.getProperty('CRM_STAFF_EPOCH_'+t.target))===t.epoch;
+ // A mixed write is neither success nor a clean abort. Preserve the intent.
+ require_(membershipMatches===epochMatches,'Partial staff access write; manual review required');
+ const applied=membershipMatches&&epochMatches;
  const status=applied?'APPLIED':'ABORTED';
  require_(entry.values[6]==='PENDING'||entry.values[6]===status,'Audit status mismatch');
  sheet.getRange(entry.row,7).setValue(status);SpreadsheetApp.flush();
@@ -3584,12 +3588,23 @@ function staffConsistency_(cfg,p,rows){
  const intent=!!p.getProperty('CRM_STAFF_ACCESS_PENDING'),staged=!!p.getProperty('CRM_STAFF_CHANGE_JSON');
  const canRepair=cfg.mode==='PILOT'&&cfg.admins.length===1&&cfg.staff.length<100&&p.getProperty('CRM_WORK_MAINTENANCE')==='yes'&&missing.length===1&&!unexpected.length&&!pending&&!intent&&!staged&&cfg.admins.includes(missing[0].actor);
  const digest=webDigest_({type:'staff-consistency-v1',sheetId:cfg.sheetId,staff:cfg.staff,admins:cfg.admins,rows,epochs:[...new Set([...cfg.staff,...last.keys()])].sort().map(id=>[id,p.getProperty('CRM_STAFF_EPOCH_'+id)]),intent,staged,maintenance:p.getProperty('CRM_WORK_MAINTENANCE')==='yes'});
- return {missing,unexpected,digest,summary:{schema:1,staff:cfg.staff.length,admins:cfg.admins.length,auditRows:rows.length,applied,tracked:last.size,missingApproved:missing.length,unexpectedActive:unexpected.length,pendingRows:pending,pendingIntent:intent,stagedLegacyChange:staged,consistent:!missing.length&&!unexpected.length&&!pending&&!intent,repairEligible:canRepair}};
+ return {missing,unexpected,digest,summary:{schema:1,staff:cfg.staff.length,admins:cfg.admins.length,auditRows:rows.length,applied,tracked:last.size,missingApproved:missing.length,unexpectedActive:unexpected.length,pendingRows:pending,pendingIntent:intent,stagedLegacyChange:staged,consistent:!missing.length&&!unexpected.length&&!pending&&!intent&&!staged,repairEligible:canRepair}};
 }
 function staffConsistencyRead_(cfg,p){
  const sh=staffAuditSheet_(cfg,false),n=sh?sh.getLastRow():0;
  require_(n<=10001,'Staff audit exceeds review limit');
  return staffConsistency_(cfg,p,n>1?sh.getRange(2,1,n-1,7).getValues():[]);
+}
+// Editor-only reconciliation of a clean pending intent during maintenance.
+function recoverCRMStaffAudit(){
+ const lock=LockService.getScriptLock();require_(lock.tryLock(5000),'CRM busy');
+ try{
+  const cfg=config_(),p=PropertiesService.getScriptProperties();
+  require_(cfg.mode==='PILOT'&&p.getProperty('CRM_WORK_MAINTENANCE')==='yes','Maintenance required');
+  staffAuditRecover_(cfg,p);
+  const result={...staffConsistencyRead_(config_(),p).summary,maintenance:true};
+  console.log(JSON.stringify(result));return result;
+ }finally{lock.releaseLock();}
 }
 function previewCRMStaffConsistency(){
  const lock=LockService.getScriptLock();require_(lock.tryLock(5000),'CRM busy');
