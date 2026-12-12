@@ -9,8 +9,10 @@ function run(src){
  const tables=[[['key','value'],...Object.entries(settings)],[['Update ID','Время UTC','Тип','Результат']],[[...api.headers.pilot,'last_visit_day'],...seeds],[['key','version','text'],...scripts],[api.headers.history]];
  const cell=v=>{if(v==='')return {};const k=typeof v==='number'?'numberValue':typeof v==='boolean'?'boolValue':'stringValue';return {userEnteredValue:{[k]:v},effectiveValue:{[k]:v}}};
  const response=()=>({spreadsheetId:'fixture',sheets:tables.map((rows,i)=>({properties:{title:names[i],sheetType:'GRID',gridProperties:{rowCount:Math.max(1000,rows.length),columnCount:26}},data:[{rowData:rows.map(r=>({values:r.map(cell)}))}]}))});
+ // Validate exact REST field selection, not just presence of a field name.
+ const maskExpected='spreadsheetId,sheets(properties(title,sheetType,gridProperties(rowCount,columnCount)),data(startRow,startColumn,rowData(values(userEnteredValue,effectiveValue,effectiveFormat(numberFormat(type)),note))))';
  let reads=0;
- const read=(mutate=x=>x)=>api.grid(cfg,(id,opts)=>{reads++;ck(id==='fixture'&&opts.ranges.length===5&&opts.fields.includes('userEnteredValue'),'grid request');return mutate(response());});
+ const read=(mutate=x=>x)=>api.grid(cfg,(id,opts)=>{reads++;ck(id==='fixture'&&opts.ranges.length===5&&opts.fields===maskExpected&&opts.ranges.every((range,i)=>range==="'"+names[i]+"'"),'grid request');return mutate(response());});
  const actual=read(),fp=x=>JSON.stringify({...x,seen:[...x.seen]});
  ck(reads===1,'one request');ck(fp(actual.state)===fp(api.init(settings,seeds,scripts)),'same full state');ck(actual.metrics.capacity.used===0&&actual.metrics.clients===2583,'counts');
  const fails=(f,msg)=>{let failed=false;try{f()}catch(e){failed=true}ck(failed,msg)};

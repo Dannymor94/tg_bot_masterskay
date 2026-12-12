@@ -1222,7 +1222,7 @@ function crmGridCandidate_(cfg,fetch,trace){
  const start=Date.now();
  const ranges=CRM_BATCH_READ_SPECS_.map(x=>"'"+x[0]+"'");
  if(trace)trace.phase='api';
- const response=fetch(cfg.sheetId,{ranges,fields:'spreadsheetId,sheets(properties(title,sheetType,gridProperties(rowCount,columnCount)),data(startRow,startColumn,rowData(values(userEnteredValue,effectiveValue,effectiveFormat(numberFormat(type)),note)))'});
+ const response=fetch(cfg.sheetId,{ranges,fields:'spreadsheetId,sheets(properties(title,sheetType,gridProperties(rowCount,columnCount)),data(startRow,startColumn,rowData(values(userEnteredValue,effectiveValue,effectiveFormat(numberFormat(type)),note))))'});
  const read=Date.now();
  if(trace){trace.phase='response';trace.apiMs=read-start;trace.sheetCount=Array.isArray(response?.sheets)?response.sheets.length:null;}
  require_(response?.spreadsheetId===cfg.sheetId&&Array.isArray(response.sheets)&&response.sheets.length===ranges.length,'Invalid grid response');
