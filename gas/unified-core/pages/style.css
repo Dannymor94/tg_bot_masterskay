@@ -94,3 +94,5 @@ button.danger{border:1px solid #a34a45;color:var(--text);background:color-mix(in
 .quick-outcome-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:6px 0}.quick-outcome-grid button{min-height:44px;white-space:normal;overflow-wrap:anywhere}#day-lanes{margin:4px 0 8px}#prep-actions button{min-height:44px;margin:4px 0}@media(max-width:350px){.quick-outcome-grid{grid-template-columns:1fr}}:root[data-font=large] .quick-outcome-grid,:root[data-font=xlarge] .quick-outcome-grid{grid-template-columns:1fr}
 
 #help-change:empty{display:none}#wa-compose{min-height:48px;margin-bottom:6px}
+
+#contact-preference-row label{display:block;font-weight:600;margin:6px 0}#contact-preference-row select,#admin-messenger-value{width:100%;min-height:44px;font:inherit}#contact-preference-row small{display:block;color:var(--hint)}

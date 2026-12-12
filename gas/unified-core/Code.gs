@@ -273,7 +273,7 @@ function analyticsEnabled_(){return PropertiesService.getScriptProperties().getP
 function analyticsCheckRow_(s,ops,key,actor,receipt){
   followCheckRow_(s,ops,actor,receipt);
   for(const op of ops.filter(o=>o.type==='legacy_seed_hold_v1'))require_(ops.length===1&&key==='h:'+op.id+':'+op.rev&&actor==='editor:legacy_hold'&&!receipt,'Legacy hold provenance mismatch');
-  for(const op of ops.filter(o=>['contact_profile_v1','contact_profile_v2'].includes(o.type)))require_(ops.length===1&&key.startsWith('m:')&&actor==='tg:'+op.actor&&receipt?.actor===op.actor&&receipt.action==='contact_edit','Profile provenance mismatch');
+  for(const op of ops.filter(o=>['contact_profile_v1','contact_profile_v2','contact_profile_v3'].includes(o.type)))require_(ops.length===1&&key.startsWith('m:')&&actor==='tg:'+op.actor&&receipt?.actor===op.actor&&receipt.action==='contact_edit','Profile provenance mismatch');
   for(const op of ops.filter(o=>o.type==='staff_availability_v1'))require_(key.startsWith('m:')&&actor==='tg:'+op.actor&&receipt?.actor===op.actor&&receipt.action==='staff_availability','Availability provenance mismatch');
   for(const op of ops.filter(o=>o.type==='permission_evidence_v1'))require_(key.startsWith('m:')&&actor==='tg:'+op.actor&&receipt?.actor===op.actor&&receipt.action===(op.change?.evidence===null?'evidence_revoke':'evidence_verify'),'Evidence provenance mismatch');
   for(const op of ops.filter(o=>o.type==='staff_transfer_v1'))require_(actor==='tg:'+op.actor&&(key.startsWith('u:')&&!receipt||key.startsWith('m:')&&receipt?.actor===op.actor&&receipt.action==='staff_transfer'),'Transfer provenance mismatch');
@@ -977,7 +977,7 @@ function permissionQueueOrder_(rows,d,enabled=false){return rows.slice().sort((x
 // CONTACT-01–08: immutable seed plus versioned profile amendments in the authoritative journal.
 const CRM_PROFILE_KEYS_=Object.freeze(['fullName','firstName','phone','wa','tg','max','lastVisitDay']);
 function crmProfile_(c){
- return {fullName:c.fullName,firstName:c.firstName,phone:c.phone,wa:c.contactAddresses?.wa||'',tg:c.contactAddresses?.tg||'',max:c.contactAddresses?.max||'',lastVisitDay:c.lastVisitDay||''};
+ return {fullName:c.fullName,firstName:c.firstName,phone:c.phone,wa:c.contactAddresses?.wa||'',tg:c.contactAddresses?.tg||'',max:c.contactAddresses?.max||'',lastVisitDay:c.lastVisitDay||'',...(c.preferredMessenger?{preferredMessenger:c.preferredMessenger}:{})};
 }
 function crmProfilePhone_(v){
  if(typeof v!=='string'||!/^\+?[0-9][0-9 ().-]{6,23}$/.test(v))return null;
@@ -985,8 +985,11 @@ function crmProfilePhone_(v){
  return /^[1-9]\d{7,14}$/.test(d)?'+'+d:null;
 }
 function crmProfileNormalize_(v,today){
- if(!v||typeof v!=='object'||Array.isArray(v)||Object.keys(v).length!==CRM_PROFILE_KEYS_.length||!CRM_PROFILE_KEYS_.every(k=>Object.prototype.hasOwnProperty.call(v,k)&&typeof v[k]==='string'&&v[k].length<=240))return null;
- const x=Object.fromEntries(CRM_PROFILE_KEYS_.map(k=>[k,v[k].trim()]));
+ if(!v||typeof v!=='object'||Array.isArray(v))return null;
+ const pref=Object.prototype.hasOwnProperty.call(v,'preferredMessenger'),keys=pref?[...CRM_PROFILE_KEYS_,'preferredMessenger']:CRM_PROFILE_KEYS_;
+ if(Object.keys(v).length!==keys.length||!keys.every(k=>Object.prototype.hasOwnProperty.call(v,k)&&typeof v[k]==='string'&&v[k].length<=240))return null;
+ const x=Object.fromEntries(keys.map(k=>[k,v[k].trim()]));
+ if(pref&&!['','wa','tg','max'].includes(x.preferredMessenger))return null;
  if(!pilotNameValid_(x.fullName)||!pilotNameValid_(x.firstName,80)||!x.fullName.split(/\s+/).includes(x.firstName.split(/\s+/)[0]))return null;
  x.phone=crmProfilePhone_(x.phone);if(!x.phone)return null;
  for(const k of ['wa','tg','max']){
@@ -1012,10 +1015,10 @@ function crmProfileDuplicate_(s,id,profile){
 function crmProfileEditable_(s,c,a){
  return s.mode==='PILOT'&&!!c&&c.owner===a&&!c.testArchived&&!['optout','invalid','closed'].includes(c.status)&&!staffPaused_(s,a);
 }
-function crmProfileChanged_(before,after){return CRM_PROFILE_KEYS_.filter(k=>before[k]!==after[k]);}
+function crmProfileChanged_(before,after){return [...CRM_PROFILE_KEYS_.filter(k=>before[k]!==after[k]),...(Object.prototype.hasOwnProperty.call(after,'preferredMessenger')&&(before.preferredMessenger||'')!==after.preferredMessenger?['preferredMessenger']:[])];}
 function crmProfileApply_(s,op){
  const c=s.contacts[op.id],profile=crmProfileNormalize_(op.profile,day_(op.at));
- require_(Object.keys(op).sort().join('|')==='actor|at|id|profile|rev|type'&&crmProfileEditable_(s,c,op.actor)&&analyticsTime_(op.at)&&op.rev===c.rev+1&&profile&&JSON.stringify(profile)===JSON.stringify(op.profile)&&!crmProfileDuplicate_(s,c.id,profile),'Invalid profile amendment');
+ require_(Object.keys(op).sort().join('|')==='actor|at|id|profile|rev|type'&&crmProfileEditable_(s,c,op.actor)&&analyticsTime_(op.at)&&op.rev===c.rev+1&&profile&&Object.prototype.hasOwnProperty.call(profile,'preferredMessenger')===(op.type==='contact_profile_v3')&&JSON.stringify(profile)===JSON.stringify(op.profile)&&!crmProfileDuplicate_(s,c.id,profile),'Invalid profile amendment');
  const previous=crmProfile_(c),changed=crmProfileChanged_(previous,profile);require_(changed.length>0,'Empty profile amendment');
  if(!s.profileSeed)s.profileSeed=Object.create(null);
  if(!s.profileSeed[c.id])s.profileSeed[c.id]={fullName:c.fullName,firstName:c.firstName,phone:c.phone};
@@ -1039,7 +1042,7 @@ function crmProfileApply_(s,op){
   }
  }
  c.fullName=profile.fullName;c.name=profile.fullName;c.firstName=profile.firstName;c.phone=profile.phone;c.lastVisitDay=profile.lastVisitDay;
- c.contactAddresses={wa:profile.wa,tg:profile.tg,max:profile.max};c.rev=op.rev;
+ c.contactAddresses={wa:profile.wa,tg:profile.tg,max:profile.max};if(op.type==='contact_profile_v3'){if(profile.preferredMessenger)c.preferredMessenger=profile.preferredMessenger;else delete c.preferredMessenger;}c.rev=op.rev;
  if(!s.profileChanges)s.profileChanges=Object.create(null);
  (s.profileChanges[c.id]||(s.profileChanges[c.id]=[])).push({actor:op.actor,at:op.at,fields:changed,rev:op.rev});
  for(const a of Object.keys(s.undo||{}))if(s.undo[a]?.id===c.id)delete s.undo[a];
@@ -1050,7 +1053,7 @@ function apply_(s,op) {
     require_(!!s.contacts[op.id],'Unknown contact');
     require_(op.patch.rev===s.contacts[op.id].rev+1,'Contact revision conflict');
     // Visit date belongs to the immutable seed profile, not historical business patches (including old undo).
-    const patch=Object.assign({},op.patch);delete patch.lastVisitDay;delete patch.eligible;delete patch.workGrant;delete patch.testArchived;delete patch.historyOwners;delete patch.permissionEvidence;
+    const patch=Object.assign({},op.patch);delete patch.lastVisitDay;delete patch.eligible;delete patch.workGrant;delete patch.testArchived;delete patch.historyOwners;delete patch.permissionEvidence;delete patch.preferredMessenger;
     // Legacy full-contact undo patches must not restore pre-edit identity or contact addresses.
     if(s.profileChanges?.[op.id])for(const k of ['name','fullName','firstName','phone','contactAddresses'])delete patch[k];
     if(Object.prototype.hasOwnProperty.call(patch,'owner')&&patch.owner!==s.contacts[op.id].owner&&s.contacts[op.id].workGrant)s.contacts[op.id].workGrant=null;
@@ -1060,7 +1063,7 @@ function apply_(s,op) {
     c.eligible=false;c.workGrant=null;c.rev=op.rev;
     for(const a of Object.keys(s.undo||{}))if(s.undo[a]?.id===c.id)delete s.undo[a];
     if(c.owner)delete s.pending[c.owner];
-  }else if(['contact_profile_v1','contact_profile_v2'].includes(op.type)){crmProfileApply_(s,op);
+  }else if(['contact_profile_v1','contact_profile_v2','contact_profile_v3'].includes(op.type)){crmProfileApply_(s,op);
   }else if(op.type==='staff_availability_v1'){
     const valid=id=>typeof id==='string'&&/^[1-9]\d{0,15}$/.test(id)&&Number.isSafeInteger(Number(id));
     require_(s.mode==='PILOT'&&valid(op.actor)&&valid(op.target)&&(!op.paused||op.actor!==op.target)&&typeof op.paused==='boolean'&&op.paused!==staffPaused_(s,op.target)&&analyticsTime_(op.at)&&op.rev===(s.staffAvailability?.[op.target]?.rev||0)+1&&(!s.staffAvailability?.[op.target]||op.at>=s.staffAvailability[op.target].at),'Invalid availability event');
@@ -1115,6 +1118,7 @@ function apply_(s,op) {
   else if(op.type==='config'){
     require_(op.config.version===s.cfg.version+1,'Config revision conflict');
     analyticsValidateConfig_(s,op.config);
+    if(Object.prototype.hasOwnProperty.call(op.config,'defaultMessenger'))require_(['wa','tg','max'].includes(op.config.defaultMessenger),'Invalid default messenger');
     if(Object.prototype.hasOwnProperty.call(op.config,'helpTemplates'))require_(helpValid_(op.config.helpTemplates),'Invalid help library');
     s.cfg=copy_(op.config);s.versions[s.cfg.version]=copy_(s.cfg);
   }else if(op.type==='reminder_pref'){
@@ -1770,6 +1774,7 @@ function helpProjection_(s,c,task){
 function adminEdit_(w){
  if(!Number.isSafeInteger(w.version)||w.version<1||typeof w.field!=='string')return false;
  if(helpField_(w.field))return helpParse_(w.value)!==null;
+ if(w.field==='defaultMessenger')return ['wa','tg','max'].includes(w.value);
  if(w.field==='quota'||w.field==='followDays')return Number.isInteger(w.value)&&w.value>=1&&w.value<=(w.field==='quota'?50:30);
  if(typeof w.value!=='string'||!w.value.trim()||w.value!==w.value.trim())return false;
  if(['campaign_rename','campaign_start'].includes(w.field))return w.value.length<=80;
@@ -1779,7 +1784,7 @@ function adminEdit_(w){
 function adminProjection_(s,staff,admins){
  const c=s.cfg,templates=Object.fromEntries(SCRIPTS.concat(Object.keys(FOLLOW_CONTEXT).map(k=>'follow_'+k)).map(k=>[k,c.templates[k]||FOLLOW_CONTEXT[k.slice(7)]||'']));
  const active=new Set(staff);
- return {version:c.version,campaign:c.campaign,campaignKey:analyticsCampaign_(s,c.version).key,goal:c.goal,quota:c.quota,followDays:c.followDays,paused:c.paused,templates,
+ return {version:c.version,campaign:c.campaign,campaignKey:analyticsCampaign_(s,c.version).key,goal:c.goal,quota:c.quota,followDays:c.followDays,defaultMessenger:c.defaultMessenger||'wa',paused:c.paused,templates,
   helpTemplates:copy_(c.helpTemplates||{}),staff:[...active].slice(0,100).map(id=>({id,admin:admins.includes(id)})),staffCount:active.size,
   orphaned:Object.values(s.contacts).filter(c=>c.owner&&!active.has(c.owner)&&!['closed','invalid','optout'].includes(c.status)).length};
 }
@@ -2144,8 +2149,8 @@ function plan_(s,event,now,staff,admins){
           if(JSON.stringify(library[key]||[])===JSON.stringify(rows))code='REQUEST';
           else{if(rows.length)library[key]=rows;else delete library[key];clear();change({helpTemplates:library});r={text:'Подсказки сохранены'};}
         }else{
-          const values=mode?{campaign:v}:['goal','quota','followDays'].includes(k)?{[k]:v}:{templates:Object.assign({},s.cfg.templates,{[k]:v})};
-          const old=mode?s.cfg.campaign:values.templates?s.cfg.templates[k]||FOLLOW_CONTEXT[k.slice(7)]:s.cfg[k];
+          const values=mode?{campaign:v}:['goal','quota','followDays','defaultMessenger'].includes(k)?{[k]:v}:{templates:Object.assign({},s.cfg.templates,{[k]:v})};
+          const old=mode?s.cfg.campaign:values.templates?s.cfg.templates[k]||FOLLOW_CONTEXT[k.slice(7)]:k==='defaultMessenger'?s.cfg[k]||'wa':s.cfg[k];
           if(mode!=='start'&&old===v)code='REQUEST';else{clear();change(values,mode);r={text:'Настройки сохранены'};}}}
     }
     else if(w.action==='next'){clear();r=next();}
@@ -3547,7 +3552,7 @@ function webSnapshot_(s,a,now,cardId,historyOffset=0,evidenceEnabled=false){
      history:history.rows,historyPage:{schema:1,offset:history.offset,pageSize:history.pageSize,total:history.total,hasNext:history.hasNext}};
  }
  const u=s.undo[a],uc=u&&s.contacts[u.id];
- return {mode:s.mode||'DEMO',day:d,goal:s.cfg.goal,paused:s.cfg.paused,capabilities:{catalog:1,cardHistory:1},
+ return {mode:s.mode||'DEMO',day:d,goal:s.cfg.goal,defaultMessenger:s.cfg.defaultMessenger||'wa',paused:s.cfg.paused,capabilities:{catalog:1,cardHistory:1},
    progress:{count:touched_(s,a,d).size,quota:p?p.quota:s.cfg.quota,basis:creditQuality_(s,a,d).basis,legacyActivityRows:creditQuality_(s,a,d).legacyActivityRows,planCreated:!!p,
      creditedSlots:p?Math.min(p.quota,touched_(s,a,d).size):null,
      quotaRate:p&&creditPlan_(s,a,d)&&!creditQuality_(s,a,d).legacyActivityRows?Math.min(p.quota,touched_(s,a,d).size)/p.quota:null},
@@ -3784,7 +3789,7 @@ function webPlan_(loaded,a,request,now,staff,admins,digest,analyticsEnabled=fals
    if(!crmProfileEditable_(s,c,a)||c.rev!==w.rev)return {ok:false,code:'STALE'};
    if(!profile||!crmProfileChanged_(crmProfile_(c),profile).length)return {ok:false,code:'REQUEST'};
    if(crmProfileDuplicate_(s,c.id,profile))return {ok:false,code:'DUPLICATE_CONTACT'};
-   const op={type:'contact_profile_v2',id:c.id,actor:a,at:now,rev:c.rev+1,profile};
+   const op={type:Object.prototype.hasOwnProperty.call(profile,'preferredMessenger')?'contact_profile_v3':'contact_profile_v2',id:c.id,actor:a,at:now,rev:c.rev+1,profile};
    const count=touched_(s,a,day_(now)).size,p=roster_(s,a,day_(now));
    const receipt={actor:a,id:request.requestId,digest,action:w.action,before:count,after:count,quota:p?p.quota:s.cfg.quota,outcomes:[],channel:null,cardId:c.id,cardRev:op.rev};
    analyticsCheckRow_(s,[op],key,'tg:'+a,receipt);apply_(s,op);
