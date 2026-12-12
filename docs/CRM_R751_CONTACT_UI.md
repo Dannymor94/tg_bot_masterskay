@@ -1,0 +1,3 @@
+# CONTACT UI stage
+
+Inline card editor with separate contact fields, optimistic revision, protected draft navigation, cancel, duplicate rejection without losing draft, explicit disabled channel '-' and primary fallback for empty. WA and Telegram use validated per-channel addresses; MAX profile link only https://max.ru/u/... otherwise number copy. No automatic message send. Existing server authorization recheck remains mandatory. Profile history displays actor ID/date/changed field names, not old addresses. 14 synthetic controller/link tests PASS. Build remains r7.5.0 for development only; no deployment. Full CI, import reconciliation, regression and phone UAT remain pending.

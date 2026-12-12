@@ -1,0 +1,3 @@
+# CONTACT browser acceptance
+
+Extended actual offline Chromium scenario with owned card editing, blocked duplicate, draft retention, valid save single journal row, old evidence revocation, unauthorized channel disabled, display and cancel. No live external messaging. Full CI on previous UI head 1068dfd (GAS 48956713874, Python 48956713876) was PASS; new exact-head tests pending. Real device handoff remains unverified.
