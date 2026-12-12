@@ -1197,6 +1197,85 @@ function compareCRMSheetsRead_(batchFirst){
 }
 function measureCRMSheetsBatch(){return compareCRMSheetsRead_(false);}
 function measureCRMSheetsBatchFirst(){return compareCRMSheetsRead_(true);}
+// PERF-05.1: conservative typed-grid reader. No cache; native writer stays authoritative.
+// Request full named sheets to detect out-of-schema cells and physical tails.
+const CRM_FAST_READ_ACTIONS_=Object.freeze(['home','catalog','report']);
+function crmGridValue_(cell){
+ if(!cell)return '';
+ require_(!cell.note,'Unsupported annotated cell');
+ const u=cell.userEnteredValue,e=cell.effectiveValue;
+ if(!u&&!e)return '';
+ require_(u&&e,'Unsupported calculated cell');
+ const k=Object.keys(u),ek=Object.keys(e);
+ require_(k.length===1&&ek.length===1&&k[0]===ek[0]&&['stringValue','numberValue','boolValue'].includes(k[0])&&u[k[0]]===e[k[0]],'Unsupported formula or error');
+ const v=e[k[0]];
+ if(k[0]==='numberValue'){
+   const type=cell.effectiveFormat?.numberFormat?.type;
+   require_(typeof v==='number'&&Number.isFinite(v)&&(!type||['NUMBER','PERCENT','CURRENCY','SCIENTIFIC','TEXT','NUMBER_FORMAT_TYPE_UNSPECIFIED'].includes(type)),'Unsupported numeric cell format');
+ }else if(k[0]==='stringValue'){
+   require_(typeof v==='string'&&v!=='','Unsupported explicit empty text');
+ }else require_(typeof v==='boolean','Invalid boolean');
+ return v;
+}
+function crmGridCandidate_(cfg,fetch){
+ require_(cfg.mode==='PILOT','PILOT only');
+ const start=Date.now();
+ const ranges=CRM_BATCH_READ_SPECS_.map(x=>"'"+x[0]+"'");
+ const response=fetch(cfg.sheetId,{ranges,fields:'spreadsheetId,sheets(properties(title,sheetType,gridProperties(rowCount,columnCount)),data(startRow,startColumn,rowData(values(userEnteredValue,effectiveValue,effectiveFormat(numberFormat(type)),note)))'});
+ const read=Date.now();
+ require_(response?.spreadsheetId===cfg.sheetId&&Array.isArray(response.sheets)&&response.sheets.length===ranges.length,'Invalid grid response');
+ const valueRanges=CRM_BATCH_READ_SPECS_.map(([name,,width])=>{
+   const matches=response.sheets.filter(sh=>sh.properties?.title===name);
+   require_(matches.length===1,'Missing or duplicate grid');
+   const sh=matches[0],grid=sh.properties.gridProperties;
+   require_(sh.properties.sheetType==='GRID'&&grid&&Number.isInteger(grid.rowCount)&&grid.rowCount>0&&grid.rowCount<=20000&&Number.isInteger(grid.columnCount)&&grid.columnCount>=width&&grid.columnCount<=100,'Unsupported grid size');
+   require_(Array.isArray(sh.data)&&sh.data.length===1,'Invalid grid segments');
+   const d=sh.data[0],raw=d.rowData;
+   require_((d.startRow??0)===0&&(d.startColumn??0)===0&&Array.isArray(raw)&&raw.length>0&&raw.length<=grid.rowCount,'Invalid grid offsets');
+   let last=0;
+   const values=raw.map((row,i)=>{
+     const cells=row.values??[];
+     require_(Array.isArray(cells)&&cells.length<=grid.columnCount,'Invalid grid row');
+     const decoded=cells.map(crmGridValue_);
+     require_(decoded.slice(width).every(v=>v===''),'Unexpected cells outside schema');
+     if(decoded.some(v=>v!==''))last=i+1;
+     return decoded.slice(0,width);
+   });
+   require_(last>0&&last<=CRM_JOURNAL_LIMIT_+1,'Unsupported physical row extent');
+   return {range:"'"+name+"'!A1",majorDimension:'ROWS',values:values.slice(0,last)};
+ });
+ const decoded=batchCRMReadCandidate_(cfg,()=>({spreadsheetId:cfg.sheetId,valueRanges}));
+ return {state:decoded.state,metrics:{...decoded.metrics,readPath:'sheets-typed-grid-v1',gridReadMs:read-start,decodeReplayMs:Date.now()-read,totalMs:Date.now()-start}};
+}
+// Only explicitly read-only Mini App commands may select the fast reader.
+// No native handles are returned by the fast path; any attempted append fails closed.
+function loadCRMWebRead_(cfg,action,p,native,fast){
+ if(cfg.mode!=='PILOT'||p.getProperty('CRM_SHEETS_FAST_READ_ENABLED')!=='yes'||!CRM_FAST_READ_ACTIONS_.includes(action))return native();
+ try{
+   const candidate=fast();
+   return {state:candidate.state,readOnlyCapacity:candidate.metrics.capacity,readPath:candidate.metrics.readPath};
+ }catch(_){return native();}
+}
+function measureCRMSheetsTyped(){
+ const lock=LockService.getScriptLock();require_(lock.tryLock(5000),'CRM busy');
+ try{
+   const cfg=config_(),p=PropertiesService.getScriptProperties();
+   require_(cfg.mode==='PILOT'&&p.getProperty('CRM_WORK_MAINTENANCE')==='yes','PILOT maintenance required');
+   require_(!p.getProperty('CRM_STAFF_ACCESS_PENDING'),'Resolve pending access audit first');
+   const result={schema:1,readOnly:true,experimentOnly:true};
+   if(typeof Sheets==='undefined'){result.status='ENABLE_SHEETS_SERVICE';console.log(JSON.stringify(result));return result;}
+   const nativeMetrics={},native=loadCRM_(cfg,undefined,nativeMetrics);result.native=nativeMetrics;
+   try{
+     const candidate=crmGridCandidate_(cfg,(id,options)=>Sheets.Spreadsheets.get(id,options));result.typed=candidate.metrics;
+     result.stateMatches=recoveryStateFingerprint_(native.state)===recoveryStateFingerprint_(candidate.state);
+     result.capacityMatches=JSON.stringify(nativeMetrics.capacity)===JSON.stringify(candidate.metrics.capacity);
+     result.countsMatch=nativeMetrics.clients===candidate.metrics.clients&&nativeMetrics.events===candidate.metrics.events;
+     result.equivalent=result.stateMatches&&result.capacityMatches&&result.countsMatch;
+     result.status=result.equivalent?'MATCH':'MISMATCH';
+   }catch(_){result.status='NATIVE_FALLBACK';}
+   console.log(JSON.stringify(result));return result;
+ }finally{lock.releaseLock();}
+}
 function recoveryStateFingerprint_(state){
  // Compare complete replay state, including Set entries; do not log the digest or source contents.
  return webDigest_({...state,seen:[...state.seen]});
@@ -3814,7 +3893,7 @@ function webCRM_(e,cfg){
    const props=PropertiesService.getScriptProperties(),maintenance=cfg.mode==='PILOT'&&props.getProperty('CRM_WORK_MAINTENANCE')==='yes';
    try{staffRememberProfile_(cfg,props,a,auth.profile);}catch(_){/* Metadata must not block CRM. */}
    const gate=workTransportGate_(cfg,req,props);if(gate&&gate!=='DISABLED')return reply({ok:false,code:gate});
-   const loaded=loadCRM_(cfg);
+   const loaded=loadCRMWebRead_(cfg,req.command.action,props,()=>loadCRM_(cfg),()=>crmGridCandidate_(cfg,(id,options)=>Sheets.Spreadsheets.get(id,options)));
    if(['staff_view','staff_access','staff_transfer','staff_availability'].includes(req.command.action)){
      const result=staffWeb_(loaded,cfg,props,a,req,maintenance);return reply({...result,session:auth.session,sessionExpires:auth.expires,build:CRM_BUILD_});
    }
@@ -3822,8 +3901,8 @@ function webCRM_(e,cfg){
    const result=['evidence_search','evidence_view','evidence_verify','evidence_revoke'].includes(req.command.action)?
      permissionEvidenceWeb_(loaded,cfg,props,a,req,new Date().toISOString(),maintenance,webDigest_(req.command)):
      webPlan_(loaded,a,req,new Date().toISOString(),cfg.staff,cfg.admins,webDigest_(req.command),analyticsEnabled_(),creditEnabled_(),props.getProperty('CRM_PERMISSION_EVIDENCE_ENABLED')==='yes');
-   if(result.row){if(maintenance)return reply({ok:false,code:'DISABLED',maintenance:true});if(journalCapacity_(loaded.history.getLastRow()).full)return reply({ok:false,code:'CAPACITY'});loaded.history.appendRow(result.row);SpreadsheetApp.flush();}
-   if(result.snapshot){result.snapshot.journal=journalCapacity_(loaded.history.getLastRow());maintenanceProjection_(result,maintenance);}
+   if(result.row){require_(!loaded.readOnlyCapacity,'Read-only reader cannot append');if(maintenance)return reply({ok:false,code:'DISABLED',maintenance:true});if(journalCapacity_(loaded.history.getLastRow()).full)return reply({ok:false,code:'CAPACITY'});loaded.history.appendRow(result.row);SpreadsheetApp.flush();}
+   if(result.snapshot){result.snapshot.journal=loaded.readOnlyCapacity||journalCapacity_(loaded.history.getLastRow());maintenanceProjection_(result,maintenance);}
    delete result.row;
    if(cfg.admins.includes(a)){if(result.snapshot?.reportOptions)result.snapshot.reportOptions.employeeLabels=Object.fromEntries(result.snapshot.reportOptions.employees.map(id=>[id,staffName_(props,id)+(cfg.staff.includes(id)?staffPaused_(loaded.state,id)?' · на паузе':'':' · бывший сотрудник')]));if(result.report?.members)for(const m of result.report.members)m.name=staffName_(props,m.actor)+(cfg.staff.includes(m.actor)?'':' · бывший сотрудник');}
    if(result.receipt){const r=result.receipt;result.receipt={id:r.id,action:r.action,before:r.before,after:r.after,quota:r.quota,outcomes:r.outcomes,channel:r.channel||null};}
