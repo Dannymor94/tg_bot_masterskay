@@ -1,7 +1,7 @@
 const fs=require('node:fs'),path=require('node:path');
 function run(src){
  let passed=0;const ck=(ok,msg)=>{if(!ok)throw Error(msg);passed++};
- const api=new Function(src+'\nreturn {grid:crmGridCandidate_,value:crmGridValue_,select:loadCRMWebRead_,init:initial_,headers:{pilot:PILOT_CLIENT_HEADER_,history:HISTORY_HEADER},scripts:SCRIPTS};')();
+ const api=new Function(src+'\nreturn {grid:crmGridCandidate_,value:crmGridValue_,init:initial_,headers:{pilot:PILOT_CLIENT_HEADER_,history:HISTORY_HEADER},scripts:SCRIPTS};')();
  const cfg={mode:'PILOT',sheetId:'fixture'},settings={mode:'PILOT',storage:'event_log_v1',daily_goal:'10',follow_days:'3',campaign:'Fixture',goal:'Fixture goal'};
  const seeds=Array.from({length:2583},(_,i)=>['pilot-'+String(i+1).padStart(6,'0'),'Тест '+(i+1),'1202555'+String(i+1).padStart(4,'0'),'new','',0,'','Тест','unknown','unknown','2026-12-01']);
  const scripts=api.scripts.map(k=>[k,1,'Fixture {name}']);
@@ -27,14 +27,6 @@ function run(src){
  fails(()=>read(x=>{x.sheets[2].data[0].rowData[1].values[0]={userEnteredValue:{stringValue:''},effectiveValue:{stringValue:''}};return x}),'explicit empty');
  const tail=read(x=>{x.sheets[4].data[0].rowData.push({values:[]},{values:[{}]});return x});
  ck(tail.metrics.capacity.used===0,'format-only tail not counted');
- let nativeCalls=0,fastCalls=0,enabled=true;
- const p={getProperty:k=>enabled?'yes':null},native=()=>{nativeCalls++;return {native:true}},fast=()=>{fastCalls++;return actual};
- for(const a of ['home','catalog','report'])ck(api.select(cfg,a,p,native,fast).readOnlyCapacity.used===0,'fast read '+a);
- for(const a of ['plan','sent','outcome','contact_check','evidence_use','open','history','staff_view','staff_access','report_export'])ck(api.select(cfg,a,p,native,fast).native,'native critical '+a);
- ck(nativeCalls===10&&fastCalls===3,'routing');
- enabled=false;ck(api.select(cfg,'home',p,native,fast).native,'flag off');
- enabled=true;ck(api.select({...cfg,mode:'DEMO'},'home',p,native,fast).native,'demo native');
- ck(api.select(cfg,'home',p,native,()=>{throw Error('quota')}).native,'automatic fallback');
  return passed;
 }
 if(require.main===module)console.log(JSON.stringify({passed:run(fs.readFileSync(path.join(__dirname,'Code.gs'),'utf8'))}));module.exports=run;

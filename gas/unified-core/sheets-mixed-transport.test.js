@@ -30,20 +30,20 @@ function run(src){
  ck(send(a).replayed&&appends===2,'retry idempotent');
  for(const [actor,prior] of [['101',first],['202',second]]){
   const r=send(request(actor));
-  ck(r.ok&&r.snapshot.plan.map(x=>x.id).join()===prior.snapshot.plan.map(x=>x.id).join(),'fast home sees committed own plan');
-  ck(r.snapshot.journal.used===2,'fast home reports current capacity');
+  ck(r.ok&&r.snapshot.plan.map(x=>x.id).join()===prior.snapshot.plan.map(x=>x.id).join(),'native home sees committed own plan');
+  ck(r.snapshot.journal.used===2,'native home reports current capacity');
  }
- ck(fastCalls===2&&nativeCalls===3&&appends===2,'fast reads do not write');
+ ck(fastCalls===0&&nativeCalls===5&&appends===2,'all production reads native, no writes');
  const q=request('101','catalog',{query:'',scope:'all',stage:'all',offset:0});
- const catalog=send(q);ck(catalog.ok&&catalog.catalog.rows.every(x=>!second.snapshot.plan.some(y=>y.id===x.id)),'foreign assigned records excluded from fast catalog');
+ const catalog=send(q);ck(catalog.ok&&catalog.catalog.rows.every(x=>!second.snapshot.plan.some(y=>y.id===x.id)),'foreign assigned records excluded from native catalog');
  const before=fastCalls;ck(send(request('999')).code==='AUTH'&&fastCalls===before,'unauthorized request never reads');
  ck(send(request('101','home',{clientBuild:'r7.4.3'})).code==='VERSION'&&fastCalls===before,'version rejection before read');
  held=true;ck(send(request('101')).code==='BUSY'&&fastCalls===before,'contended request never reads');held=false;
- apiFails=true;const n=nativeCalls;ck(send(request('101')).ok&&nativeCalls===n+1,'API error native fallback');apiFails=false;
- enabled=false;const f=fastCalls;ck(send(request('101')).ok&&fastCalls===f,'feature disabled native only');enabled=true;
- maintenance=true;const m=send(request('101'));ck(m.ok&&m.snapshot.workMaintenance===true,'fast home maintenance projection');
+ apiFails=true;const n=nativeCalls;ck(send(request('101')).ok&&nativeCalls===n+1,'Sheets failure irrelevant to native path');apiFails=false;
+ enabled=false;const f=fastCalls;ck(send(request('101')).ok&&fastCalls===f,'obsolete flag off native only');enabled=true;
+ maintenance=true;const m=send(request('101'));ck(m.ok&&m.snapshot.workMaintenance===true,'native home maintenance projection');
  const denied=send(request('202','plan'));ck(!denied.ok&&denied.code==='DISABLED'&&appends===2,'maintenance prevents new writes');
- ck(!held&&rows.length===2,'no extra journal rows or leaked lock');
+ ck(!held&&rows.length===2&&fastCalls===0,'no extra journal rows, Sheets calls, or leaked lock despite old flag');
  return passed;
 }
 if(require.main===module)console.log(JSON.stringify({passed:run(fs.readFileSync(path.join(__dirname,'Code.gs'),'utf8'))}));module.exports=run;
