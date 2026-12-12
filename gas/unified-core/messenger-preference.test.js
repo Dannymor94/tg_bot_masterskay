@@ -6,7 +6,7 @@ function run(src){
  const settings={mode:'PILOT',storage:'event_log_v1',daily_goal:'10',follow_days:'3',campaign:'Fixture',goal:'Fixture goal'},scripts=['first','reply','follow','referral','clarify'].map(k=>[k,1,'Fixture {name}']);
  const seed=[[id,'Тест Мария','79000000001','new','',0,'','Мария','unknown','unknown','2026-10-01']];
  const build=()=>{const s=api.init(settings,seed,scripts);api.apply(s,{type:'contact',id,patch:{rev:1,owner:actor,status:'claimed',version:1}});return s;};
- const s=build(),c=s.contacts[id];let seq=0;const send=(a,action,extra={})=>{const q=api.parse(JSON.stringify({protocol:'crm-demo-v1',release:'1.2.0-r7',clientBuild:'r7.5.1',initData:a,action,requestId:(++seq).toString(16).padStart(32,'0'),...extra}));return q&&api.web({state:s},a,q,now,staff,[actor],'a'.repeat(64),true,true,true)};
+ const s=build(),c=s.contacts[id];let seq=0;const send=(a,action,extra={})=>{const q=api.parse(JSON.stringify({protocol:'crm-demo-v1',release:'1.2.0-r7',clientBuild:'r7.5.2',initData:a,action,requestId:(++seq).toString(16).padStart(32,'0'),...extra}));return q&&api.web({state:s},a,q,now,staff,[actor],'a'.repeat(64),true,true,true)};
  ck(send(actor,'home').snapshot.defaultMessenger==='wa','default WA');
  ck(!api.normalize({...api.profile(c),preferredMessenger:'other'}),'invalid preference rejected');
  const g=send(actor,'grant_permission',{contactId:id,rev:c.rev,channel:'wa',basis:'request',purpose:'Fixture purpose',evidence:'Fixture reference'});ck(g.ok&&api.grant(c,'2026-12-12')?.channel==='wa','WA grant setup');
