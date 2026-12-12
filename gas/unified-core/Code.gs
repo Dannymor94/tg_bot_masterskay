@@ -3486,9 +3486,9 @@ function maintenanceProjection_(result,maintenance){
 }
 // Staff management is a separately authorized web operation under the existing script lock.
 function staffWebProjection_(s,cfg,p,now){
- const requests=staffRequests_(p,now),active=new Set(cfg.staff),orphans=Object.create(null),loads=Object.create(null),d=day_(new Date(now).toISOString());
+ const requests=staffRequests_(p,now),active=new Set(cfg.staff),orphans=Object.create(null),loads=Object.create(null),d=day_(new Date(now).toISOString());const evidenceEnabled=p.getProperty('CRM_PERMISSION_EVIDENCE_ENABLED')==='yes';
  for(const c of Object.values(s.contacts))if(c.owner&&!c.testArchived&&!['closed','invalid','optout'].includes(c.status)){
-  const l=loads[c.owner]||(loads[c.owner]={open:0,due:0,ready:0});l.open++;if(c.due&&day_(c.due)<=d)l.due++;if(permissionReady_(c,d,p.getProperty('CRM_PERMISSION_EVIDENCE_ENABLED')==='yes'))l.ready++;
+  const l=loads[c.owner]||(loads[c.owner]={open:0,due:0,ready:0});l.open++;if(c.due&&day_(c.due)<=d)l.due++;if(permissionReady_(c,d,evidenceEnabled))l.ready++;
   if(!active.has(c.owner)||staffPaused_(s,c.owner))orphans[c.owner]=(orphans[c.owner]||0)+1;
  }
  const pending=Object.entries(requests).filter(([id])=>!active.has(id)).map(([id,r])=>({id,name:staffProfileLabel_(r.name,r.username,id),expires:r.expires}));
