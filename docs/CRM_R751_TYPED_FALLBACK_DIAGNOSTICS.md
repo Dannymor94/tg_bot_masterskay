@@ -1,0 +1,5 @@
+# PERF-05.4 — typed reader fallback diagnostics
+
+Operator observed NATIVE_FALLBACK in measureCRMSheetsTyped, native 1597ms, 2583 clients / 24 events. No reason was returned in old code. Prior head 5c77348 full CI: Python 48952087056 and GAS/Mini App 48952087061 PASS.
+
+This change only exposes a whitelisted failure code, phase, known sheet name, row/column coordinates where relevant, and aggregate API timing/count. No cell values, formulas, IDs, secrets, or raw provider errors. No validation relaxed and no fast-path activation. Real reason remains unknown until operator reruns read-only measureCRMSheetsTyped under maintenance. If fallback is due to a valid native data representation, review exact semantic equivalence before changing decoder; never modify production cells to force a fast-path pass. If typed reader cannot outperform native, retain native and finish release without it. No production changes.

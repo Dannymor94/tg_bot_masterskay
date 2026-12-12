@@ -1217,14 +1217,17 @@ function crmGridValue_(cell){
  }else require_(typeof v==='boolean','Invalid boolean');
  return v;
 }
-function crmGridCandidate_(cfg,fetch){
+function crmGridCandidate_(cfg,fetch,trace){
  require_(cfg.mode==='PILOT','PILOT only');
  const start=Date.now();
  const ranges=CRM_BATCH_READ_SPECS_.map(x=>"'"+x[0]+"'");
+ if(trace)trace.phase='api';
  const response=fetch(cfg.sheetId,{ranges,fields:'spreadsheetId,sheets(properties(title,sheetType,gridProperties(rowCount,columnCount)),data(startRow,startColumn,rowData(values(userEnteredValue,effectiveValue,effectiveFormat(numberFormat(type)),note)))'});
  const read=Date.now();
+ if(trace){trace.phase='response';trace.apiMs=read-start;trace.sheetCount=Array.isArray(response?.sheets)?response.sheets.length:null;}
  require_(response?.spreadsheetId===cfg.sheetId&&Array.isArray(response.sheets)&&response.sheets.length===ranges.length,'Invalid grid response');
  const valueRanges=CRM_BATCH_READ_SPECS_.map(([name,,width])=>{
+   if(trace){trace.phase='sheet';trace.sheet=name;delete trace.row;delete trace.column;delete trace.shape;}
    const matches=response.sheets.filter(sh=>sh.properties?.title===name);
    require_(matches.length===1,'Missing or duplicate grid');
    const sh=matches[0],grid=sh.properties.gridProperties;
@@ -1232,18 +1235,23 @@ function crmGridCandidate_(cfg,fetch){
    require_(Array.isArray(sh.data)&&sh.data.length===1,'Invalid grid segments');
    const d=sh.data[0],raw=d.rowData;
    require_((d.startRow??0)===0&&(d.startColumn??0)===0&&Array.isArray(raw)&&raw.length>0&&raw.length<=grid.rowCount,'Invalid grid offsets');
+   if(trace)trace.phase='cell';
    let last=0;
    const values=raw.map((row,i)=>{
+     if(trace){trace.row=i+1;delete trace.column;}
      const cells=row.values??[];
      require_(Array.isArray(cells)&&cells.length<=grid.columnCount,'Invalid grid row');
-     const decoded=cells.map(crmGridValue_);
+     const decoded=cells.map((cell,j)=>{if(trace)trace.column=j+1;return crmGridValue_(cell);});
+     if(trace)delete trace.column;
      require_(decoded.slice(width).every(v=>v===''),'Unexpected cells outside schema');
      if(decoded.some(v=>v!==''))last=i+1;
      return decoded.slice(0,width);
    });
+   if(trace){trace.phase='extent';delete trace.row;delete trace.column;}
    require_(last>0&&last<=CRM_JOURNAL_LIMIT_+1,'Unsupported physical row extent');
    return {range:"'"+name+"'!A1",majorDimension:'ROWS',values:values.slice(0,last)};
  });
+ if(trace){trace.phase='replay';delete trace.sheet;delete trace.row;delete trace.column;}
  const decoded=batchCRMReadCandidate_(cfg,()=>({spreadsheetId:cfg.sheetId,valueRanges}));
  return {state:decoded.state,metrics:{...decoded.metrics,readPath:'sheets-typed-grid-v1',gridReadMs:read-start,decodeReplayMs:Date.now()-read,totalMs:Date.now()-start}};
 }
@@ -1256,6 +1264,33 @@ function loadCRMWebRead_(cfg,action,p,native,fast){
    return {state:candidate.state,readOnlyCapacity:candidate.metrics.capacity,readPath:candidate.metrics.readPath};
  }catch(_){return native();}
 }
+// Whitelisted codes only: never emit provider error text, identifiers, formulas or cell values.
+function crmTypedFailure_(error,trace){
+ const reasons={
+  'Invalid grid response':'GRID_RESPONSE','Missing or duplicate grid':'GRID_MISSING',
+  'Unsupported grid size':'GRID_SIZE','Invalid grid segments':'GRID_SEGMENTS',
+  'Invalid grid offsets':'GRID_OFFSETS','Invalid grid row':'GRID_ROW',
+  'Unsupported annotated cell':'CELL_NOTE','Unsupported calculated cell':'CELL_CALCULATED',
+  'Unsupported formula or error':'CELL_FORMULA_OR_ERROR','Unsupported numeric cell format':'CELL_NUMBER_FORMAT',
+  'Unsupported explicit empty text':'CELL_EMPTY_TEXT','Invalid boolean':'CELL_BOOLEAN',
+  'Unexpected cells outside schema':'OUTSIDE_SCHEMA','Unsupported physical row extent':'ROW_EXTENT',
+  'Invalid batch response':'BATCH_RESPONSE','Invalid batch range':'BATCH_RANGE','Invalid batch values':'BATCH_VALUES',
+  'Mode mismatch':'MODE_MISMATCH','Invalid journal schema':'SPIKE_HEADER','Duplicate setting':'DUPLICATE_SETTING',
+  'Invalid pilot client header':'CLIENT_HEADER','Invalid journal header':'HISTORY_HEADER'
+ };
+ const message=String(error?.message||'');
+ let reason=Object.prototype.hasOwnProperty.call(reasons,message)?reasons[message]:'VALIDATION_OR_REPLAY';
+ if(trace.phase==='api'){
+  reason=/quota|rate.?limit|too many requests|resource.exhausted|\b429\b/i.test(message)?'API_QUOTA':
+   /permission|forbidden|not authorized|access denied|insufficient|\b403\b|\b401\b/i.test(message)?'API_AUTH':
+   /invalid argument|invalid field|field mask|bad request|\b400\b/i.test(message)?'API_REQUEST':
+   /timeout|timed out|deadline|unavailable|\b503\b|\b504\b/i.test(message)?'API_TRANSIENT':'API_OTHER';
+ }
+ const result={reason,phase:trace.phase||'unknown'};
+ if(CRM_BATCH_READ_SPECS_.some(x=>x[0]===trace.sheet))result.sheet=trace.sheet;
+ for(const k of ['row','column','apiMs','sheetCount'])if(Number.isSafeInteger(trace[k])&&trace[k]>=0)result[k]=trace[k];
+ return result;
+}
 function measureCRMSheetsTyped(){
  const lock=LockService.getScriptLock();require_(lock.tryLock(5000),'CRM busy');
  try{
@@ -1265,14 +1300,15 @@ function measureCRMSheetsTyped(){
    const result={schema:1,readOnly:true,experimentOnly:true};
    if(typeof Sheets==='undefined'){result.status='ENABLE_SHEETS_SERVICE';console.log(JSON.stringify(result));return result;}
    const nativeMetrics={},native=loadCRM_(cfg,undefined,nativeMetrics);result.native=nativeMetrics;
+   const trace={};
    try{
-     const candidate=crmGridCandidate_(cfg,(id,options)=>Sheets.Spreadsheets.get(id,options));result.typed=candidate.metrics;
+     const candidate=crmGridCandidate_(cfg,(id,options)=>Sheets.Spreadsheets.get(id,options),trace);result.typed=candidate.metrics;
      result.stateMatches=recoveryStateFingerprint_(native.state)===recoveryStateFingerprint_(candidate.state);
      result.capacityMatches=JSON.stringify(nativeMetrics.capacity)===JSON.stringify(candidate.metrics.capacity);
      result.countsMatch=nativeMetrics.clients===candidate.metrics.clients&&nativeMetrics.events===candidate.metrics.events;
      result.equivalent=result.stateMatches&&result.capacityMatches&&result.countsMatch;
      result.status=result.equivalent?'MATCH':'MISMATCH';
-   }catch(_){result.status='NATIVE_FALLBACK';}
+   }catch(error){result.status='NATIVE_FALLBACK';result.diagnostic=crmTypedFailure_(error,trace);}
    console.log(JSON.stringify(result));return result;
  }finally{lock.releaseLock();}
 }
