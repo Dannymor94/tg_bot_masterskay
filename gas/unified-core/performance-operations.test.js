@@ -1,0 +1,32 @@
+const fs=require('node:fs'),path=require('node:path');
+function run(src){
+ const settings={mode:'PILOT',storage:'event_log_v1',daily_goal:'10',follow_days:'3',campaign:'Fixture',goal:'Fixture goal'},scripts=['first','reply','follow','referral','clarify'].map(k=>[k,1,'Fixture {name}']);
+ const seeds=Array.from({length:30},(_,i)=>['pilot-'+String(i+1).padStart(6,'0'),'Тест '+(i+1),'1202555'+String(i+1).padStart(4,'0'),'new','',0,'','Тест','unknown','unknown']);
+ const rows=[],cfg={mode:'PILOT',staff:['101','202'],admins:['101'],sheetId:'fixture'},props={getProperty:k=>['CRM_WEB_DEMO_ENABLED','CRM_ANALYTICS_V1_ENABLED','CRM_PLAN_CREDIT_ENABLED'].includes(k)?'yes':null};
+ let held=false,loads=0,passed=0;
+ const ck=(v,m)=>{if(!v)throw Error(m);passed++};
+ const locks={getScriptLock:()=>({tryLock:()=>{if(held)return false;held=true;return true},releaseLock:()=>{if(!held)throw Error('double release');held=false}})};
+ const content={MimeType:{JSON:'json'},createTextOutput:t=>({setMimeType:()=>JSON.parse(t)})};
+ const api=new Function('SpreadsheetApp','PropertiesService','LockService','ContentService','cfg','props','settings','seeds','scripts','rows','loaded',src+'\nconfig_=()=>cfg;sessionAuth_=req=>({actor:req.initData,session:"fixture",expires:1});webDigest_=x=>{let h=2166136261;for(const c of JSON.stringify(x))h=Math.imul(h^c.charCodeAt(0),16777619);return (h>>>0).toString(16).padStart(64,"0")};loadCRM_=()=>{loaded();return {state:replayCRMJournal_(initial_(settings,seeds,scripts),rows),history:{getLastRow:()=>rows.length+1,appendRow:r=>rows.push(r)}}};return {web:webCRM_,forecast:journalForecast_,fingerprint:recoveryStateFingerprint_,sheet:recoverySheetFingerprint_,init:initial_,replay:replayCRMJournal_};')({flush:()=>{}},{getScriptProperties:()=>props},locks,content,cfg,props,settings,seeds,scripts,rows,()=>loads++);
+ let i=0;
+ const request=(actor,action='plan')=>({protocol:'crm-demo-v1',release:'1.2.0-r7',clientBuild:'r7.4.3',initData:actor,action,requestId:(++i).toString(16).padStart(32,'0')});
+ const send=q=>api.web({postData:{contents:JSON.stringify(q)}},cfg);
+ const a=request('101'),b=request('202');
+ held=true;ck(send(a).code==='BUSY'&&loads===0&&rows.length===0,'contended lock returns before read or write');held=false;
+ const first=send(a),second=send(b);
+ ck(first.ok&&second.ok&&!held,'serialized requests release lock');
+ ck(first.snapshot.plan.length===10&&second.snapshot.plan.length===10&&first.snapshot.plan.every(x=>!second.snapshot.plan.some(y=>y.id===x.id)),'independent plans after authoritative reload');
+ ck(send(a).replayed&&rows.length===2,'retry preserves single append');
+ const at='2026-12-12T09:00:00Z',dates=['2026-12-08','2026-12-09','2026-12-11','2026-12-12'];
+ const sample=dates.map((d,i)=>['u:'+i,d+'T09:00:00Z']);
+ const f=api.forecast(sample,5,at);
+ ck(f.observedCalendarDays===4&&f.completedDaysWithEvents===3&&f.eventsInWindow===3&&f.averageEventsPerCalendarDay===0.75&&f.remaining===9996,'forecast includes idle days excludes partial today');
+ ck(api.forecast(sample.slice(-1),2,at).estimatedCalendarDaysToFull===null,'insufficient data no estimate');
+ ck(api.forecast(sample,10001,at).estimatedCalendarDaysToFull===0,'full journal');
+ const s1=api.replay(api.init(settings,seeds,scripts),rows),s2=api.replay(api.init(settings,seeds,scripts),rows);
+ ck(api.fingerprint(s1)===api.fingerprint(s2),'identical replay state');
+ s2.seen.add('u:999');ck(api.fingerprint(s1)!==api.fingerprint(s2),'dedup state included');
+ ck(api.sheet({getSheetByName:()=>null},'missing')===null,'missing sheet is distinct');
+ return passed;
+}
+if(require.main===module)console.log(JSON.stringify({passed:run(fs.readFileSync(path.join(__dirname,'Code.gs'),'utf8'))}));module.exports=run;
