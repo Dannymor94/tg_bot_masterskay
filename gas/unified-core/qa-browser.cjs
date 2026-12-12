@@ -302,6 +302,30 @@ async function main(){
    await p.getByRole('button',{name:'Возобновить работу',exact:true}).click();
    await p.getByRole('button',{name:'Временно приостановить',exact:true}).waitFor({state:'visible'});
    ck(!state.staffAvailability['202'].paused&&state.contacts['pilot-000001'].owner==='101','r75 resume does not return transferred clients');
+   // CONTACT: real DOM editing on the assigned card, duplicate rejection and save.
+   await p.locator('#nav-clients').click();
+   await p.locator('#client-list button').filter({hasText:'Анна Тестовая'}).click();
+   await p.locator('#contact-edit').waitFor({state:'visible'});
+   await p.locator('#contact-edit').click();
+   await p.locator('#contact-field-wa').fill('+12025550102');
+   ck(await p.locator('#card-back').isDisabled(),'contact draft blocks leaving card');
+   await p.locator('#contact-save').click();
+   await p.waitForFunction(()=>document.getElementById('status').textContent.includes('уже есть у другого клиента'));
+   ck(await p.locator('#contact-field-wa').inputValue()==='+12025550102','duplicate retains input');
+   await p.locator('#contact-field-wa').fill('+12025550109');
+   await p.locator('#contact-field-tg').fill('@fixture_person');
+   await p.locator('#contact-field-max').fill('https://max.ru/u/fixture_person');
+   const editsBefore=journal.filter(r=>r[4]==='contact_edit').length;
+   await p.locator('#contact-save').click();
+   await p.waitForFunction(()=>document.getElementById('status').textContent==='Карточка сохранена');
+   ck(journal.filter(r=>r[4]==='contact_edit').length===editsBefore+1,'profile one journal row');
+   ck(state.contacts['pilot-000001'].contactAddresses.wa==='+12025550109'&&state.contacts['pilot-000001'].permissionEvidence.evidence===null,'profile address updates and revokes old evidence');
+   ck(await p.locator('#pick-wa').isDisabled(),'new address not authorized by old evidence');
+   ck((await p.locator('#contact-profile-summary').textContent()).includes('@fixture_person'),'saved channels visible');
+   await p.locator('#contact-edit').click();
+   await p.locator('#contact-field-fullName').fill('Не сохранять');
+   await p.locator('#contact-cancel').click();
+   ck(await p.locator('#name').textContent()==='Анна Тестовая','cancel does not change profile');
    ck(!errors.length,'r75 browser JS errors: '+errors.join(';'));
    await employee.ctx.close();await admin.ctx.close();
   }
