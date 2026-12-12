@@ -21,9 +21,16 @@ function config_() {
   if (admins.some(id=>!staff.includes(id))) throw new Error('Admin must be allowlisted staff.');
   if(mode==='PILOT'&&(!admins.length||staff.length>100||new Set(staff).size!==staff.length||p.getProperty('CRM_WEBAPP_URL')!==CRM_EXPECTED_API_))throw new Error('Pilot staff or endpoint invalid');
   const staffEpochs=Object.fromEntries(staff.map(id=>[id,Number(p.getProperty('CRM_STAFF_EPOCH_'+id)||0)]));
-  return { token, username, sheetId, secret, staff, admins, mode, staffEpochs };
+  const staffPendingTarget=staffPendingTarget_(p,sheetId);
+  return { token, username, sheetId, secret, staff, admins, mode, staffEpochs, staffPendingTarget };
 }
 
+function staffPendingTarget_(p,sheetId){
+ const raw=p.getProperty('CRM_STAFF_ACCESS_PENDING');if(!raw)return null;
+ const t=JSON.parse(raw);
+ require_(t&&t.sheetId===sheetId&&typeof t.target==='string'&&/^[1-9]\d{0,15}$/.test(t.target)&&Number.isSafeInteger(Number(t.target)),'Invalid pending staff target');
+ return t.target;
+}
 function createSpikeSecret() {
   const p = PropertiesService.getScriptProperties();
   if (!p.getProperty('CRM_WEBHOOK_SECRET')) {
@@ -2297,6 +2304,7 @@ function doPost(e){
     e.postData.contents.length>65536)return ack_();
   let u;try{u=JSON.parse(e.postData.contents);}catch(_){return ack_();}
   const candidate=u?.callback_query?.from||u?.message?.from;
+  if(cfg.staffPendingTarget&&String(candidate?.id)===cfg.staffPendingTarget)return ack_();
   const onboarding=Number.isSafeInteger(candidate?.id)&&candidate.id>0?parseCRM_(u,[String(candidate.id)]):null;
   if(onboarding){onboarding.profile=staffProfile_(candidate);onboarding.displayName=onboarding.profile.name;try{staffRememberChatProfile_(onboarding,cfg);}catch(_){/* Profile metadata must not block CRM. */}}
   if(onboarding)try{if(staffAdminCommand_(onboarding,cfg))return ack_();}catch(_){return ack_();}
@@ -2307,7 +2315,7 @@ function doPost(e){
   if(!lock.tryLock(5000))throw new Error('CRM busy');
   let history,row,response;
   try{
-    cfg=config_();if(!authorizedRequest_(e,cfg.secret)||!cfg.staff.includes(event.actor))return ack_();
+    cfg=config_();if(!authorizedRequest_(e,cfg.secret)||!cfg.staff.includes(event.actor)||cfg.staffPendingTarget===event.actor)return ack_();
     const loaded=loadCRM_(cfg),s=loaded.state;history=loaded.history;
     if(staffPaused_(s,event.actor)){
       const msg='Ваш рабочий доступ временно на паузе. История сохранена. Для возобновления обратитесь к администратору.';
@@ -3017,7 +3025,7 @@ function sessionIdentity_(raw,now,cfg,sign){
  const f=p.fields,issued=Number(f.auth_date);
  if(!Number.isSafeInteger(issued)||issued>now+30||!miniEqual_(f.hash,sign(p.check)))return null;
  try{const u=JSON.parse(f.user);if(!Number.isSafeInteger(u.id)||u.id<=0||u.is_bot||!cfg.staff.includes(String(u.id)))return null;
- const actor=String(u.id),epoch=cfg.staffEpochs?.[actor]||0;if(issued<epoch)return null;
+ const actor=String(u.id),epoch=cfg.staffEpochs?.[actor]||0;if(cfg.staffPendingTarget===actor||issued<epoch)return null;
  return {actor,issued,hash:f.hash,profile:staffProfile_(u)};}catch(_){return null;}
 }
 function sessionToken_(i,cfg,sign){
