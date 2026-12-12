@@ -287,6 +287,7 @@ async function main(){
    await e.locator('#pick-wa').click();await e.waitForFunction(()=>window.opened.length===1);
    ck(calls.some(x=>x.actor==='202'&&x.action==='evidence_use')&&await e.evaluate(()=>window.opened[0].startsWith('https://wa.me/')),'r75 one-click checked channel');
    ck((await e.locator('#help-text').inputValue()).includes('Здравствуйте, Анна'),'r75 approved script');
+   const quickBefore=journal.length;await e.locator('#quick-sent').click();ck(await e.locator('#choices button').filter({hasText:'Написал, жду ответа'}).getAttribute('aria-pressed')==='true'&&journal.length===quickBefore,'comfort quick result preselected no write');await e.locator('#reset').click();await e.locator('#cancel').click();
    await p.locator('summary').filter({hasText:'Сотрудники и доступ'}).click();
    await p.getByRole('button',{name:'Открыть управление сотрудниками',exact:true}).click();
    await p.getByRole('button',{name:'Временно приостановить',exact:true}).click();
