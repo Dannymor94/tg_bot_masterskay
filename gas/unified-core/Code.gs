@@ -3032,7 +3032,7 @@ function sessionAuth_(req,now,cfg,sign){
 }
 
 // Shared-core API. Disabled by default. No doGet or public HTML RPC.
-const WEB_PROTOCOL_='crm-demo-v1',CRM_RELEASE_='1.2.0-r7',CRM_BUILD_='1.2.0-r7.4.3';
+const WEB_PROTOCOL_='crm-demo-v1',CRM_RELEASE_='1.2.0-r7',CRM_BUILD_='1.2.0-r7.5.0';
 function webParse_(raw){
  if(typeof raw!=='string'||raw.length>14000)return null;
  let v;try{v=JSON.parse(raw);}catch(_){return null;}
@@ -3045,7 +3045,7 @@ function webParse_(raw){
  const extras=(v.action==='evidence_verify'?['script']:v.action==='catalog'?['pageSize','generation']:v.action==='outcome'?['reasons','needs','dictionaryVersion','nextDueDay','nextGoal']:v.action==='sent'?['note','nextDueDay','nextGoal']:['report','report_export'].includes(v.action)?['from','to','campaignKey','channel','employee']:[]).filter(k=>Object.prototype.hasOwnProperty.call(v,k));
  const hasRelease=Object.prototype.hasOwnProperty.call(v,'release');
  if(hasRelease&&v.release!==CRM_RELEASE_)return null;
- const hasBuild=Object.prototype.hasOwnProperty.call(v,'clientBuild');if(hasBuild&&(typeof v.clientBuild!=='string'||!/^r7\.4\.\d+$/.test(v.clientBuild)))return null;
+ const hasBuild=Object.prototype.hasOwnProperty.call(v,'clientBuild');if(hasBuild&&(typeof v.clientBuild!=='string'||!/^r7\.(?:4|5)\.\d+$/.test(v.clientBuild)))return null;
  const hasSession=Object.prototype.hasOwnProperty.call(v,'session');
  if(hasSession&&(typeof v.session!=='string'||!/^v1\.\d{1,12}\.[a-f0-9]{64}$/.test(v.session)))return null;
  const keys=['protocol','initData','requestId','action'].concat(fields[v.action],extras,hasRelease?['release']:[],hasSession?['session']:[],hasBuild?['clientBuild']:[]);
@@ -3470,7 +3470,7 @@ function webPlan_(loaded,a,request,now,staff,admins,digest,analyticsEnabled=fals
 }
 function workTransportGate_(cfg,req,p){
  if(cfg.mode!=='PILOT')return null;
- if(req.clientBuild!=='r7.4.3')return 'VERSION';
+ if(req.clientBuild!=='r7.5.0')return 'VERSION';
  if(p.getProperty('CRM_WORK_MAINTENANCE')==='yes'&&!['home','catalog','open','history','report','report_export','evidence_search','evidence_view'].includes(req.command.action))return 'DISABLED';
  return null;
 }
