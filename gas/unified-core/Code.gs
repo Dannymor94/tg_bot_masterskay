@@ -618,6 +618,12 @@ function analyticsMake_(s,event,before,after,action,selected,records,now,key){
     reasons:event.kind==='web'&&action==='multi'?(event.web.reasons||[]):[],needs:event.kind==='web'&&action==='multi'?(event.web.needs||[]):[],
     taxonomyVersion:event.kind==='web'&&action==='multi'&&event.web.dictionaryVersion?3:2,...(event.kind==='web'&&action==='multi'&&event.web.dictionaryVersion?{dictionaryVersion:event.web.dictionaryVersion}:{}),nextDue:after.due||'',statusAfter:after.status};
 }
+// Invocation-local index: never persisted or shared between requests. The journal remains authoritative.
+const REPLAY_ACTIVITY_INDEX_=new WeakMap();
+function activityEvidence_(s,key,actor){
+ const index=REPLAY_ACTIVITY_INDEX_.get(s);
+ return (index?(index.get(key)||[]):s.activities).filter(x=>x.actionKey===key&&x.actor===actor);
+}
 function analyticsApply_(s,op){
   if(['interaction_v1','interaction_v2'].includes(op.type)){
     const r=op.record,c=r&&s.contacts[r.clientId];
@@ -637,7 +643,7 @@ function analyticsApply_(s,op){
       typeof r.note==='string'&&r.note.length<=240&&analyticsRecordTags_(r,s)&&
       r.statusAfter===c.status&&r.nextDue===(c.due||'')&&
       ['first','follow','reply','referral','clarify'].includes(r.scriptPhase),'Invalid interaction metadata');
-    const e=s.activities.filter(x=>x.actionKey===r.actionKey&&x.actor===r.actor&&x.id===r.clientId);
+    const e=activityEvidence_(s,r.actionKey,r.actor).filter(x=>x.id===r.clientId);
     const kind=r.action==='sent'?['first_sent','follow_sent']:r.action==='multi'?r.selected:[r.action];
     require_(e.length>0&&e.every(x=>x.at===r.at&&x.version===r.configVersion)&&
       (r.action==='sent'?e.some(x=>kind.includes(x.kind)):kind.every(k=>e.some(x=>x.kind===k)))&&
@@ -653,7 +659,7 @@ function analyticsApply_(s,op){
   }else if(op.type==='interaction_void_v1'){
     const r=s.interactions[op.id];
     require_(r&&r.actor===op.actor&&r.actionKey===op.key&&!s.interactionVoids[op.id]&&analyticsTime_(op.at)&&
-      Date.parse(op.at)>=Date.parse(r.at)&&!s.activities.some(x=>x.actionKey===op.key&&x.actor===op.actor),'Invalid interaction correction');
+      Date.parse(op.at)>=Date.parse(r.at)&&!activityEvidence_(s,op.key,op.actor).length,'Invalid interaction correction');
     s.interactionVoids[op.id]={actor:op.actor,at:op.at};
   }else throw Error('Unknown analytics operation');
 }
@@ -773,7 +779,7 @@ function followApply_(s,op){
     const r=s.followupEvents[op.id],c=r&&s.contacts[r.clientId];
     require_(r&&c&&c.owner===op.actor&&r.actor===op.actor&&r.actionKey===op.key&&!s.followupVoids[r.id]&&
       analyticsTime_(op.at)&&Date.parse(op.at)>=Date.parse(r.at)&&followEq_(r.after,s.followups[r.clientId])&&
-      !s.activities.some(x=>x.actionKey===op.key&&x.actor===op.actor),'Invalid follow-up correction');
+      !activityEvidence_(s,op.key,op.actor).length,'Invalid follow-up correction');
     s.followupVoids[r.id]={actor:op.actor,at:op.at};
     if(r.before)s.followups[r.clientId]=copy_(r.before);else delete s.followups[r.clientId];
   }else throw Error('Unknown follow-up operation');
@@ -1009,12 +1015,13 @@ function apply_(s,op) {
   }else if(op.type==='undo_set'){
     if(op.value===null)delete s.undo[op.actor];else s.undo[op.actor]=copy_(op.value);
   }else if(op.type==='undo_activity'){
-    const matches=s.activities.filter(r=>r.actionKey===op.key&&r.actor===op.actor);
+    const matches=activityEvidence_(s,op.key,op.actor);
     require_(matches.length===op.count&&matches.length>0,'Undo event mismatch');
     s.activities=s.activities.filter(r=>!(r.actionKey===op.key&&r.actor===op.actor));
+    const index=REPLAY_ACTIVITY_INDEX_.get(s);if(index){const remaining=(index.get(op.key)||[]).filter(r=>r.actor!==op.actor);if(remaining.length)index.set(op.key,remaining);else index.delete(op.key);}
   }else if(['followup_v1','followup_void_v1'].includes(op.type))followApply_(s,op);
   else if(['interaction_v1','interaction_v2','interaction_void_v1'].includes(op.type))analyticsApply_(s,op);
-  else if(op.type==='activity'){require_(!!s.contacts[op.record.id],'Unknown contact activity');s.activities.push(op.record);}
+  else if(op.type==='activity'){require_(!!s.contacts[op.record.id],'Unknown contact activity');s.activities.push(op.record);const index=REPLAY_ACTIVITY_INDEX_.get(s);if(index&&op.record.actionKey){if(!index.has(op.record.actionKey))index.set(op.record.actionKey,[]);index.get(op.record.actionKey).push(op.record);}}
   else if(op.type==='config'){
     require_(op.config.version===s.cfg.version+1,'Config revision conflict');
     analyticsValidateConfig_(s,op.config);
@@ -1053,7 +1060,14 @@ function loadCRM_(cfg,seedOverride){
   const state=initial_(settings,seedOverride===undefined?rows_(clients,clientWidth):seedOverride,rows_(book.getSheetByName('Скрипты'),3));
   const history=book.getSheetByName('История');
   require_(history&&history.getRange(1,1,1,8).getValues()[0].join('|')===HISTORY_HEADER.join('|'),'Invalid journal header');
-  rows_(history,8).forEach(r=>{
+  replayCRMJournal_(state,rows_(history,8));
+  return {state,history,spike};
+}
+function replayCRMJournal_(state,journal,indexed=true){
+ const index=new Map();
+ if(indexed){for(const r of state.activities)if(r.actionKey){if(!index.has(r.actionKey))index.set(r.actionKey,[]);index.get(r.actionKey).push(r);}REPLAY_ACTIVITY_INDEX_.set(state,index);}
+ try{
+  journal.forEach(r=>{
     const key=String(r[0]),payload=JSON.parse(String(r[6]));
     require_(/^(u:[0-9]+|m:[1-9]\d{0,15}:[a-f0-9]{32}|d:[1-9]\d{0,8})$/.test(key)&&!state.seen.has(key)&&Array.isArray(payload.ops),'Invalid event');
     if(key.startsWith('d:')){require_(analyticsTime_(String(r[1]))&&r[3]===''&&r[4]==='dynamic_config'&&Number(r[5])===state.cfg.version&&r[7]==='OK','Invalid configuration row metadata');dynJournalApply_(state,key,String(r[2]),payload);state.seen.add(key);return;}
@@ -1065,7 +1079,8 @@ function loadCRM_(cfg,seedOverride){
     analyticsCheckRow_(state,payload.ops,key,String(r[2]),payload.receipt);
     payload.ops.forEach(op=>apply_(state,op));state.seen.add(key);
   });
-  return {state,history,spike};
+ }finally{REPLAY_ACTIVITY_INDEX_.delete(state);}
+ return state;
 }
 function checkCRMConfiguration(){
   const cfg=config_();assertTestBot_(cfg);
@@ -2983,7 +2998,8 @@ function webDigest_(command){
 // UX-02: authorized read-only day workspace. No task mutation or implicit allocation.
 function dayWorkspace_(s,a,now){
  const d=day_(now),p=roster_(s,a,d),ids=new Set(p?p.ids:[]),touched=touched_(s,a,d);
- const rows=[],summary={active:0,overdue:0,today:0,remaining:0,done:0,waiting:0,deferred:0,excluded:0};
+ const rows=[],summary={active:0,overdue:0,today:0,remaining:0,done:0,waiting:0,deferred:0,excluded:0},recent=new Map();
+ for(const r of s.activities)if(['reply','interest','feedback','objection','referral','talked','booked','not_now'].includes(r.kind))recent.set(r.id,r);
  for(const c of mine_(s,a)){
   if(c.testArchived)continue;
   const inPlan=ids.has(c.id),done=touched.has(c.id),excluded=['invalid','optout'].includes(c.status),closed=c.status==='closed';
@@ -2994,7 +3010,7 @@ function dayWorkspace_(s,a,now){
   // A contacted person can still have an open task today. Completion and workload are separate.
   const group=excluded?'excluded':closed?(done?'done':'excluded'):paused?'deferred':c.status==='claimed'?'active':dueNow&&dueDay&&dueDay<d?'overdue':
     dueNow?'today':done?'done':dueDay>d?'deferred':c.status==='waiting'?'waiting':'remaining';
-  rows.push({id:c.id,rev:c.rev,name:c.fullName,stage:STAGES[stage_(s,c)].label,status:c.status,
+  rows.push({id:c.id,rev:c.rev,name:c.fullName,stage:STAGES[stage_(s,c,recent)].label,status:c.status,
     group,inPlan,done,canOpen:!excluded,...(s.mode==='PILOT'?{workLane:permissionReady_(c,d)?'communication':'preparation'}:{}),...(c.eligible===false?{communicationUnverified:true}:{}),dueDay,goal:task?FU_GOALS_[task.goal]:'',tracked:!!task,paused,...visitInfo_(c,d)});
   summary[group]++;
  }
