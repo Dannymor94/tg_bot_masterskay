@@ -219,7 +219,7 @@ function createController(send,id,notify){
     if(operation.action.startsWith('evidence_')&&r.code==='FORBIDDEN'){evidenceAdmin=null;evidenceDraft=null;pending=null;stale=true;return r;}
     if(operation.action.startsWith('staff_')&&['STALE','CONFLICT','FORBIDDEN'].includes(r.code)){staffManagement=null;pending=null;return r;}
     if(operation.action==='admin_config'&&['AUTH','FORBIDDEN'].includes(r.code)){pending=null;adminDraft=null;snapshot={...snapshot,admin:null,capabilities:{...snapshot.capabilities,adminSettings:0}};view='home';}
-    if(['STALE','CONFLICT','REQUEST','DISABLED','VERSION','CAPACITY','FORBIDDEN'].includes(r.code)){pending=null;stale=['STALE','CONFLICT','VERSION'].includes(r.code);if(stale)catalog=null;}
+    if(['STALE','CONFLICT','REQUEST','DISABLED','VERSION','CAPACITY','FORBIDDEN'].includes(r.code)){pending=null;stale=['STALE','CONFLICT','VERSION'].includes(r.code)||operation.action==='contact_check'||operation.action==='evidence_use';if(stale)catalog=null;}
     return r;
    }
    if(operation.action==='report_export'){if(r.reportExport?.schema!==1||typeof r.reportExport.csv!=='string'||r.reportExport.csv.length>250000||!/^crm-report-\d{4}-\d{2}-\d{2}-\d{4}-\d{2}-\d{2}\.csv$/.test(r.reportExport.filename))throw Error('export');pending=null;return r;}
@@ -279,7 +279,7 @@ function createController(send,id,notify){
   const c=snapshot?.card;
   if(snapshot?.staffPaused&&!['home','catalog','open','history','report','report_export','staff_view','staff_availability'].includes(action))return null;
   if(snapshot?.workMaintenance&&!['home','catalog','open','history','report','report_export','evidence_search','evidence_view'].includes(action))return null;
-  if(action==='contact_check'&&view==='card'&&c?.evidenceSummary&&!dirty()&&c.allowedChannel===entry)return execute({action,contactId:c.id,rev:c.rev,channel:entry});
+  if(action==='contact_check'&&view==='card'&&snapshot?.mode==='PILOT'&&!dirty()&&['wa','tg','max','call'].includes(entry)&&channelPermitted(snapshot,entry))return execute({action,contactId:c.id,rev:c.rev,channel:entry});
   if(action==='evidence_search'&&view==='admin'&&snapshot?.capabilities?.permissionAdmin===1&&!dirty()&&typeof entry==='string'&&entry.trim().length>=3&&entry.trim().length<=80)return execute({action,query:entry.trim()});
   if(action==='evidence_view'&&view==='admin'&&snapshot?.capabilities?.permissionAdmin===1&&!dirty()&&evidenceAdmin?.search?.rows.some(x=>x.id===entry?.id&&x.rev===entry?.rev))return execute({action,contactId:entry.id,rev:entry.rev});
   if(action==='evidence_verify'&&view==='admin'&&snapshot?.capabilities?.permissionAdmin===1&&evidenceDraft){
@@ -794,7 +794,8 @@ function mount(win){
    get('outcome-pick-'+k).addEventListener('click',()=>{if(c.setChannel(k)){get('outcome-channel').open=false;effect(d=>d.selection());}else if(c.read().draft.selected.includes('call_missed')||sentOnly(c.read().draft))notice('Сначала снимите несовместимый результат, затем смените канал.','bad',true);});
    get('pick-'+k).addEventListener('click',async()=>{
      const before=c.read();if(before.view!=='card'||before.snapshot?.card?.communicationUnverified&&!channelAvailable(before.snapshot,k))return;
-     if(before.snapshot?.card?.evidenceSummary){
+     if(before.snapshot?.mode==='PILOT'&&['wa','tg','max','call'].includes(k)){
+      if(!channelAvailable(before.snapshot,k))return;
       const p=c.act(channelPermitted(before.snapshot,k)?'contact_check':'evidence_use',k);if(!p)return;
       const r=await p;if(!r?.ok){notice('Разрешение изменилось или проверка недоступна. Обновите CRM.','bad',true);return;}
       if(c.read().snapshot?.card?.id!==before.snapshot.card.id||!channelPermitted(c.read().snapshot,k))return;
