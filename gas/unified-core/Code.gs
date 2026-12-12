@@ -1466,7 +1466,7 @@ function applyCRMStaffChange(){
  try{
    require_(p.getProperty('CRM_WORK_MAINTENANCE')!=='yes','CRM maintenance blocks staff changes');
    const raw=p.getProperty('CRM_STAFF_CHANGE_JSON');require_(raw&&raw.length<=8000,'No staged staff change');
-   const cfg=config_();staffAuditRecover_(cfg,p);const change=JSON.parse(raw),values=staffChange_(cfg,change);
+   const cfg=config_();require_(cfg.mode!=='PILOT','Use audited staff management in PILOT');staffAuditRecover_(cfg,p);const change=JSON.parse(raw),values=staffChange_(cfg,change);
    const epochs=Object.fromEntries([...new Set([...cfg.staff,...change.staff])].filter(id=>cfg.staff.includes(id)!==change.staff.includes(id)).map(id=>['CRM_STAFF_EPOCH_'+id,String(Math.floor(Date.now()/1000)+1)]));
    p.setProperties({...values,...epochs},false);
    const next=config_();require_(next.staff.join(',')===values.CRM_STAFF_IDS&&next.admins.join(',')===values.CRM_ADMIN_IDS,'Staff readback mismatch');
@@ -2725,7 +2725,7 @@ function checkCRMLaunch(){
  const loaded=loadCRM_(cfg),p=PropertiesService.getScriptProperties(),info=telegram_(cfg,'getWebhookInfo');
  const result={release:CRM_BUILD_,apiRelease:CRM_RELEASE_,journal:journalCapacity_(loaded.history.getLastRow()),dynamicConfig:{version:loaded.state.dynamicConfig?.version||1,active:!!loaded.state.dynamicConfig},mode:cfg.mode,contacts:Object.keys(loaded.state.contacts).length,catalogOnly:Object.values(loaded.state.contacts).filter(c=>c.eligible===false).length,internalWork:Object.values(loaded.state.contacts).filter(c=>!['optout','invalid','closed'].includes(c.status)).length,communicationUnverified:Object.values(loaded.state.contacts).filter(c=>c.eligible===false).length,testArchived:Object.values(loaded.state.contacts).filter(c=>c.testArchived).length,activeWorkPermissions:Object.values(loaded.state.contacts).filter(c=>!!currentWorkGrant_(c,day_(new Date().toISOString()))).length,excluded:Object.values(loaded.state.contacts).filter(c=>['optout','invalid'].includes(c.status)).length,workMaintenance:p.getProperty('CRM_WORK_MAINTENANCE')==='yes',events:loaded.state.seen.size,staff:cfg.staff.length,admins:cfg.admins.length,
   endpointMatches:p.getProperty('CRM_WEBAPP_URL')===CRM_EXPECTED_API_,webhookMatches:info.url===webhookTarget_(cfg)||info.url===legacyTarget_(cfg),
-  pendingUpdates:info.pending_update_count||0,web:p.getProperty('CRM_WEB_DEMO_ENABLED')==='yes',hub:chatCompactEnabled_(),analytics:analyticsEnabled_(),credit:creditEnabled_(),reminders:reminderPolicy_(p).enabled};
+  staffConsistency:staffConsistencyRead_(cfg,p).summary,pendingUpdates:info.pending_update_count||0,web:p.getProperty('CRM_WEB_DEMO_ENABLED')==='yes',hub:chatCompactEnabled_(),analytics:analyticsEnabled_(),credit:creditEnabled_(),reminders:reminderPolicy_(p).enabled};
  console.log(JSON.stringify(result));return result;
 }
 
@@ -3549,10 +3549,11 @@ function staffAuditRecover_(cfg,p){
  if(applied&&t.action==='add'){const requests=staffRequests_(p,Date.now());delete requests[t.target];p.setProperty('CRM_STAFF_REQUESTS',JSON.stringify(requests));}
  p.deleteProperty('CRM_STAFF_ACCESS_PENDING');
 }
-function staffAccessCommit_(cfg,p,actor,target,action,now,source,key){
+function staffAccessCommit_(cfg,p,actor,target,action,now,source,key,editorRepair=false){
  require_(cfg.admins.includes(actor)&&!cfg.admins.includes(target)&&['add','remove'].includes(action),'Invalid staff access');
- require_(p.getProperty('CRM_WORK_MAINTENANCE')!=='yes','Maintenance');
+ require_(editorRepair?source==='editor_repair'&&action==='add'&&p.getProperty('CRM_WORK_MAINTENANCE')==='yes':source!=='editor_repair'&&p.getProperty('CRM_WORK_MAINTENANCE')!=='yes','Maintenance');
  staffAuditRecover_(cfg,p);cfg=config_();
+ require_(cfg.admins.includes(actor)&&!cfg.admins.includes(target),'Staff authority changed');
  const exists=cfg.staff.includes(target);require_(exists!==(action==='add'),'Stale staff access');
  const requests=staffRequests_(p,now),profile=requests[target];
  const staff=action==='add'?[...cfg.staff,target]:cfg.staff.filter(id=>id!==target);
@@ -3564,9 +3565,52 @@ function staffAccessCommit_(cfg,p,actor,target,action,now,source,key){
  sheet.appendRow([t.at,'tg:'+actor,'tg:'+target,action,source,source+':'+key,'PENDING']);SpreadsheetApp.flush();
  const extras={['CRM_STAFF_EPOCH_'+target]:epoch,...(action==='add'&&profile?{['CRM_STAFF_NAME_'+target]:staffDisplayName_(profile.name||''),['CRM_STAFF_USERNAME_'+target]:staffUsername_(profile.username)}:{})};
  p.setProperties({...values,...extras},false);
- const next=config_();require_(next.staff.includes(target)===(action==='add'),'Staff readback mismatch');
+ const next=config_();require_(next.staff.join(',')===values.CRM_STAFF_IDS&&next.admins.join(',')===values.CRM_ADMIN_IDS&&String(p.getProperty('CRM_STAFF_EPOCH_'+target))===epoch,'Staff readback mismatch');
  staffAuditRecover_(next,p);
  return next;
+}
+// Compare only identities explicitly tracked by the access audit. Initial/bootstrap staff
+// cannot be inferred from this journal. A past add is not current authorization.
+function staffConsistency_(cfg,p,rows){
+ const last=new Map(),keys=new Set();let pending=0,applied=0;
+ const identity=x=>typeof x==='string'&&/^tg:[1-9]\d{0,15}$/.test(x)&&Number.isSafeInteger(Number(x.slice(3)));
+ for(const r of rows){
+   require_(r.length===7&&identity(r[1])&&identity(r[2])&&r[1]!==r[2]&&['add','remove'].includes(r[3])&&['telegram','web','editor_repair'].includes(r[4])&&typeof r[5]==='string'&&r[5].startsWith(r[4]+':')&&r[5].length>r[4].length+1&&!keys.has(r[5])&&['APPLIED','ABORTED','PENDING'].includes(r[6]),'Invalid staff audit row');
+   keys.add(r[5]);if(r[6]==='PENDING')pending++;if(r[6]!=='APPLIED')continue;
+   applied++;last.set(r[2].slice(3),{id:r[2].slice(3),actor:r[1].slice(3),action:r[3],key:r[5]});
+ }
+ const missing=[...last.values()].filter(x=>x.action==='add'&&!cfg.staff.includes(x.id));
+ const unexpected=[...last.values()].filter(x=>x.action==='remove'&&cfg.staff.includes(x.id));
+ const intent=!!p.getProperty('CRM_STAFF_ACCESS_PENDING'),staged=!!p.getProperty('CRM_STAFF_CHANGE_JSON');
+ const canRepair=cfg.mode==='PILOT'&&cfg.admins.length===1&&cfg.staff.length<100&&p.getProperty('CRM_WORK_MAINTENANCE')==='yes'&&missing.length===1&&!unexpected.length&&!pending&&!intent&&!staged&&cfg.admins.includes(missing[0].actor);
+ const digest=webDigest_({type:'staff-consistency-v1',sheetId:cfg.sheetId,staff:cfg.staff,admins:cfg.admins,rows,epochs:[...new Set([...cfg.staff,...last.keys()])].sort().map(id=>[id,p.getProperty('CRM_STAFF_EPOCH_'+id)]),intent,staged,maintenance:p.getProperty('CRM_WORK_MAINTENANCE')==='yes'});
+ return {missing,unexpected,digest,summary:{schema:1,staff:cfg.staff.length,admins:cfg.admins.length,auditRows:rows.length,applied,tracked:last.size,missingApproved:missing.length,unexpectedActive:unexpected.length,pendingRows:pending,pendingIntent:intent,stagedLegacyChange:staged,consistent:!missing.length&&!unexpected.length&&!pending&&!intent,repairEligible:canRepair}};
+}
+function staffConsistencyRead_(cfg,p){
+ const sh=staffAuditSheet_(cfg,false),n=sh?sh.getLastRow():0;
+ require_(n<=10001,'Staff audit exceeds review limit');
+ return staffConsistency_(cfg,p,n>1?sh.getRange(2,1,n-1,7).getValues():[]);
+}
+function previewCRMStaffConsistency(){
+ const lock=LockService.getScriptLock();require_(lock.tryLock(5000),'CRM busy');
+ try{const cfg=config_(),p=PropertiesService.getScriptProperties(),x=staffConsistencyRead_(cfg,p),result={...x.summary,readOnly:true,digest:x.digest};console.log(JSON.stringify(result));return result;}finally{lock.releaseLock();}
+}
+// Editor only: explicit owner reapproval of ONE target, exact current snapshot,
+// under maintenance. Never restore access automatically from a historical row.
+function repairCRMStaffConsistency(){
+ const lock=LockService.getScriptLock();require_(lock.tryLock(5000),'CRM busy');
+ try{
+  const cfg=config_(),p=PropertiesService.getScriptProperties(),x=staffConsistencyRead_(cfg,p);
+  require_(x.summary.repairEligible,'Staff repair not eligible');
+  const raw=p.getProperty('CRM_STAFF_REPAIR_JSON');require_(raw&&raw.length<=1000,'Stage explicit owner approval');
+  const a=JSON.parse(raw);
+  require_(a&&Object.keys(a).sort().join(',')==='digest,target'&&a.digest===x.digest&&a.target===x.missing[0].id,'Repair approval differs from current audit');
+  // Consume before mutation. Existing pending-intent recovery covers partial failure.
+  p.deleteProperty('CRM_STAFF_REPAIR_JSON');
+  const next=staffAccessCommit_(cfg,p,x.missing[0].actor,a.target,'add',Date.now(),'editor_repair',x.digest,true);
+  const result={...staffConsistencyRead_(next,p).summary,repaired:true,maintenance:true};
+  require_(result.consistent,'Staff repair readback mismatch');console.log(JSON.stringify(result));return result;
+ }finally{lock.releaseLock();}
 }
 function staffWebAccess_(cfg,p,actor,target,operation,now,requestId){
  require_(operation!=='add'||!!staffRequests_(p,now)[target],'Missing request');
