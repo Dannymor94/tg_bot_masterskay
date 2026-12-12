@@ -9,7 +9,7 @@ function run(src){
  const content={MimeType:{JSON:'json'},createTextOutput:t=>({setMimeType:()=>JSON.parse(t)})};
  const api=new Function('SpreadsheetApp','PropertiesService','LockService','ContentService','cfg','props','settings','seeds','scripts','rows','loaded',src+'\nconfig_=()=>cfg;sessionAuth_=req=>({actor:req.initData,session:"fixture",expires:1});webDigest_=x=>{let h=2166136261;for(const c of JSON.stringify(x))h=Math.imul(h^c.charCodeAt(0),16777619);return (h>>>0).toString(16).padStart(64,"0")};loadCRM_=()=>{loaded();return {state:replayCRMJournal_(initial_(settings,seeds,scripts),rows),history:{getLastRow:()=>rows.length+1,appendRow:r=>rows.push(r)}}};return {web:webCRM_,forecast:journalForecast_,fingerprint:recoveryStateFingerprint_,sheet:recoverySheetFingerprint_,init:initial_,replay:replayCRMJournal_};')({flush:()=>{}},{getScriptProperties:()=>props},locks,content,cfg,props,settings,seeds,scripts,rows,()=>loads++);
  let i=0;
- const request=(actor,action='plan')=>({protocol:'crm-demo-v1',release:'1.2.0-r7',clientBuild:'r7.4.3',initData:actor,action,requestId:(++i).toString(16).padStart(32,'0')});
+ const request=(actor,action='plan')=>({protocol:'crm-demo-v1',release:'1.2.0-r7',clientBuild:'r7.5.0',initData:actor,action,requestId:(++i).toString(16).padStart(32,'0')});
  const send=q=>api.web({postData:{contents:JSON.stringify(q)}},cfg);
  const a=request('101'),b=request('202');
  held=true;ck(send(a).code==='BUSY'&&loads===0&&rows.length===0,'contended lock returns before read or write');held=false;
