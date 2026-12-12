@@ -1,0 +1,25 @@
+# r7.5.1 — журнал выпуска (заполняемый акт)
+Статус: PENDING; не акт приемки. Последний документированный кандидат до version bump: 9364e781aecd3ab2f7f4623a96d486067f118f97; Python run 48957070666 PASS; GAS/Mini App run 48957070704 PASS. Последний наблюдавшийся runtime: r7.5.0, PILOT, maintenance=true. 
+
+| Gate | SHA/build | Evidence | Verdict/date |
+|---|---|---|---|
+| RELEASE-01 review | pending | P0/P1/P2 + exact head CI | PENDING |
+| RELEASE-02 manifest + recovery | pending | private backup/property reference, isolated drill, hashes | PENDING |
+| RELEASE-03 coordinated publication | pending | existing GAS deployment & Pages build, read-only checks | PENDING |
+| RELEASE-04 acceptance | pending | checklist A-D + real phone evidence | PENDING |
+| RELEASE-05 GO and launch | pending | explicit decision, maintenance off, actual first-shift observations | PENDING |
+
+## Manifest (no secrets)
+GAS source SHA: pending; GAS build: target 1.2.0-r7.5.1; API: 1.2.0-r7; protocol: crm-demo-v1; UI build: target r7.5.1; existing Pages branch crm-miniapp-pages; URL https://dannymor94.github.io/tg_bot_masterskay/crm-v12/. Record SHA/hash for index.html, workspace.js, style.css, delight.js, old Pages SHA, old/new GAS deployment version in private record. Do not copy secret properties/IDs or personal data into repo.
+
+## Actual state before and after
+Previous operator baseline (not new measurement): 2583 contacts, 24 events, 2 staff/1 admin, staff consistency true, maintenance=true, activeWorkPermissions=0, reminders=false. New baseline, freeze time, counts, state recovery: pending.
+
+## Risks, decisions, exceptions
+- Native loader chosen; typed API rejected due to 67.2s. No SLA claim. No new cache or external hosting.
+- Actual phone handoff, isolated restore, script property backup and simultaneous live-like HTTP remain gates.
+- Existing unknown authorizations remain preparation-only, one positive seed not independently verified. No auto permissions/reminders/messages.
+- Historical addresses reserved; manually corrected visit dates preserved on import; no automatic number reassignment. Older code cannot replay profile events: compatible rollback/forward fix.
+- Original staff disappearance cause not proven; verify consistency, no blind re-repair.
+- Approved exception list: none at planning time.
+- Operator and release owner approvals: pending. 
