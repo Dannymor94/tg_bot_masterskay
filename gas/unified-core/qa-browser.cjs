@@ -306,6 +306,12 @@ async function main(){
    await p.locator('#nav-clients').click();
    await p.locator('#client-list button').filter({hasText:'Анна Тестовая'}).click();
    await p.locator('#contact-edit').waitFor({state:'visible'});
+   const quickRows=journal.filter(r=>r[4]==='contact_edit').length;
+   await p.locator('#contact-quick-tg').click();await p.locator('#contact-quick-username').fill('Fixture_Quick');await p.locator('#contact-quick-save').click();await p.waitForFunction(()=>document.getElementById('status').textContent==='Карточка сохранена'&&document.getElementById('contact-quick-editor').hidden);
+   ck(state.contacts['pilot-000001'].contactAddresses.tg==='@fixture_quick'&&state.contacts['pilot-000001'].permissionEvidence.evidence.channels.join()==='wa','quick TG keeps existing WA evidence');
+   await p.locator('#contact-quick-max').click();await p.waitForFunction(()=>document.getElementById('status').textContent==='Карточка сохранена'&&document.getElementById('contact-quick-max').hidden);
+   ck(state.contacts['pilot-000001'].contactAddresses.max===state.contacts['pilot-000001'].phone&&journal.filter(r=>r[4]==='contact_edit').length===quickRows+2,'quick MAX persists existing phone exactly once');
+   ck(state.contacts['pilot-000001'].permissionEvidence.evidence.channels.join()==='wa'&&await p.locator('#pick-tg').isDisabled()&&await p.locator('#pick-max').isDisabled(),'no permission gained by quick additions');
    await p.locator('#contact-edit').click();
    await p.locator('#contact-field-wa').fill('+12025550102');
    ck(await p.locator('#card-back').isDisabled()&&await p.locator('#nav-home').isDisabled()&&await p.locator('#nav-clients').isDisabled(),'contact draft blocks leaving card');

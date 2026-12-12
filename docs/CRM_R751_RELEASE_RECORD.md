@@ -35,3 +35,6 @@ fbf06d6 exact CI PASS: 48958783898 / 48958783931. P2-01 fixed and CI confirmed. 
 
 ## Candidate preparation
 Exact a62651d CI PASS: 48993749749 / 48993749785. P2-02 verified; P1-01 code mitigation and synthetic replay pass, real one-profile hold pending approved maintenance action. Versioned candidate r7.5.1 prepared with synchronized gate/cache, manifest test, explicit staff consistency precondition, old-build rejection tests. New exact-head CI pending. Compatible recovery uses same decoder under maintenance. No live restore, hold, merge or deployment. See CRM_R751_CANDIDATE_RUNBOOK.md.
+
+## CONTACT-QUICK
+User approved minimal amendment before rollout. Quick TG/MAX and scoped permission retention via contact_profile_v2; v1 replay unchanged. Targeted UI 29, existing backend 27, scoped 14 PASS. New CI and manifest pending; previous green candidate no longer used for publication. See CRM_R751_CONTACT_QUICK.md. No live changes.

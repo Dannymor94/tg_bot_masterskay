@@ -88,3 +88,5 @@ button.danger{border:1px solid #a34a45;color:var(--text);background:color-mix(in
 #unavailable-tags{border:2px solid #986025}#unavailable-tags p{font-size:.875rem}#tag-list-unavailable button.on{border-color:#986025;background:#85531e;color:#fff}
 
 #contact-profile-summary{overflow-wrap:anywhere}#contact-edit-fields label{display:block;margin-top:.65rem}#contact-edit-fields .row{margin-top:.75rem}#contact-profile-history p{overflow-wrap:anywhere;font-size:.85em}
+
+.contact-quick{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:6px 0}.contact-quick button{min-height:44px;white-space:normal;overflow-wrap:anywhere}#contact-quick-editor label{display:block;margin-top:8px}#contact-quick-editor input{width:100%;min-height:44px}#contact-quick-editor .row{margin-top:8px}@media(max-width:350px){.contact-quick{grid-template-columns:1fr}}:root[data-font=large] .contact-quick,:root[data-font=xlarge] .contact-quick{grid-template-columns:1fr}

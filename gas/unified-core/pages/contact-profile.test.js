@@ -6,6 +6,7 @@ async function run(src){
  const card={id:'pilot-000001',rev:1,name:profile.fullName,phone:profile.phone,status:'claimed',phase:'first',canContact:true,canRecord:true,canEditContact:true,contactProfile:profile};
  const snap={mode:'PILOT',card,progress:{count:0,quota:10},capabilities:{},plan:[]};
  const state={snapshot:snap,view:'card'};
+ ck(api.quickUsername(' Example_Test ')==='@example_test'&&api.quickUsername('@Example_Test')==='@example_test'&&!api.quickUsername('https://t.me/abcde')&&!api.quickUsername('@a'),'quick username normalization');
  ck(api.contactDestination(state,'wa').url==='https://wa.me/79000000002','separate WA');
  ck(api.contactDestination(state,'tg').url==='https://t.me/example_test','TG username');
  ck(api.contactDestination(state,'max').url===profile.max,'MAX profile');
@@ -30,6 +31,10 @@ async function run(src){
  mode='duplicate';await c.act('contact_edit');ck(!c.read().pending&&c.read().contactDraft&&c.read().dirty,'duplicate retains draft');
  mode='ok';await c.act('contact_edit');ck(!c.read().contactDraft&&c.read().snapshot.card.rev===2&&calls.at(-1).profile.wa==='+79000000003','save and clear');
  c.beginContactEdit();c.editContact('tg','-');c.cancelContact();ck(!c.read().dirty,'cancel');
+ ck(c.beginContactEdit('tg'),'quick TG begins');c.editContact('tg','Another_Name');c.editContact('phone','+79000000099');ck(c.read().contactDraft.profile.phone===profile.phone,'quick TG only changes TG');await c.act('contact_edit');ck(calls.at(-1).profile.tg==='@another_name','quick TG saved canonical');
+ ck(!c.beginContactEdit('max'),'existing MAX not overwritten');
+ const empty={...profile,tg:'',max:''},snap2={...snap,card:{...card,contactProfile:empty}};const d=api.createController(async q=>q.action==='home'?{ok:true,requestId:q.requestId,snapshot:snap2}:{ok:true,requestId:q.requestId,snapshot:{...snap2,card:{...snap2.card,rev:2,contactProfile:q.profile}},receipt:{id:q.requestId,action:'contact_edit'}},()=>String(++seq),()=>{});
+ await d.act('home');d.navigate('card');ck(d.beginContactEdit('max')&&d.read().contactDraft.profile.max===profile.phone,'quick MAX uses primary');await d.act('contact_edit');ck(!d.read().dirty&&d.read().snapshot.card.contactProfile.max===profile.phone,'quick MAX saved');
  return n;
 }
 if(require.main===module)run(fs.readFileSync(path.join(__dirname,'workspace.js'),'utf8')).then(n=>console.log(JSON.stringify({passed:n}))).catch(e=>{console.error(e);process.exitCode=1;});module.exports=run;

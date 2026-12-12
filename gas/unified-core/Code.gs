@@ -273,7 +273,7 @@ function analyticsEnabled_(){return PropertiesService.getScriptProperties().getP
 function analyticsCheckRow_(s,ops,key,actor,receipt){
   followCheckRow_(s,ops,actor,receipt);
   for(const op of ops.filter(o=>o.type==='legacy_seed_hold_v1'))require_(ops.length===1&&key==='h:'+op.id+':'+op.rev&&actor==='editor:legacy_hold'&&!receipt,'Legacy hold provenance mismatch');
-  for(const op of ops.filter(o=>o.type==='contact_profile_v1'))require_(ops.length===1&&key.startsWith('m:')&&actor==='tg:'+op.actor&&receipt?.actor===op.actor&&receipt.action==='contact_edit','Profile provenance mismatch');
+  for(const op of ops.filter(o=>['contact_profile_v1','contact_profile_v2'].includes(o.type)))require_(ops.length===1&&key.startsWith('m:')&&actor==='tg:'+op.actor&&receipt?.actor===op.actor&&receipt.action==='contact_edit','Profile provenance mismatch');
   for(const op of ops.filter(o=>o.type==='staff_availability_v1'))require_(key.startsWith('m:')&&actor==='tg:'+op.actor&&receipt?.actor===op.actor&&receipt.action==='staff_availability','Availability provenance mismatch');
   for(const op of ops.filter(o=>o.type==='permission_evidence_v1'))require_(key.startsWith('m:')&&actor==='tg:'+op.actor&&receipt?.actor===op.actor&&receipt.action===(op.change?.evidence===null?'evidence_revoke':'evidence_verify'),'Evidence provenance mismatch');
   for(const op of ops.filter(o=>o.type==='staff_transfer_v1'))require_(actor==='tg:'+op.actor&&(key.startsWith('u:')&&!receipt||key.startsWith('m:')&&receipt?.actor===op.actor&&receipt.action==='staff_transfer'),'Transfer provenance mismatch');
@@ -1021,10 +1021,22 @@ function crmProfileApply_(s,op){
  if(!s.profileSeed[c.id])s.profileSeed[c.id]={fullName:c.fullName,firstName:c.firstName,phone:c.phone};
  if(!s.profileReserved)s.profileReserved=Object.create(null);
  s.profileReserved[c.id]=[...new Set([...(s.profileReserved[c.id]||[]),...crmProfileIdentities_(previous),...crmProfileIdentities_(profile)])];
- // Address changes must never inherit permission for the old destination.
+ // v1 keeps the original replay semantics. v2 can only narrow existing permissions.
  if(changed.some(k=>['phone','wa','tg','max'].includes(k))){
-  c.eligible=false;c.workGrant=null;
-  if(c.permissionEvidence)c.permissionEvidence={rev:c.permissionEvidence.rev+1,at:op.at,actor:op.actor,evidence:null};
+  if(op.type==='contact_profile_v1'||previous.phone!==profile.phone||c.eligible!==false){
+   c.eligible=false;c.workGrant=null;
+   if(c.permissionEvidence)c.permissionEvidence={rev:c.permissionEvidence.rev+1,at:op.at,actor:op.actor,evidence:null};
+  }else{
+   const effective=(x,k)=>k==='call'?x.phone:x[k]==='-'?'':x[k]||x.phone;
+   const changedChannels=PERMISSION_CHANNELS_.filter(k=>effective(previous,k)!==effective(profile,k));
+   if(c.workGrant&&changedChannels.includes(c.workGrant.channel))c.workGrant=null;
+   const prior=c.permissionEvidence,e=prior?.evidence;
+   if(e&&e.channels.some(k=>changedChannels.includes(k))){
+    const channels=e.channels.filter(k=>!changedChannels.includes(k));
+    require_(op.at>=prior.at,'Profile permission chronology');
+    c.permissionEvidence={rev:prior.rev+1,at:op.at,actor:op.actor,evidence:channels.length?{...e,channels}:null};
+   }
+  }
  }
  c.fullName=profile.fullName;c.name=profile.fullName;c.firstName=profile.firstName;c.phone=profile.phone;c.lastVisitDay=profile.lastVisitDay;
  c.contactAddresses={wa:profile.wa,tg:profile.tg,max:profile.max};c.rev=op.rev;
@@ -1048,7 +1060,7 @@ function apply_(s,op) {
     c.eligible=false;c.workGrant=null;c.rev=op.rev;
     for(const a of Object.keys(s.undo||{}))if(s.undo[a]?.id===c.id)delete s.undo[a];
     if(c.owner)delete s.pending[c.owner];
-  }else if(op.type==='contact_profile_v1'){crmProfileApply_(s,op);
+  }else if(['contact_profile_v1','contact_profile_v2'].includes(op.type)){crmProfileApply_(s,op);
   }else if(op.type==='staff_availability_v1'){
     const valid=id=>typeof id==='string'&&/^[1-9]\d{0,15}$/.test(id)&&Number.isSafeInteger(Number(id));
     require_(s.mode==='PILOT'&&valid(op.actor)&&valid(op.target)&&(!op.paused||op.actor!==op.target)&&typeof op.paused==='boolean'&&op.paused!==staffPaused_(s,op.target)&&analyticsTime_(op.at)&&op.rev===(s.staffAvailability?.[op.target]?.rev||0)+1&&(!s.staffAvailability?.[op.target]||op.at>=s.staffAvailability[op.target].at),'Invalid availability event');
@@ -3772,7 +3784,7 @@ function webPlan_(loaded,a,request,now,staff,admins,digest,analyticsEnabled=fals
    if(!crmProfileEditable_(s,c,a)||c.rev!==w.rev)return {ok:false,code:'STALE'};
    if(!profile||!crmProfileChanged_(crmProfile_(c),profile).length)return {ok:false,code:'REQUEST'};
    if(crmProfileDuplicate_(s,c.id,profile))return {ok:false,code:'DUPLICATE_CONTACT'};
-   const op={type:'contact_profile_v1',id:c.id,actor:a,at:now,rev:c.rev+1,profile};
+   const op={type:'contact_profile_v2',id:c.id,actor:a,at:now,rev:c.rev+1,profile};
    const count=touched_(s,a,day_(now)).size,p=roster_(s,a,day_(now));
    const receipt={actor:a,id:request.requestId,digest,action:w.action,before:count,after:count,quota:p?p.quota:s.cfg.quota,outcomes:[],channel:null,cardId:c.id,cardRev:op.rev};
    analyticsCheckRow_(s,[op],key,'tg:'+a,receipt);apply_(s,op);

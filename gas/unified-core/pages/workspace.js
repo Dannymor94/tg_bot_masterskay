@@ -161,6 +161,10 @@ function contactDestination(s,key){
  if(key==='call')return {kind:'tel',url:'tel:'+v};
  return null;
 }
+function quickUsername(raw){
+ const s=typeof raw==='string'?raw.trim().replace(/^@/,''):'';
+ return /^[A-Za-z][A-Za-z0-9_]{4,31}$/.test(s)?'@'+s.toLowerCase():'';
+}
 const contactProfileFields={fullName:'ФИО',firstName:'Имя для обращения',phone:'Телефон',wa:'WhatsApp',tg:'Telegram',max:'MAX',lastVisitDay:'Последнее посещение'};
 function recentSentChannel(snap){
  const c=snap?.card,r=c?.lastInteraction;
@@ -204,12 +208,15 @@ function createController(send,id,notify){
  const changed=()=>notify(read());
  const clear=()=>{draft=blankDraft();schedule=null;adminDraft=null;workNote=null;policyDraft=null;contactDraft=null;evidenceDraft=null;};
  function navigate(v){if(busy||pending||evidenceDraft&&v!=='admin'||(workNote||policyDraft||contactDraft)&&v!=='card'||!['home','clients','card','outcomes','schedule','report','admin','preferences'].includes(v)||v==='preferences'&&(!snapshot||dirty()||snapshot.capabilities?.adminSettings===1)||v==='admin'&&(snapshot?.capabilities?.adminSettings!==1||dirty()&&!adminDraft)||adminDraft&&v!=='admin'||v==='schedule'&&!schedule||v==='outcomes'&&schedule)return;if((v==='card'||v==='outcomes')&&!snapshot?.card)return;if(v==='card'&&['home','clients'].includes(view))origin=view;if(v!=='report')periodReport=null;view=v;changed();}
- function beginContactEdit(){
-  const c=snapshot?.card;if(view!=='card'||busy||pending||stale||dirty()||snapshot?.workMaintenance||snapshot?.staffPaused||!c?.canEditContact||!c.contactProfile)return;
-  contactDraft={id:c.id,rev:c.rev,profile:{...c.contactProfile}};changed();
+ function beginContactEdit(quick=''){
+  const c=snapshot?.card;if(view!=='card'||busy||pending||stale||dirty()||snapshot?.workMaintenance||snapshot?.staffPaused||!c?.canEditContact||!c.contactProfile||!['','tg','max'].includes(quick))return false;
+  const profile={...c.contactProfile};
+  if(quick==='max'){if(profile.max||!/^\+[1-9]\d{7,14}$/.test(profile.phone))return false;profile.max=profile.phone;}
+  if(quick==='tg'&&!profile.tg.startsWith('@'))profile.tg='';
+  contactDraft={id:c.id,rev:c.rev,profile,quick};changed();return true;
  }
  function editContact(k,v){
-  if(view!=='card'||busy||pending||stale||!contactDraft||!Object.prototype.hasOwnProperty.call(contactProfileFields,k)||typeof v!=='string'||v.length>240)return;
+  if(view!=='card'||busy||pending||stale||!contactDraft||contactDraft.quick&&contactDraft.quick!==k||!Object.prototype.hasOwnProperty.call(contactProfileFields,k)||typeof v!=='string'||v.length>240)return;
   contactDraft={...contactDraft,profile:{...contactDraft.profile,[k]:v}};changed();
  }
  function cancelContact(){if(!busy&&!pending){contactDraft=null;changed();}}
@@ -335,6 +342,7 @@ function createController(send,id,notify){
   if(action==='archive_test'&&view==='card'&&c?.canArchiveTest&&!dirty()&&entry==='TEST_PROFILE')return execute({action,contactId:c.id,rev:c.rev,confirm:entry});
   if(action==='contact_edit'&&view==='card'&&c?.canEditContact&&contactDraft&&contactDraft.id===c.id&&contactDraft.rev===c.rev){
    const profile=Object.fromEntries(Object.keys(contactProfileFields).map(k=>[k,String(contactDraft.profile[k]||'').trim()]));
+   if(contactDraft.quick==='tg'){profile.tg=quickUsername(profile.tg);if(!profile.tg)return null;}
    if(!profile.fullName||!profile.firstName||!profile.phone||JSON.stringify(profile)===JSON.stringify(c.contactProfile))return null;
    return execute({action,contactId:c.id,rev:c.rev,profile});
   }
@@ -601,14 +609,28 @@ function mount(win){
   const card=s.snapshot?.card,d=s.contactDraft;
   const panel=get('contact-profile-panel');panel.hidden=!card?.contactProfile;
   get('contact-edit').hidden=!card?.canEditContact||!!d;get('contact-edit').disabled=disabled||s.dirty;
-  get('contact-edit-fields').hidden=!d;
+  get('contact-edit-fields').hidden=!d||!!d.quick;
+  const p=card?.contactProfile;
+  get('contact-quick').hidden=!p||!card.canEditContact||!!d;
+  get('contact-quick-tg').textContent=p?.tg?.startsWith('@')?'Изменить @username':'+ Telegram @username';
+  get('contact-quick-tg').disabled=disabled||s.dirty;
+  get('contact-quick-max').hidden=!!p?.max;
+  get('contact-quick-max').disabled=disabled||s.dirty||!/^\+[1-9]\d{7,14}$/.test(p?.phone||'');
+  get('contact-quick-editor').hidden=!d?.quick;
+  get('contact-quick-tg-field').hidden=d?.quick!=='tg';
+  get('contact-quick-max-info').hidden=d?.quick!=='max';
+  get('contact-quick-max-info').textContent=d?.quick==='max'?'MAX: '+d.profile.max+' · тот же номер':'';
+  const user=get('contact-quick-username'),value=d?.quick==='tg'?d.profile.tg:'';
+  if(user.value!==value)user.value=value;user.disabled=disabled;
+  get('contact-quick-save').disabled=disabled||!d?.quick||d.quick==='tg'&&(!quickUsername(value)||quickUsername(value)===p?.tg)||d.quick==='max'&&d.profile.max===p?.max;
+  get('contact-quick-cancel').disabled=s.busy||!!s.pending;
   for(const k of Object.keys(contactProfileFields)){
    const el=get('contact-field-'+k),v=d?.profile?.[k]||'';
    if(el.value!==v)el.value=v;el.disabled=disabled;
   }
   get('contact-save').disabled=disabled||!d||!d.profile.fullName.trim()||!d.profile.firstName.trim()||!d.profile.phone.trim()||JSON.stringify(d.profile)===JSON.stringify(card?.contactProfile);
   get('contact-cancel').disabled=s.busy||!!s.pending;
-  const summary=get('contact-profile-summary');summary.textContent=card?.contactProfile?['wa','tg','max'].map(k=>channels[k]+': '+(card.contactProfile[k]==='-'?'не используется':card.contactProfile[k]||'основной номер')).join(' · '):'';
+  const summary=get('contact-profile-summary');summary.textContent=p?['wa','tg','max'].map(k=>channels[k]+': '+(p[k]==='-'?'не используется':p[k]|| (k==='wa'?'основной номер':'не уточнён, поиск по номеру'))).join(' · '):'';
   const history=get('contact-profile-history');history.replaceChildren();
   for(const r of card?.profileHistory||[]){const item=doc.createElement('p');item.className='muted';item.textContent=r.at.slice(0,10).split('-').reverse().join('.')+' · сотрудник '+r.actor+' · '+r.fields.map(k=>contactProfileFields[k]||k).join(', ');history.append(item);}
  }
@@ -875,6 +897,7 @@ function mount(win){
  get('start').addEventListener('click',()=>{const s=c.read();if(s.dirty){c.navigate(s.workNote||s.policyDraft||s.contactDraft?'card':s.schedule?'schedule':'outcomes');return;}const t=continueTarget(s.snapshot);if(t.kind==='card')c.navigate('card');else if(t.kind==='open')handle(c.act('open',t.row));else handle(c.act('next'));});
  get('next').addEventListener('click',()=>handle(c.act('next')));get('skip').addEventListener('click',()=>handle(c.act('skip')));get('outcome').addEventListener('click',()=>c.navigate('outcomes'));
  get('note').addEventListener('input',()=>c.edit('note',get('note').value));for(const [id,key] of [['outcome-due-mode','dueMode'],['outcome-due-day','dueDay'],['outcome-next-goal','nextGoal']])get(id).addEventListener('change',()=>c.edit(key,get(id).value));get('save').addEventListener('click',()=>handle(c.act('outcome',false)));get('save-stay').addEventListener('click',()=>handle(c.act('outcome',true)));get('cancel').addEventListener('click',()=>c.back());get('reset').addEventListener('click',()=>c.reset());
+ get('contact-quick-tg').addEventListener('click',()=>{if(c.beginContactEdit('tg'))get('contact-quick-username').focus();});get('contact-quick-max').addEventListener('click',()=>{if(c.beginContactEdit('max'))handle(c.act('contact_edit'));});get('contact-quick-username').addEventListener('input',()=>c.editContact('tg',get('contact-quick-username').value));get('contact-quick-save').addEventListener('click',()=>handle(c.act('contact_edit')));get('contact-quick-cancel').addEventListener('click',()=>c.cancelContact());
  get('contact-edit').addEventListener('click',()=>c.beginContactEdit());for(const k of Object.keys(contactProfileFields))get('contact-field-'+k).addEventListener('input',()=>c.editContact(k,get('contact-field-'+k).value));get('contact-save').addEventListener('click',()=>handle(c.act('contact_edit')));get('contact-cancel').addEventListener('click',()=>c.cancelContact());
  get('sync-home').addEventListener('click',()=>{if(safeRefresh(c.read()))handle(c.act('home'));});doc.addEventListener?.('visibilitychange',()=>{if(doc.visibilityState==='visible'){renderSessionStatus();if(safeRefresh(c.read())&&Date.now()-lastSynced>=30000)handle(c.act('home'));}});win.setInterval?.(renderSessionStatus,30000);
  get('retry').addEventListener('click',()=>handle(c.retry()));get('refresh').addEventListener('click',()=>handle(c.act('home')));get('undo').addEventListener('click',()=>handle(c.act('undo')));
@@ -896,5 +919,5 @@ function mount(win){
  if(initData)handle(c.act('home')).then(()=>{const target=launchSection(win.location?.hash),s=c.read();if(!s.snapshot||s.stale||s.pending)return;if(target==='admin'&&s.snapshot.capabilities?.adminSettings===1)c.navigate('admin');else if(target==='due'){c.navigate('clients');get('catalog-scope').value='mine';get('catalog-stage').value='due';loadCatalog();}else if(target==='report'){c.navigate('report');if(s.snapshot.capabilities?.reports===1)loadReport();}});else notice('Откройте CRM через кнопку Telegram.','bad');
  return c;
 }
-return {release,uiRelease,transportResponse,internalLimit,profileTarget,channelAvailable,channelPermitted,contactPanelVisible,contactModeText,visitLabel,canContact,contactDestination,recentSentChannel,dashboardModel,helpParse,helpChoice,launchSection,adminCommand,workFinished,sessionNotice,safeRefresh,actionBlock,reportFields,reportMatches,toggle,createController,mount,fontSize,nextFont,themePref,visibleClients,navModel,tagModel,tabFor,dayRows,daySections,continueTarget,addDay,scheduleValid};
+return {release,uiRelease,transportResponse,internalLimit,profileTarget,quickUsername,channelAvailable,channelPermitted,contactPanelVisible,contactModeText,visitLabel,canContact,contactDestination,recentSentChannel,dashboardModel,helpParse,helpChoice,launchSection,adminCommand,workFinished,sessionNotice,safeRefresh,actionBlock,reportFields,reportMatches,toggle,createController,mount,fontSize,nextFont,themePref,visibleClients,navModel,tagModel,tabFor,dayRows,daySections,continueTarget,addDay,scheduleValid};
 });
