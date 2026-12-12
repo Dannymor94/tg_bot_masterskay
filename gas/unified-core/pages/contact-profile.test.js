@@ -15,6 +15,13 @@ async function run(src){
  ck(api.contactDestination({...state,snapshot:{...snap,card:{...card,communicationUnverified:true}}},'wa')===null,'no permission');
  ck(api.contactDestination({...state,snapshot:{...snap,workMaintenance:true}},'wa')===null,'maintenance');
  ck(api.contactDestination({...state,dirty:true},'wa')===null,'draft');
+ ck(api.contactPanelVisible({...snap,card:{...card,status:'queued',canContact:false,canRecord:false}}),'queued owned card keeps channels visible');
+ ck(api.contactModeText({...snap,card:{...card,status:'queued'}}).includes('Взять в работу'),'queued reason');
+ ck(api.contactModeText({...snap,workMaintenance:true}).includes('обслуживании'),'maintenance reason');
+ ck(api.contactModeText({...snap,staffPaused:true}).includes('паузе'),'staff pause reason');
+ ck(api.contactModeText({...snap,card:{...card,communicationUnverified:true,canContact:false}}).includes('подтвердите основание'),'unverified reason');
+ ck(api.contactModeText({...snap,card:{...card,contactProfile:{...profile,wa:'-'}}}).includes('Недоступны: WhatsApp'),'disabled destination reason');
+ ck(!api.contactPanelVisible({...snap,card:{...card,testArchived:true}}),'archived test hides channel panel');
  let calls=[],mode='ok',seq=0;
  const c=api.createController(async q=>{calls.push(q);if(q.action==='home')return {ok:true,requestId:q.requestId,snapshot:snap};if(mode==='duplicate')return {ok:false,code:'DUPLICATE_CONTACT',requestId:q.requestId};return {ok:true,requestId:q.requestId,snapshot:{...snap,card:{...card,rev:2,contactProfile:q.profile}},receipt:{id:q.requestId,action:'contact_edit'}};},()=>String(++seq),()=>{});
  await c.act('home');c.navigate('card');c.beginContactEdit();ck(c.read().contactDraft&&c.read().dirty,'draft begins');

@@ -26,3 +26,6 @@ Previous operator baseline (not new measurement): 2583 contacts, 24 events, 2 st
 
 ## RELEASE-01 — промежуточное ревью 12.12.2026
 Reviewed 62ead8007faf0e3a7107438685baef48da079ae8: exact CI 48957674519 + 48957674548 PASS (synthetic/Chromium). NO-GO: P1-01 positive seed bypass independently reproduced on synthetic data; P2-01 catalog return patch + browser regression pending exact-head CI. See CRM_R751_RELEASE01_REVIEW.md. RELEASE-02..05 unchanged; no live changes.
+
+## Operational channel UX
+fbf06d6 exact CI PASS: 48958783898 / 48958783931. P2-01 fixed and CI confirmed. P2-02 channel visibility/explanation patched in this commit; targeted mocked UI 21 PASS, new full CI pending. P1-01 and real deployment gates remain open. See CRM_R751_CHANNEL_VISIBILITY.md.

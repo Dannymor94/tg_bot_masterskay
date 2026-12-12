@@ -321,6 +321,8 @@ async function main(){
    ck(journal.filter(r=>r[4]==='contact_edit').length===editsBefore+1,'profile one journal row');
    ck(state.contacts['pilot-000001'].contactAddresses.wa==='+12025550109'&&state.contacts['pilot-000001'].permissionEvidence.evidence===null,'profile address updates and revokes old evidence');
    ck(await p.locator('#pick-wa').isDisabled(),'new address not authorized by old evidence');
+   ck(await p.locator('#card-contact-actions').isVisible()&&await p.locator('#pick-tg').isVisible()&&await p.locator('#pick-max').isVisible()&&await p.locator('#pick-call').isVisible(),'unverified profile shows all channel buttons');
+   ck((await p.locator('#contact-mode').textContent()).includes('подтвердите основание'),'unverified profile explains disabled transitions');
    ck((await p.locator('#contact-profile-summary').textContent()).includes('@fixture_person'),'saved channels visible');
    await p.locator('#contact-edit').click();
    await p.locator('#contact-field-fullName').fill('Не сохранять');
