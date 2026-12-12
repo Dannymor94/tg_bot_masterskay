@@ -1135,6 +1135,68 @@ function measureCRMPerformance(){
   console.log(JSON.stringify(result));return result;
  }finally{lock.releaseLock();}
 }
+// PERF-05: editor-only experiment. Never used by production request handlers.
+const CRM_BATCH_READ_SPECS_=Object.freeze([
+ ['Настройки','C',3],['Проверка GAS','D',4],['Клиенты','K',11],['Скрипты','C',3],['История','H',8]
+]);
+function batchCRMReadCandidate_(cfg,fetch){
+ require_(cfg.mode==='PILOT','PILOT only');
+ const start=Date.now(),ranges=CRM_BATCH_READ_SPECS_.map(x=>"'"+x[0]+"'!A:"+x[1]);
+ const response=fetch(cfg.sheetId,{ranges,majorDimension:'ROWS',valueRenderOption:'UNFORMATTED_VALUE',dateTimeRenderOption:'SERIAL_NUMBER'});
+ const read=Date.now();
+ require_(response&&response.spreadsheetId===cfg.sheetId&&Array.isArray(response.valueRanges)&&response.valueRanges.length===ranges.length,'Invalid batch response');
+ const tables=response.valueRanges.map((v,i)=>{
+   const [name,,width]=CRM_BATCH_READ_SPECS_[i];
+   const rangeName=String(v?.range||'').split('!')[0].replace(/^'|'$/g,'');
+   require_(rangeName===name&&v.majorDimension==='ROWS'&&Array.isArray(v.values)&&v.values.length>0&&v.values.length<=CRM_JOURNAL_LIMIT_+1,'Invalid batch range');
+   return v.values.map(row=>{
+     require_(Array.isArray(row)&&row.length<=width&&row.every(x=>x===null||typeof x==='string'||typeof x==='boolean'||typeof x==='number'&&Number.isFinite(x)),'Invalid batch values');
+     return Array.from({length:width},(_,j)=>row[j]??'');
+   });
+ });
+ const [settingRows,spikeRows,clientRows,scriptRows,historyRows]=tables;
+ require_(settingRows[1]?.[0]==='mode'&&settingRows[1]?.[1]===cfg.mode,'Mode mismatch');
+ require_(spikeRows[0].join('|')==='Update ID|Время UTC|Тип|Результат','Invalid journal schema');
+ const populated=rows=>rows.filter(r=>r.some(v=>v!==''));
+ const settings=Object.create(null);
+ populated(settingRows.slice(1)).forEach(r=>{
+   require_(!Object.prototype.hasOwnProperty.call(settings,r[0]),'Duplicate setting');
+   settings[String(r[0])]=String(r[1]);
+ });
+ const header=clientRows[0];
+ require_(header.slice(0,10).join('|')===PILOT_CLIENT_HEADER_.join('|')&&(header[10]===''||header[10]==='last_visit_day'),'Invalid pilot client header');
+ const width=header[10]==='last_visit_day'?11:10;
+ const seed=populated(clientRows.slice(1).map(r=>r.slice(0,width)));
+ require_(historyRows[0].join('|')===HISTORY_HEADER.join('|'),'Invalid journal header');
+ const journal=populated(historyRows.slice(1)),state=initial_(settings,seed,populated(scriptRows.slice(1)));
+ replayCRMJournal_(state,journal);
+ const end=Date.now();
+ return {state,metrics:{readPath:'sheets-batch-experiment-v1',batchReadMs:read-start,decodeReplayMs:end-read,totalMs:end-start,clients:seed.length,events:journal.length,capacity:journalCapacity_(historyRows.length)}};
+}
+function compareCRMSheetsRead_(batchFirst){
+ const lock=LockService.getScriptLock();require_(lock.tryLock(5000),'CRM busy');
+ try{
+   const cfg=config_(),p=PropertiesService.getScriptProperties();
+   require_(cfg.mode==='PILOT'&&p.getProperty('CRM_WORK_MAINTENANCE')==='yes','PILOT maintenance required');
+   require_(!p.getProperty('CRM_STAFF_ACCESS_PENDING'),'Resolve pending access audit first');
+   const result={schema:1,readOnly:true,experimentOnly:true,order:batchFirst?'batch-native':'native-batch'};
+   if(typeof Sheets==='undefined'){result.status='ENABLE_SHEETS_SERVICE';console.log(JSON.stringify(result));return result;}
+   let native,batch,nativeMetrics={};
+   const readNative=()=>{native=loadCRM_(cfg,undefined,nativeMetrics);};
+   const readBatch=()=>{batch=batchCRMReadCandidate_(cfg,(id,options)=>Sheets.Spreadsheets.Values.batchGet(id,options));};
+   try{if(batchFirst){readBatch();readNative();}else{readNative();readBatch();}}
+   catch(_){result.status='READ_FAILED';console.log(JSON.stringify(result));return result;}
+   result.native=nativeMetrics;result.batch=batch.metrics;
+   result.stateMatches=recoveryStateFingerprint_(native.state)===recoveryStateFingerprint_(batch.state);
+   result.countsMatch=nativeMetrics.clients===batch.metrics.clients&&nativeMetrics.events===batch.metrics.events;
+   result.capacityMatches=JSON.stringify(nativeMetrics.capacity)===JSON.stringify(batch.metrics.capacity);
+   result.equivalent=result.stateMatches&&result.countsMatch&&result.capacityMatches;
+   result.status=result.equivalent?'MATCH':'MISMATCH';
+   console.log(JSON.stringify(result));return result;
+ }finally{lock.releaseLock();}
+}
+function measureCRMSheetsBatch(){return compareCRMSheetsRead_(false);}
+function measureCRMSheetsBatchFirst(){return compareCRMSheetsRead_(true);}
 function recoveryStateFingerprint_(state){
  // Compare complete replay state, including Set entries; do not log the digest or source contents.
  return webDigest_({...state,seen:[...state.seen]});
