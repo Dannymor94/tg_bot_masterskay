@@ -2,7 +2,7 @@
 (function(root,factory){const api=factory();if(typeof module==='object'&&module.exports)module.exports=api;else api.mount(root);})(typeof window==='object'?window:this,function(){
 'use strict';
 const API='https://script.google.com/macros/s/AKfycbxsNrbLKPw8nfgli-ZpqDexGPO7sc3eEZqkqf-ieq5wdS_A51jFZNndH7cvgCt0iekY0A/exec';
-const protocol='crm-demo-v1',release='1.2.0-r7',uiRelease='r7.5.6',uiRevision='r7.5.6-ui2';
+const protocol='crm-demo-v1',release='1.2.0-r7',uiRelease='r7.5.6',uiRevision='r7.5.6-ui3';
 const channels={wa:'WhatsApp',tg:'Telegram',max:'MAX',call:'Звонок',other:'Другой'};
 const sizes=['compact','normal','large','xlarge'];
 const themes=['system','light','dark'];
@@ -483,7 +483,7 @@ function mount(win){
  const id=()=>Array.from(win.crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,'0')).join('');
  function renderSessionStatus(){const el=get('session-status'),v=sessionNotice(sessionExpires),warning=sessionExpires>0&&sessionExpires-Math.floor(Date.now()/1000)<=900;get('session-detail').textContent=v;if(el.textContent!==(warning?v:''))el.textContent=warning?v:'';}
  function render(s){
-  const switched=lastView!==s.view;if(switched){if(lastView==='clients')cancelCatalogTimer();if(lastView==='home'||lastView==='clients')scrollPositions[lastView]=win.scrollY||0;lastView=s.view;}
+  const switched=lastView!==s.view;if(switched){if(lastView==='card'&&['admin','preferences'].includes(s.view)&&status.className==='good'){status.textContent='';status.className='';toast.hidden=true;if(toastTimer)clearTimeout(toastTimer);}if(lastView==='clients')cancelCatalogTimer();if(lastView==='home'||lastView==='clients')scrollPositions[lastView]=win.scrollY||0;lastView=s.view;}
   const snap=s.snapshot,card=snap?.card,disabled=s.busy||!!s.pending||s.stale;
   const changedClient=s.view==='card'&&lastCardId!==card?.id;if(s.view==='card')lastCardId=card?.id||null;
   if(lastLookup&&(s.view!=='card'||card?.id!==lastLookup.id||card?.rev!==lastLookup.rev||snap?.day!==lastLookup.day||s.stale||snap?.workMaintenance||snap?.staffPaused))lastLookup=null;
@@ -491,7 +491,7 @@ function mount(win){
   get('card-settings').hidden=!card;get('card-channels').hidden=false;
   // Reparent the existing local controls; keep listeners and preferences intact.
   const adminAppearance=!!snap;
-  if(appearanceInAdmin!==adminAppearance){const panel=get('settings');get(adminAppearance?'appearance-admin':'appearance-fallback').append(panel);panel.open=adminAppearance;appearanceInAdmin=adminAppearance;}
+  if(appearanceInAdmin!==adminAppearance){const panel=get('settings');get(adminAppearance?'appearance-admin':'appearance-fallback').append(panel);panel.open=false;appearanceInAdmin=adminAppearance;}
   get('appearance-fallback').hidden=adminAppearance;
   get('release-label').textContent='V1.2 · '+uiRevision+' · '+(snap?.mode==='PILOT'?'ПИЛОТ':snap?.mode==='DEMO'?'ДЕМО':'Подключение');get('exclude-box').hidden=!card?.canExclude;for(const k of ['optout','invalid'])get('exclude-'+k).disabled=disabled||s.dirty||!card?.canExclude;get('contact-mode').textContent=contactModeText(snap);get('contact-mode').hidden=!get('contact-mode').textContent;get('call-mode').hidden=!card?.communicationUnverified||channelAvailable(snap,'call');get('card-contact-actions').hidden=!contactPanelVisible(snap);get('policy-box').hidden=(!card?.canGrantPermission&&!card?.canRevokePermission)||!!card?.canVerifyEvidence;renderEvidence(s,disabled);get('policy-active').textContent=card?.allowedChannel?'Подтверждённый канал на сегодня: '+channels[card.allowedChannel]+' · '+card.permissionPurpose:'';get('policy-archive').hidden=!card?.canArchiveTest;get('policy-archive').disabled=disabled||s.dirty;get('policy-revoke').hidden=!card?.canRevokePermission;get('policy-revoke').disabled=disabled||s.dirty;for(const k of ['channel','basis','purpose','evidence']){const el=get('policy-'+k),v=s.policyDraft?.[k]||'';if(el.value!==v)el.value=v;el.disabled=disabled||s.dirty&&!s.policyDraft||!card?.canGrantPermission;}const grantIssue=grantDraftIssue(card,s.policyDraft);get('policy-form-hint').textContent=card?.canGrantPermission?grantIssue||'Данные заполнены. Подтвердите только действительное основание.':'';get('policy-save').disabled=disabled||!card?.canGrantPermission||!!grantIssue;get('policy-cancel').disabled=disabled;get('internal-work-hint').hidden=true;get('copy-phone').hidden=!!card?.communicationUnverified||!!snap?.workMaintenance||!!snap?.staffPaused;get('standalone-note').hidden=!card?.canNote;get('standalone-note-save').disabled=disabled||!s.workNote?.text.trim();get('standalone-note-cancel').disabled=disabled;get('standalone-note-text').readOnly=disabled||s.dirty&&!s.workNote;if(get('standalone-note-text').value!==(s.workNote?.text||''))get('standalone-note-text').value=s.workNote?.text||'';get('journal-warning').hidden=!snap?.journal?.warning;get('journal-warning').textContent=snap?.journal?.warning?'Журнал: '+snap.journal.used+' из '+snap.journal.limit+'. '+(snap.journal.full?'Запись остановлена.':'Нужна проверка вместимости.')+' Обратитесь к администратору.':'';
   get('mode-footer').textContent=snap?.mode==='PILOT'?'Пилотная CRM · общение вручную.':snap?.mode==='DEMO'?'Демонстрационная CRM. Не вводите реальные сведения.':'Подключение CRM.';
@@ -618,7 +618,7 @@ function mount(win){
   get('admin-goal').textContent=a?a.goal+' · '+a.quota+' касаний в день · повтор через '+a.followDays+' дн.':'';
   const field=get('admin-field'),value=get('admin-value');
   if(!a){value.value='';get('admin-messenger-value').hidden=true;get('admin-import-box').hidden=true;get('admin-staff').textContent='';get('admin-save').disabled=true;return;}
-  if(d){field.value=d.field;value.value=d.value;}
+  if(d){get('campaign-settings').open=true;field.value=d.field;value.value=d.value;}
   else{if(!Object.prototype.hasOwnProperty.call(adminFields,field.value))field.value='goal';value.value=adminValue(a,field.value);}
   const messenger=field.value==='defaultMessenger';get('admin-messenger-value').hidden=!messenger;get('admin-messenger-value').value=messenger?value.value:'wa';get('admin-messenger-value').disabled=blocked;value.hidden=messenger;
   const library=helpField(field.value);get('admin-import-box').hidden=!library;get('admin-import-jump').disabled=blocked||s.dirty;get('admin-import-jump').hidden=library;get('admin-import').disabled=blocked||!library;value.maxLength=library?1250:256;value.rows=library?8:3;
