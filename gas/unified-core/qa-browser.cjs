@@ -56,6 +56,7 @@ async function main(){
    if(actor==='101'){
      ck(!await page.locator('#appearance-fallback').isVisible(),'admin home free of appearance controls');
      await page.locator('#nav-admin').click();
+     ck(!await page.locator('#font').isVisible(),'appearance initially collapsed');await page.locator('#settings summary').first().click();
      ck(await page.locator('#appearance-admin #font').isVisible(),'font accessible in Settings');
      await page.locator('#font').click();
      ck(await page.locator('html').getAttribute('data-font')==='large','font changed locally');
@@ -64,6 +65,7 @@ async function main(){
    }else{
      ck(!await page.locator('#appearance-fallback').isVisible(),'staff home free of appearance controls');
      await page.locator('#nav-admin').click();
+     ck(!await page.locator('#font').isVisible(),'appearance initially collapsed');await page.locator('#settings summary').first().click();
      ck(await page.locator('#appearance-admin #font').isVisible()&&await page.locator('#admin-body').isHidden(),'staff preferences only, no admin data');
    }
    ck(calls.length===1,'appearance does not write or read server');
@@ -386,7 +388,7 @@ async function main(){
    const initialName=await lw.locator('#name').textContent();await lw.locator('#quick-sent').click();await lw.waitForFunction(()=>document.documentElement.dataset.busy==='no');ck(journal.length===beforeLookupResult+1&&calls.at(-1).action==='sent'&&(await lw.locator('#name').textContent())!==initialName,'lookup actual result one tap and next client');
    ck(!await lw.locator('#quick-outcomes').isVisible(),'lookup context never leaks to next card');await lookupWork.ctx.close();
    const freshAdmin=await connect('101'),v=freshAdmin.page;
-   await v.locator('#nav-admin').click();await v.locator('#admin-import-jump').click();
+   await v.locator('#nav-admin').click();ck(!await v.locator('#admin-value').isVisible()&&!await v.locator('#font').isVisible()&&await v.locator('#campaign-settings summary').isVisible(),'UI3 settings compact by default');await v.locator('#campaign-settings summary').click();await v.locator('#admin-import-jump').click();
    const importBefore=journal.length;await v.locator('#admin-import').setInputFiles({name:'first.txt',mimeType:'text/plain',buffer:Buffer.from('Привет, {name}!\n---\nДобрый день, {name}!')});
    await v.waitForFunction(()=>document.getElementById('admin-value').value.includes('Добрый день'));
    ck(journal.length===importBefore&&!await v.locator('#admin-save').isDisabled(),'UAT import creates draft only');
