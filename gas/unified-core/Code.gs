@@ -3388,7 +3388,7 @@ function webParse_(raw){
  const fields={home:[],next:[],plan:[],evidence_search:['query'],evidence_view:['contactId','rev'],evidence_verify:['contactId','rev','basis','channels','purpose','evidence','expiresDay'],evidence_revoke:['contactId','rev'],staff_view:[],staff_availability:['target','operation','expected'],staff_access:['target','operation','expected'],staff_transfer:['target','recipient','expected'],admin_config:['version','field','value'],extra:['count'],report:['scope','period'],report_export:['scope','period'],catalog:['query','scope','stage','offset'],history:['contactId','rev','offset'],take:['contactId','rev'],open:['contactId','rev'],resume:['contactId','rev'],schedule:['contactId','rev','dueDay','goal'],note:['contactId','rev','note'],contact_edit:['contactId','rev','profile'],contact_check:['contactId','rev','channel'],contact_lookup:['contactId','rev','channel'],evidence_use:['contactId','rev','channel'],grant_permission:['contactId','rev','channel','basis','purpose','evidence'],revoke_permission:['contactId','rev'],archive_test:['contactId','rev','confirm'],optout:['contactId','rev'],invalid:['contactId','rev'],sent:['contactId','rev','channel'],skip:['contactId','rev'],
    outcome:['contactId','rev','selected','note','stay','channel'],undo:['undoKey']};
  if(typeof v.action!=='string'||!Object.prototype.hasOwnProperty.call(fields,v.action))return null;
- const extras=(v.action==='evidence_verify'?['script']:v.action==='catalog'?['pageSize','generation']:v.action==='outcome'?['reasons','needs','dictionaryVersion','nextDueDay','nextGoal']:v.action==='sent'?['note','nextDueDay','nextGoal']:['report','report_export'].includes(v.action)?['from','to','campaignKey','channel','employee']:[]).filter(k=>Object.prototype.hasOwnProperty.call(v,k));
+ const extras=(v.action==='evidence_verify'?['script']:v.action==='evidence_search'?['filter','offset']:v.action==='catalog'?['pageSize','generation']:v.action==='outcome'?['reasons','needs','dictionaryVersion','nextDueDay','nextGoal']:v.action==='sent'?['note','nextDueDay','nextGoal']:['report','report_export'].includes(v.action)?['from','to','campaignKey','channel','employee']:[]).filter(k=>Object.prototype.hasOwnProperty.call(v,k));
  const hasRelease=Object.prototype.hasOwnProperty.call(v,'release');
  if(hasRelease&&v.release!==CRM_RELEASE_)return null;
  const hasBuild=Object.prototype.hasOwnProperty.call(v,'clientBuild');if(hasBuild&&(typeof v.clientBuild!=='string'||!/^r7\.(?:4|5)\.\d+$/.test(v.clientBuild)))return null;
@@ -3418,7 +3418,10 @@ function webParse_(raw){
  if(v.action==='grant_permission'&&!workGrantValid_({actor:'1',at:'2026-01-01T00:00:00Z',channel:v.channel,basis:v.basis,purpose:v.purpose,evidence:v.evidence}))return null;
  if(['evidence_use','contact_check'].includes(v.action)&&!PERMISSION_CHANNELS_.includes(v.channel))return null;
  if(v.action==='contact_lookup'&&!['wa','tg','max'].includes(v.channel))return null;
- if(v.action==='evidence_search'&&(typeof v.query!=='string'||v.query.trim()!==v.query||v.query.length<3||v.query.length>80||/[\x00-\x1f\x7f]/.test(v.query)))return null;
+ if(v.action==='evidence_search'){
+  const scoped=extras.includes('filter')&&extras.includes('offset');
+  if(typeof v.query!=='string'||v.query.trim()!==v.query||v.query.length>80||/[\x00-\x1f\x7f]/.test(v.query)||v.query.length<3&&!(scoped&&v.query==='')||extras.length&&!scoped||scoped&&(!['all','review','unknown','expired','revoked','verified','temporary','excluded'].includes(v.filter)||!Number.isSafeInteger(v.offset)||v.offset<0||v.offset>200000||v.offset%20!==0))return null;
+ }
  if(v.action==='evidence_verify'&&(!permissionEvidenceValid_({basis:v.basis,channels:v.channels,purpose:v.purpose,evidence:v.evidence,expiresDay:v.expiresDay,verifiedAt:'2000-01-01T00:00:00Z',verifiedBy:'1',...(extras.includes('script')?{script:v.script}:{})})))return null;
  if(v.action==='archive_test'&&v.confirm!=='TEST_PROFILE')return null;
  if(v.action==='outcome'){
@@ -3434,7 +3437,7 @@ function webParse_(raw){
  if(v.action==='sent'&&v.note)command.note=v.note;
  if(v.action==='evidence_verify'&&extras.includes('script'))command.script=v.script;
  if(custom){command.nextDueDay=v.nextDueDay;command.nextGoal=v.nextGoal;}
- if(['catalog','report','report_export'].includes(v.action))extras.forEach(k=>command[k]=v[k]);
+ if(['catalog','report','report_export','evidence_search'].includes(v.action))extras.forEach(k=>command[k]=v[k]);
  return {requestId:v.requestId,initData:v.initData,command,release:v.release||'',session:v.session||'',clientBuild:v.clientBuild||''};
 }
 function webDigest_(command){
@@ -4045,15 +4048,35 @@ function staffWeb_(loaded,cfg,p,a,req,maintenance){
  }
  return {ok:true,staffManagement:staffWebProjection_(s,cfg,p,Date.now())};
 }
-// DATA-03 administrative endpoint, disabled by default; no UI or outreach activation.
+// CRM-755 administrative queue: classification only, never grants or assignments.
+function permissionReviewState_(c,d){
+ if(c.testArchived||['closed','optout','invalid'].includes(c.status))return 'excluded';
+ const e=c.permissionEvidence?.evidence;
+ if(e)return permissionEvidenceValid_(e)&&e.channels.some(ch=>permissionEvidenceCurrent_(c,d,ch,e.purpose))?'verified':'expired';
+ if(c.permissionEvidence)return 'revoked';
+ return currentWorkGrant_(c,d)?'temporary':'unknown';
+}
+function permissionReviewSearch_(s,w,d){
+ const counts={unknown:0,expired:0,revoked:0,verified:0,temporary:0,excluded:0},rows=[];
+ for(const c of Object.values(s.contacts)){
+  if(c.eligible!==false||c.testArchived)continue;
+  const permission=permissionReviewState_(c,d);counts[permission]++;
+  if(!matches_(c,w.query))continue;
+  if(w.filter&&w.filter!=='all'&&(w.filter==='review'?!['unknown','expired'].includes(permission):permission!==w.filter))continue;
+  rows.push({id:c.id,rev:c.rev,name:c.fullName,phoneSuffix:String(c.phone||'').slice(-4),status:c.status,permission});
+ }
+ rows.sort((a,b)=>a.id.localeCompare(b.id));
+ const offset=Math.min(w.offset||0,Math.max(0,Math.floor((rows.length-1)/20)*20));
+ return {schema:1,query:w.query,total:rows.length,rows:rows.slice(offset,offset+20),...(w.filter?{filter:w.filter,offset,counts}: {})};
+}
+// DATA-03 administrative endpoint, disabled by default; no outreach activation.
 function permissionEvidenceWeb_(loaded,cfg,p,a,req,now,maintenance,digest){
  if(cfg.mode!=='PILOT'||!cfg.admins.includes(a))return {ok:false,code:'FORBIDDEN'};
  if(staffPaused_(loaded.state,a))return {ok:false,code:'DISABLED'};
  if(p.getProperty('CRM_PERMISSION_EVIDENCE_ENABLED')!=='yes')return {ok:false,code:'DISABLED'};
  const s=loaded.state,w=req.command,key='m:'+a+':'+req.requestId,c=s.contacts[w.contactId];
  if(w.action==='evidence_search'){
-  const rows=Object.values(s.contacts).filter(c=>c.eligible===false&&!c.testArchived&&matches_(c,w.query)).sort((x,y)=>x.id.localeCompare(y.id));
-  return {ok:true,permissionSearch:{schema:1,query:w.query,total:rows.length,rows:rows.slice(0,20).map(c=>({id:c.id,rev:c.rev,name:c.fullName,phoneSuffix:String(c.phone||'').slice(-4),status:c.status,permission:c.permissionEvidence?.evidence?(c.permissionEvidence.evidence.expiresDay<day_(now)?'expired':'verified'):c.permissionEvidence?'revoked':'unknown'}))}};
+  return {ok:true,permissionSearch:permissionReviewSearch_(s,w,day_(now))};
  }
  // Existing positive seed profiles use legacy paths; do not activate evidence on them yet.
  if(!c||c.eligible!==false||c.testArchived)return {ok:false,code:'STALE'};

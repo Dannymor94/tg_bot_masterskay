@@ -312,7 +312,7 @@ function createController(send,id,notify){
     staffManagement=m;pending=null;stale=false;view='admin';return r;
    }
    if(operation.action==='evidence_search'){
-    const p=r.permissionSearch;if(p?.schema!==1||p.query!==operation.query||!Array.isArray(p.rows)||p.rows.length>20)throw Error('evidence search');
+    const p=r.permissionSearch;if(p?.schema!==1||p.query!==operation.query||!Number.isSafeInteger(p.total)||p.total<0||!Array.isArray(p.rows)||p.rows.length>20||operation.filter&&(p.filter!==operation.filter||!Number.isSafeInteger(p.offset)||p.offset<0||p.offset%20!==0||p.offset>operation.offset||!p.counts||!['unknown','expired','revoked','verified','temporary','excluded'].every(k=>Number.isSafeInteger(p.counts[k])&&p.counts[k]>=0)))throw Error('evidence search');
     evidenceAdmin={search:p,selected:null};evidenceDraft=null;pending=null;return r;
    }
    if(operation.action==='evidence_view'){
@@ -321,7 +321,7 @@ function createController(send,id,notify){
    }
    if(['evidence_verify','evidence_revoke'].includes(operation.action)){
     const p=r.permission;if(!p||p.id!==operation.contactId||!Number.isSafeInteger(p.rev)||p.rev<=operation.rev)throw Error('evidence receipt');
-    const wasAdmin=view==='admin';if(wasAdmin)evidenceAdmin={search:evidenceAdmin?.search?{...evidenceAdmin.search,rows:evidenceAdmin.search.rows.map(x=>x.id===p.id?{...x,rev:p.rev,permission:p.evidence?.evidence?(p.evidence.evidence.expiresDay<snapshot.day?'expired':'verified'):'revoked'}:x)}:null,selected:p};
+    const wasAdmin=view==='admin';if(wasAdmin)evidenceAdmin={refreshRequired:!!evidenceAdmin?.search?.filter,search:evidenceAdmin?.search?{...evidenceAdmin.search,rows:evidenceAdmin.search.rows.map(x=>x.id===p.id?{...x,rev:p.rev,permission:p.evidence?.evidence?(p.evidence.evidence.expiresDay<snapshot.day?'expired':'verified'):'revoked'}:x)}:null,selected:p};
     pending=null;clear();channel='';catalog=null;stale=true;view='home';snapshot={...snapshot,card:null};return {...r,returnAdmin:wasAdmin};
    }
    if(!r.snapshot||!['DEMO','PILOT'].includes(r.snapshot.mode)||!r.snapshot.progress)throw Error('snapshot');
@@ -363,7 +363,10 @@ function createController(send,id,notify){
   if(snapshot?.workMaintenance&&!['home','catalog','open','history','report','report_export','evidence_search','evidence_view'].includes(action))return null;
   if(action==='contact_lookup'&&view==='card'&&!dirty()&&lookupAvailable(snapshot,entry))return execute({action,contactId:c.id,rev:c.rev,channel:entry});
   if(action==='contact_check'&&view==='card'&&snapshot?.mode==='PILOT'&&!dirty()&&['wa','tg','max','call'].includes(entry)&&channelPermitted(snapshot,entry))return execute({action,contactId:c.id,rev:c.rev,channel:entry});
-  if(action==='evidence_search'&&view==='admin'&&snapshot?.capabilities?.permissionAdmin===1&&!dirty()&&typeof entry==='string'&&entry.trim().length>=3&&entry.trim().length<=80)return execute({action,query:entry.trim()});
+  if(action==='evidence_search'&&view==='admin'&&snapshot?.capabilities?.permissionAdmin===1&&!dirty()){
+   if(typeof entry==='string'&&entry.trim().length>=3&&entry.trim().length<=80)return execute({action,query:entry.trim()});
+   if(entry&&typeof entry.query==='string'&&entry.query.trim().length<=80&&(entry.query.trim().length===0||entry.query.trim().length>=3)&&['all','review','unknown','expired','revoked','verified','temporary','excluded'].includes(entry.filter)&&Number.isSafeInteger(entry.offset)&&entry.offset>=0&&entry.offset<=200000&&entry.offset%20===0)return execute({action,query:entry.query.trim(),filter:entry.filter,offset:entry.offset});
+  }
   if(action==='evidence_view'&&view==='admin'&&snapshot?.capabilities?.permissionAdmin===1&&!dirty()&&evidenceAdmin?.search?.rows.some(x=>x.id===entry?.id&&x.rev===entry?.rev))return execute({action,contactId:entry.id,rev:entry.rev});
   if(action==='evidence_verify'&&view==='admin'&&snapshot?.capabilities?.permissionAdmin===1&&evidenceDraft){
    const {id,rev,channels,basis,purpose,evidence,expiresDay,script=''}=evidenceDraft;
@@ -574,10 +577,12 @@ function mount(win){
  function renderEvidenceAdmin(s){
   const host=get('admin-evidence'),allowed=s.snapshot?.capabilities?.permissionAdmin===1,locked=s.busy||!!s.pending||s.stale||!allowed||s.dirty&&!s.evidenceDraft,maintenance=!!s.snapshot?.workMaintenance;
   host.hidden=!allowed;if(!allowed)return;
-  get('admin-evidence-query').disabled=locked||!!s.evidenceDraft;get('admin-evidence-search').disabled=locked||!!s.evidenceDraft;
+  get('admin-evidence-query').disabled=locked||!!s.evidenceDraft;get('admin-evidence-search').disabled=locked||!!s.evidenceDraft;get('admin-evidence-filter').disabled=locked||!!s.evidenceDraft;
   const m=s.evidenceAdmin,p=m?.selected,d=s.evidenceDraft,e=p?.evidence?.evidence;
-  get('admin-evidence-results').replaceChildren();get('admin-evidence-count').textContent=m?.search?'Найдено: '+m.search.total+(m.search.total>20?' · уточните поиск (первые 20)':''):'Введите имя или телефон клиента.';
-  for(const x of m?.search?.rows||[]){const b=doc.createElement('button');b.type='button';b.className='secondary small';b.textContent=x.name+(x.phoneSuffix?' · •••• '+x.phoneSuffix:'')+' · '+({verified:'Есть основание',expired:'Срок истёк',revoked:'Отозвано',unknown:'Не подтверждено'}[x.permission]||'Проверить');b.disabled=locked||!!d;b.addEventListener('click',()=>handle(c.act('evidence_view',x)));get('admin-evidence-results').append(b);}
+  const q=m?.search;get('admin-evidence-results').replaceChildren();get('admin-evidence-count').textContent=q?'Найдено: '+q.total+(q.filter&&q.total?' · '+(q.offset+1)+'–'+(q.offset+q.rows.length):q.total>20?' · уточните поиск (первые 20)':'')+(m.refreshRequired?' · обновите список':''):'Выберите группу или введите имя/телефон.';
+  get('admin-evidence-stats').textContent=q?.counts?'По базе: без подтверждения '+q.counts.unknown+' · истекли '+q.counts.expired+' · отозваны '+q.counts.revoked+' · действуют '+q.counts.verified+' · на сегодня '+q.counts.temporary+' · исключены '+q.counts.excluded:'';
+  get('admin-evidence-pages').hidden=!q?.filter||q.total<=20;get('admin-evidence-prev').disabled=locked||!!d||!!m?.refreshRequired||!q?.offset;get('admin-evidence-next').disabled=locked||!!d||!!m?.refreshRequired||!q?.filter||q.offset+20>=q.total;
+  for(const x of m?.search?.rows||[]){const b=doc.createElement('button');b.type='button';b.className='secondary small';b.textContent=x.name+(x.phoneSuffix?' · •••• '+x.phoneSuffix:'')+' · '+({verified:'Есть основание',expired:'Срок истёк',revoked:'Отозвано',unknown:'Не подтверждено',temporary:'На сегодня',excluded:'Исключён'}[x.permission]||'Проверить');b.disabled=locked||!!d;b.addEventListener('click',()=>handle(c.act('evidence_view',x)));get('admin-evidence-results').append(b);}
   get('admin-evidence-target').textContent=p?p.name+' · '+(e?'Цель: '+e.purpose+' · до '+e.expiresDay+' · '+e.channels.map(k=>channels[k]).join(', ')+' · Источник: '+e.evidence+(e.script?' · Текст: '+e.script:''):p.evidence?'Основание отозвано':'Нет подтверждённого основания'):'';
   get('admin-evidence-editor').hidden=!p;const canVerify=!!p&&!['closed','invalid','optout'].includes(p.status);
   for(const k of ['basis','purpose','evidence','expiresDay','script']){const el=get('admin-evidence-'+k),v=d?.[k]||'';if(el.value!==v)el.value=v;el.disabled=locked||maintenance||!canVerify;}
@@ -938,7 +943,8 @@ function mount(win){
  for(const k of ['optout','invalid'])get('exclude-'+k).addEventListener('click',()=>{const s=c.read(),card=s.snapshot?.card;if(!card?.canExclude||s.dirty||s.busy||s.pending||s.stale)return;const msg=k==='optout'?'Исключить клиента из дальнейшего общения?':'Отметить номер как неверный и исключить из общения?';const done=ok=>{const current=c.read();if(ok&&current.view==='card'&&current.snapshot?.card?.id===card.id&&current.snapshot.card.rev===card.rev)handle(c.act(k));};if(typeof tg?.showConfirm==='function')tg.showConfirm(msg,done);else if(typeof win.confirm==='function')done(win.confirm(msg));});
  get('schedule-open').addEventListener('click',()=>c.beginSchedule());get('schedule-date').addEventListener('change',()=>c.editSchedule('dueDay',get('schedule-date').value));get('schedule-goal').addEventListener('change',()=>c.editSchedule('goal',get('schedule-goal').value));for(const n of [0,1,3,7,30])get('schedule-d'+n).addEventListener('click',()=>c.editSchedule('dueDay',addDay(c.read().snapshot.day,n)));get('schedule-save').addEventListener('click',()=>handle(c.act('schedule')));get('schedule-cancel').addEventListener('click',()=>c.cancelSchedule());
  get('history-more').addEventListener('click',()=>handle(c.act('history')));
- get('admin-evidence-search').addEventListener('click',()=>handle(c.act('evidence_search',get('admin-evidence-query').value)));
+ get('admin-evidence-search').addEventListener('click',()=>{const query=get('admin-evidence-query').value.trim(),filter=get('admin-evidence-filter').value;if(query&&query.length<3){notice('Введите не менее трёх символов или очистите поиск.','bad',true);return;}handle(c.act('evidence_search',{query,filter,offset:0}));});
+ for(const [id,delta] of [['admin-evidence-prev',-20],['admin-evidence-next',20]])get(id).addEventListener('click',()=>{const m=c.read().evidenceAdmin,q=m?.search;if(!m?.refreshRequired&&q?.filter&&q.offset+delta>=0&&q.offset+delta<q.total)handle(c.act('evidence_search',{query:q.query,filter:q.filter,offset:q.offset+delta}));});
  for(const k of ['basis','purpose','evidence','expiresDay','script'])get('admin-evidence-'+k).addEventListener(k==='basis'?'change':'input',()=>c.editEvidenceAdmin(k,get('admin-evidence-'+k).value));
  for(const k of ['wa','tg','max','call'])get('admin-evidence-check-'+k).addEventListener('change',()=>c.editEvidenceAdmin('channels',['wa','tg','max','call'].filter(ch=>get('admin-evidence-check-'+ch).checked)));
  get('admin-evidence-save').addEventListener('click',()=>handle(c.act('evidence_verify')));get('admin-evidence-cancel').addEventListener('click',()=>c.cancelEvidenceAdmin());

@@ -268,7 +268,8 @@ async function main(){
    }
    const admin=await connect('101'),p=admin.page;
    await p.locator('#nav-admin').click();await p.locator('#admin-evidence summary').click();
-   await p.locator('#admin-evidence-query').fill('Анна');await p.locator('#admin-evidence-search').click();
+   await p.locator('#admin-evidence-filter').selectOption('review');await p.locator('#admin-evidence-search').click();await p.waitForFunction(()=>document.getElementById('admin-evidence-count').textContent.includes('Найдено: 2'));ck(journal.length===0&&(await p.locator('#admin-evidence-stats').textContent()).includes('без подтверждения 2'),'CRM-755 review queue read-only');
+   await p.locator('#admin-evidence-query').fill('Анна');await p.locator('#admin-evidence-search').click();await p.waitForFunction(()=>document.getElementById('admin-evidence-count').textContent.includes('Найдено: 1'));
    await p.locator('#admin-evidence-results button').first().click();
    await p.locator('#admin-evidence-editor').waitFor({state:'visible'});
    await p.locator('#admin-evidence-basis').selectOption('request');

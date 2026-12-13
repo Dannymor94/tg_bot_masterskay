@@ -26,6 +26,16 @@ function run(src){
  ck(!a.parse(JSON.stringify({...raw,channels:['wa','wa']})),'duplicate channels');
  ck(!a.parse(JSON.stringify({...raw,verifiedBy:'101'})),'forged server field');
  ck(!a.parse(JSON.stringify({...raw,channels:['unknown']})),'invalid channel');
+ const search={protocol:'crm-demo-v1',initData:'fixture',requestId:'f'.repeat(32),action:'evidence_search',query:'',filter:'review',offset:0};
+ ck(a.parse(JSON.stringify(search))?.command.filter==='review','scoped empty query');
+ ck(!a.parse(JSON.stringify({...search,offset:1}))&&!a.parse(JSON.stringify({...search,filter:'invalid'})),'invalid page or filter');
+ ck(!a.parse(JSON.stringify({protocol:search.protocol,initData:search.initData,requestId:search.requestId,action:search.action,query:''})),'unscoped empty query rejected');
+ const revoked=state.contacts['pilot-000001'];revoked.fullName='Тест';revoked.phone='+12025550101';
+ for(let i=2;i<=25;i++){const id='pilot-'+String(i).padStart(6,'0');state.contacts[id]={id,rev:0,fullName:'Тест '+i,phone:'+12025550102',status:i===25?'optout':'ready',eligible:false};}
+ const parsed=a.parse(JSON.stringify(search));const before=JSON.stringify(state.contacts),q=call(parsed),next=call({...parsed,command:{...parsed.command,offset:20}});
+ ck(q.ok&&q.permissionSearch.total===23&&q.permissionSearch.rows.length===20&&q.permissionSearch.counts.revoked===1&&q.permissionSearch.counts.excluded===1,'review excludes revoked and optout');
+ ck(next.permissionSearch.offset===20&&next.permissionSearch.rows.length===3&&JSON.stringify(state.contacts)===before&&!next.row&&!q.row,'pagination read only');
+ ck(call(parsed,'202').code==='FORBIDDEN'&&call(parsed,'101',off).code==='DISABLED','queue admin and feature guards');
  return n;
 }
 if(require.main===module)console.log(JSON.stringify({passed:run(fs.readFileSync(path.join(__dirname,'Code.gs'),'utf8'))}));module.exports=run;
