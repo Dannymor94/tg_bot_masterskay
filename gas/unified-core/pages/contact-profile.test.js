@@ -14,6 +14,7 @@ async function run(src){
  ck(wa.prefilled&&decodeURIComponent(wa.url.split('?text=')[1])===msg&&tg.prefilled&&decodeURIComponent(tg.url.split('?text=')[1])===msg,'exact Unicode text in WA/TG');
  ck(!api.composeTarget(state,'wa','я'.repeat(1600)).prefilled&&!api.composeTarget(state,'max',msg).prefilled&&!api.composeTarget(state,'wa',msg,false).prefilled,'long/MAX/disabled use copy fallback');
  ck(!api.composeTarget({...state,dirty:true},'wa',msg)&&!api.composeTarget({...state,snapshot:{...snap,workMaintenance:true}},'tg',msg),'same guards');
+ ck(api.autoPreferences(null).fastConfirm===true,'fast result default');
  ck(api.autoPreferences({prefill:false,fastConfirm:true,showNext:'no'}).prefill===false&&api.autoPreferences({prefill:false,fastConfirm:true,showNext:'no'}).fastConfirm&&api.autoPreferences({showNext:'no'}).showNext,'typed settings');
  const prepared={id:card.id,rev:card.rev,channel:'wa',message:msg,prefill:true,target:wa,at:1000};
  ck(api.readyCompose(state,prepared,msg,2000)&&!api.readyCompose(state,prepared,msg,11001)&&!api.readyCompose(state,prepared,msg+'!',2000),'temporary prepared target validity');

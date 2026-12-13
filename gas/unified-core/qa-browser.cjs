@@ -289,7 +289,7 @@ async function main(){
    const beforeCombined=journal.length;await e.locator('#help-text').fill('Синтетический уточнённый текст');await e.locator('#wa-compose').click();await e.waitForFunction(()=>window.opened.length===1||document.getElementById('wa-compose').textContent.includes('Открыть готовый диалог'));if(await e.evaluate(()=>window.opened.length===0))await e.locator('#wa-compose').click();await e.waitForFunction(()=>window.opened.length===1);
    ck(calls.some(x=>x.actor==='202'&&x.action==='evidence_use')&&await e.evaluate(()=>window.opened[0].startsWith('https://wa.me/')&&new URL(window.opened[0]).searchParams.get('text')==='Синтетический уточнённый текст'&&window.copied.length===0),'comfort one-click copy and checked WA');
    ck(journal.length===beforeCombined+1&&await e.locator('#help-text').inputValue()==='Синтетический уточнённый текст','grant once and same script draft preserved');
-   const quickBefore=journal.length;await e.locator('#quick-sent').click();ck(await e.locator('#choices button').filter({hasText:'Написал, жду ответа'}).getAttribute('aria-pressed')==='true'&&journal.length===quickBefore,'comfort quick result preselected no write');await e.locator('#reset').click();await e.locator('#cancel').click();
+   await e.evaluate(()=>{const el=document.getElementById('auto-fastConfirm');el.checked=false;el.dispatchEvent(new Event('change'));});const quickBefore=journal.length;await e.locator('#quick-sent').click();ck(await e.locator('#choices button').filter({hasText:'Написал, жду ответа'}).getAttribute('aria-pressed')==='true'&&journal.length===quickBefore,'comfort quick result preselected no write');await e.locator('#reset').click();await e.locator('#cancel').click();
    await p.locator('summary').filter({hasText:'Сотрудники и доступ'}).click();
    await p.getByRole('button',{name:'Открыть управление сотрудниками',exact:true}).click();
    await p.getByRole('button',{name:'Временно приостановить',exact:true}).click();
@@ -352,7 +352,9 @@ async function main(){
    await u.locator('#start').click();await u.locator('#card').waitFor({state:'visible'});
    ck(await u.locator('#pick-wa').isDisabled(),'UAT unverified card cannot open messenger');
    ck(!await u.locator('#contact-edit').isVisible()&&!await u.locator('#policy-purpose').isVisible()&&!await u.locator('#pick-wa').isVisible(),'UAT compact default card');
-   await u.locator('#prep-basis').click();
+   ck(!await u.locator('#prep-basis').isVisible()&&await u.locator('#prep-skip').isVisible(),'UAT no required questionnaire in daily card');
+   await u.locator('#card-settings summary').first().click();await u.locator('#prep-basis').click();
+   ck(!await u.locator('#contact-edit').isDisabled()&&!await u.locator('#contact-cancel-policy').isVisible()&&(await u.locator('#outcome').textContent())==='Другой результат','opening permission section is not a draft');
    await u.locator('#policy-basis').selectOption('request');
    ck(await u.locator('#policy-save').isDisabled()&&(await u.locator('#policy-form-hint').textContent()).includes('цель'),'UAT incomplete grant explained');
    ck(await u.locator('#contact-edit').isDisabled()&&await u.locator('#contact-cancel-policy').isVisible(),'UAT edit conflict explained');
@@ -371,6 +373,7 @@ async function main(){
    if(await u.evaluate(()=>window.opened.length===0))await u.locator('#wa-compose').click();
    await u.waitForFunction(()=>window.opened.length===1);
    ck(await u.evaluate(()=>new URL(window.opened[0]).searchParams.get('text')===document.getElementById('help-text').value),'UAT exact prefilled message no send');
+   const beforeSent=journal.length;await u.locator('#quick-sent').click();await u.waitForFunction(()=>!document.getElementById('operation-progress').hidden||document.getElementById('status').textContent.length>0);await u.waitForFunction(()=>document.documentElement.dataset.busy==='no');ck(journal.length===beforeSent+1&&calls.at(-1).action==='sent','UAT explicit one tap sent result persists');
    await fresh.ctx.close();
    const freshAdmin=await connect('101'),v=freshAdmin.page;
    await v.locator('#nav-admin').click();await v.locator('#admin-import-jump').click();
