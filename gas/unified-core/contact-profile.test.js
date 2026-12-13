@@ -7,7 +7,7 @@ function run(src){
  const id='pilot-000001',now='2026-12-12T09:00:00Z',actor='101',staff=['101','202'],admins=['101'];
  const build=()=>{const s=api.init(settings,seeds,scripts);api.apply(s,{type:'contact',id,patch:{rev:1,owner:actor,status:'claimed',version:1}});return s;};
  const s=build(),c=s.contacts[id],profile={...api.profile(c),fullName:'Тест Мария',firstName:'Мария',phone:'+79000000001',wa:'+79000000002',tg:'@example_test',max:'https://max.ru/u/fixture_123',lastVisitDay:'2026-12-01'};
- let seq=0;const request=(a,p,rev=1)=>({protocol:'crm-demo-v1',release:'1.2.0-r7',clientBuild:'r7.5.5',initData:a,action:'contact_edit',contactId:id,rev,profile:p,requestId:(++seq).toString(16).padStart(32,'0')});
+ let seq=0;const request=(a,p,rev=1)=>({protocol:'crm-demo-v1',release:'1.2.0-r7',clientBuild:'r7.5.6',initData:a,action:'contact_edit',contactId:id,rev,profile:p,requestId:(++seq).toString(16).padStart(32,'0')});
  const send=(a,p,rev=1)=>{const req=api.parse(JSON.stringify(request(a,p,rev)));return req?api.web({state:s},a,req,now,staff,admins,'a'.repeat(64),true,true):null};
  ck(api.normalize({...profile,phone:'8 (900) 000-00-01'}).phone===profile.phone,'normalize Russian phone');
  ck(api.normalize({...profile,max:'https://evil.example/u/test'})===null,'unsafe link');
