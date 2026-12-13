@@ -2,7 +2,7 @@
 (function(root,factory){const api=factory();if(typeof module==='object'&&module.exports)module.exports=api;else api.mount(root);})(typeof window==='object'?window:this,function(){
 'use strict';
 const API='https://script.google.com/macros/s/AKfycbxsNrbLKPw8nfgli-ZpqDexGPO7sc3eEZqkqf-ieq5wdS_A51jFZNndH7cvgCt0iekY0A/exec';
-const protocol='crm-demo-v1',release='1.2.0-r7',uiRelease='r7.5.2';
+const protocol='crm-demo-v1',release='1.2.0-r7',uiRelease='r7.5.3';
 const channels={wa:'WhatsApp',tg:'Telegram',max:'MAX',call:'Звонок',other:'Другой'};
 const sizes=['compact','normal','large','xlarge'];
 const themes=['system','light','dark'];
@@ -876,6 +876,7 @@ function mount(win){
    if(receipt?.action==='admin_config'){notice('Настройки сохранены · версия '+r.snapshot.admin.version,'good',true);return;}
    if(receipt?.action==='contact_edit'){notice('Карточка сохранена','good',true);return;}
    if(receipt?.action==='note'){notice('Заметка сохранена','good',true);return;}
+   if(receipt?.action==='grant_permission'||receipt?.action==='evidence_use'||receipt?.action==='revoke_permission'){notice(receipt.action==='revoke_permission'?'Основание отозвано':'Основание подтверждено. Можно открыть разрешённый канал.','good',true);return;}
    if(receipt?.action==='extra'){notice('Дополнительные клиенты добавлены. Дневная цель не изменена.','good',true);return;}
    if(r.catalog?.reset){notice('Список обновился. Начните с первой десятки.','good',true);return;}
    if(receipt?.action==='schedule'&&r.savedSchedule){notice((r.replayed?'Сохранение ранее подтверждено':'Задача сохранена')+' · '+r.savedSchedule.dueDay+' · '+followGoals[r.savedSchedule.goal],'good',true);}

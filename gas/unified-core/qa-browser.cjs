@@ -45,7 +45,7 @@ async function main(){
       const q=api.parse(JSON.stringify(input));
       const result=q?api.web({state},actor,q,now,staff,admins,'b'.repeat(64),true,true):{ok:false,code:'REQUEST'};
       delete result.row;
-      return route.fulfill({status:200,contentType:'application/json',headers:{'Access-Control-Allow-Origin':'*'},body:JSON.stringify({protocol,release:'1.2.0-r7',build:'1.2.0-r7.5.2',requestId:input.requestId,...result})});
+      return route.fulfill({status:200,contentType:'application/json',headers:{'Access-Control-Allow-Origin':'*'},body:JSON.stringify({protocol,release:'1.2.0-r7',build:'1.2.0-r7.5.3',requestId:input.requestId,...result})});
     }
     return route.abort();
    });
@@ -139,7 +139,7 @@ async function main(){
       if(r.row){const payload=JSON.parse(r.row[6]);working.seen.add(r.row[0]);working.webReceipts[r.row[0]]=payload.receipt;state=working;journal.push(r.row);}
       delete r.row;
       if(drop&&['outcome','sent'].includes(input.action)){drop=false;return route.abort();}
-      return route.fulfill({status:200,contentType:'application/json',headers:{'Access-Control-Allow-Origin':'*'},body:JSON.stringify({protocol,release:'1.2.0-r7',build:'1.2.0-r7.5.2',session:token,sessionExpires:1796846400,requestId:input.requestId,...r})});
+      return route.fulfill({status:200,contentType:'application/json',headers:{'Access-Control-Allow-Origin':'*'},body:JSON.stringify({protocol,release:'1.2.0-r7',build:'1.2.0-r7.5.3',session:token,sessionExpires:1796846400,requestId:input.requestId,...r})});
     }
     return route.abort();
    });
@@ -260,7 +260,7 @@ async function main(){
       const result=['evidence_search','evidence_view','evidence_verify','evidence_revoke'].includes(action)?api75.evidence(loaded,cfg,props,actor,q,at,false,digest):['staff_view','staff_availability','staff_transfer'].includes(action)?api75.staff(loaded,cfg,props,actor,q,false):api75.web(loaded,actor,q,at,cfg.staff,cfg.admins,digest,true,true,true);
       if(result.row)journal.push(result.row);for(const row of journal)if(!state.seen.has(row[0])){state.seen.add(row[0]);state.webReceipts[row[0]]=JSON.parse(row[6]).receipt;}
       delete result.row;
-      return route.fulfill({status:200,contentType:'application/json',headers:{'Access-Control-Allow-Origin':'*'},body:JSON.stringify({protocol,release:'1.2.0-r7',build:'1.2.0-r7.5.2',requestId:input.requestId,...result})});
+      return route.fulfill({status:200,contentType:'application/json',headers:{'Access-Control-Allow-Origin':'*'},body:JSON.stringify({protocol,release:'1.2.0-r7',build:'1.2.0-r7.5.3',requestId:input.requestId,...result})});
      }
      return route.abort();
     });
@@ -346,6 +346,38 @@ async function main(){
    ck((await p.locator('#contact-profile-summary').textContent()).includes('@fixture_person'),'reopened card has saved profile');
    ck(!errors.length,'r75 browser JS errors: '+errors.join(';'));
    await employee.ctx.close();await admin.ctx.close();
+   // Isolate a fresh synthetic first-contact workflow, independent of evidence/transfer fixtures above.
+   Object.assign(state,api75.init({...settings,mode:'PILOT'},seed,scripts));journal.length=0;calls.length=0;
+   const fresh=await connect('202'),u=fresh.page;
+   await u.locator('#start').click();await u.locator('#card').waitFor({state:'visible'});
+   ck(await u.locator('#pick-wa').isDisabled(),'UAT unverified card cannot open messenger');
+   await u.locator('#prep-basis').click();
+   await u.locator('#policy-basis').selectOption('request');
+   ck(await u.locator('#policy-save').isDisabled()&&(await u.locator('#policy-form-hint').textContent()).includes('цель'),'UAT incomplete grant explained');
+   ck(await u.locator('#contact-edit').isDisabled()&&await u.locator('#contact-cancel-policy').isVisible(),'UAT edit conflict explained');
+   await u.locator('#contact-cancel-policy').click();
+   ck(!await u.locator('#contact-edit').isDisabled(),'UAT cancel restores editing');
+   await u.locator('#contact-edit').click();await u.locator('#contact-cancel').click();
+   await u.locator('#prep-basis').click();await u.locator('#policy-basis').selectOption('request');
+   await u.locator('#policy-purpose').fill('Ответ на запрос клиента');
+   await u.locator('#policy-evidence').fill('Синтетический запрос 123');
+   const grants=journal.length;
+   await u.locator('#policy-save').click();await u.waitForFunction(()=>document.getElementById('status').textContent.includes('Основание подтверждено'));
+   ck(journal.length===grants+1&&!await u.locator('#pick-wa').isDisabled()&&await u.locator('#pick-tg').isDisabled(),'UAT one genuine fixture grant and scoped channel');
+   ck((await u.locator('#help-text').inputValue()).trim().length>0,'UAT text available after grant');
+   await u.locator('#wa-compose').click();await u.waitForFunction(()=>window.opened.length===1||document.getElementById('wa-compose').textContent.includes('Открыть готовый диалог'));
+   if(await u.evaluate(()=>window.opened.length===0))await u.locator('#wa-compose').click();
+   await u.waitForFunction(()=>window.opened.length===1);
+   ck(await u.evaluate(()=>new URL(window.opened[0]).searchParams.get('text')===document.getElementById('help-text').value),'UAT exact prefilled message no send');
+   await fresh.ctx.close();
+   const freshAdmin=await connect('101'),v=freshAdmin.page;
+   await v.locator('#nav-admin').click();await v.locator('#admin-import-jump').click();
+   const importBefore=journal.length;await v.locator('#admin-import').setInputFiles({name:'first.txt',mimeType:'text/plain',buffer:Buffer.from('Привет, {name}!\n---\nДобрый день, {name}!')});
+   await v.waitForFunction(()=>document.getElementById('admin-value').value.includes('Добрый день'));
+   ck(journal.length===importBefore&&!await v.locator('#admin-save').isDisabled(),'UAT import creates draft only');
+   await v.locator('#admin-save').click();await v.waitForFunction(()=>document.getElementById('status').textContent.includes('Настройки сохранены'));
+   ck(journal.length===importBefore+1,'UAT template import persists exactly once');
+   ck(!errors.length,'UAT browser errors: '+errors.join(';'));await freshAdmin.ctx.close();
   }
   console.log(JSON.stringify({browser:'Chromium',passed:n}));
  }finally{if(browser)await browser.close();await new Promise(resolve=>server.close(resolve));}
