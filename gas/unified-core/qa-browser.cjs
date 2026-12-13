@@ -353,7 +353,7 @@ async function main(){
    await u.locator('#start').click();await u.locator('#card').waitFor({state:'visible'});
    ck(await u.locator('#wa-compose').isVisible()&&(await u.locator('#wa-compose').textContent()).includes('Открыть контакт'),'UAT unverified existing record gets separate lookup');
    const lookupBefore=journal.length;await u.locator('#wa-compose').click();await u.waitForFunction(()=>window.opened.length===1);ck(await u.evaluate(()=>window.opened[0].startsWith('https://wa.me/')&&!new URL(window.opened[0]).searchParams.has('text')&&window.copied.length===0)&&journal.length===lookupBefore&&calls.at(-1).action==='contact_lookup','UAT lookup read-only without prefilled text');
-   ck(!await u.locator('#quick-outcomes').isVisible(),'UAT lookup not a contact outcome');await u.evaluate(()=>{window.opened.length=0;});
+   ck(await u.locator('#quick-sent').isVisible()&&(await u.locator('#selected-channel').textContent())===''&&journal.length===lookupBefore,'UAT lookup prepares optional actual result but does not choose channel or write');await u.evaluate(()=>{window.opened.length=0;});
    ck(!await u.locator('#contact-edit').isVisible()&&!await u.locator('#policy-purpose').isVisible()&&!await u.locator('#pick-wa').isVisible(),'UAT compact default card');
    ck(!await u.locator('#prep-basis').isVisible()&&await u.locator('#prep-skip').isVisible(),'UAT no required questionnaire in daily card');
    await u.locator('#card-settings summary').first().click();await u.locator('#prep-basis').click();
@@ -378,6 +378,11 @@ async function main(){
    ck(await u.evaluate(()=>new URL(window.opened[0]).searchParams.get('text')===document.getElementById('help-text').value),'UAT exact prefilled message no send');
    const beforeSent=journal.length;await u.locator('#quick-sent').click();await u.waitForFunction(()=>!document.getElementById('operation-progress').hidden||document.getElementById('status').textContent.length>0);await u.waitForFunction(()=>document.documentElement.dataset.busy==='no');ck(journal.length===beforeSent+1&&calls.at(-1).action==='sent','UAT explicit one tap sent result persists');
    await fresh.ctx.close();
+   Object.assign(state,api75.init({...settings,mode:'PILOT'},seed,scripts));journal.length=0;calls.length=0;
+   const lookupWork=await connect('202',true),lw=lookupWork.page;await lw.locator('#start').click();await lw.locator('#card').waitFor({state:'visible'});
+   const beforeLookupResult=journal.length;await lw.locator('#wa-compose').click();await lw.waitForFunction(()=>window.opened.length===1);ck(journal.length===beforeLookupResult,'lookup never writes before explicit result');
+   const initialName=await lw.locator('#name').textContent();await lw.locator('#quick-sent').click();await lw.waitForFunction(()=>document.documentElement.dataset.busy==='no');ck(journal.length===beforeLookupResult+1&&calls.at(-1).action==='sent'&&(await lw.locator('#name').textContent())!==initialName,'lookup actual result one tap and next client');
+   ck(!await lw.locator('#quick-outcomes').isVisible(),'lookup context never leaks to next card');await lookupWork.ctx.close();
    const freshAdmin=await connect('101'),v=freshAdmin.page;
    await v.locator('#nav-admin').click();await v.locator('#admin-import-jump').click();
    const importBefore=journal.length;await v.locator('#admin-import').setInputFiles({name:'first.txt',mimeType:'text/plain',buffer:Buffer.from('Привет, {name}!\n---\nДобрый день, {name}!')});
