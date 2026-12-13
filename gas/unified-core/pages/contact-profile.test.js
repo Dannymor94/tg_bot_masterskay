@@ -14,6 +14,10 @@ async function run(src){
  ck(wa.prefilled&&decodeURIComponent(wa.url.split('?text=')[1])===msg&&tg.prefilled&&decodeURIComponent(tg.url.split('?text=')[1])===msg,'exact Unicode text in WA/TG');
  ck(!api.composeTarget(state,'wa','я'.repeat(1600)).prefilled&&!api.composeTarget(state,'max',msg).prefilled&&!api.composeTarget(state,'wa',msg,false).prefilled,'long/MAX/disabled use copy fallback');
  ck(!api.composeTarget({...state,dirty:true},'wa',msg)&&!api.composeTarget({...state,snapshot:{...snap,workMaintenance:true}},'tg',msg),'same guards');
+ ck(api.autoPreferences(null).fastConfirm===true,'fast result default');
+ const store=new Map([['masterskaya-auto-v1',JSON.stringify({fastConfirm:false,prefill:false})]]),storage={getItem:k=>store.get(k)||null,setItem:(k,v)=>store.set(k,v)};
+ ck(api.readAutoPreferences(storage).fastConfirm&&!api.readAutoPreferences(storage).prefill&&store.has('masterskaya-auto-v2'),'one-time fast result migration preserves other choices');
+ store.set('masterskaya-auto-v2',JSON.stringify({fastConfirm:false}));ck(!api.readAutoPreferences(storage).fastConfirm,'explicit new preference respected');
  ck(api.autoPreferences({prefill:false,fastConfirm:true,showNext:'no'}).prefill===false&&api.autoPreferences({prefill:false,fastConfirm:true,showNext:'no'}).fastConfirm&&api.autoPreferences({showNext:'no'}).showNext,'typed settings');
  const prepared={id:card.id,rev:card.rev,channel:'wa',message:msg,prefill:true,target:wa,at:1000};
  ck(api.readyCompose(state,prepared,msg,2000)&&!api.readyCompose(state,prepared,msg,11001)&&!api.readyCompose(state,prepared,msg+'!',2000),'temporary prepared target validity');
@@ -24,6 +28,12 @@ async function run(src){
  ck(api.contactDestination({...state,snapshot:{...snap,card:{...card,contactProfile:{...profile,wa:'-'}}}},'wa')===null,'disabled WA');
  ck(api.contactDestination({...state,snapshot:{...snap,card:{...card,contactProfile:{...profile,max:'https://evil.example/u/x'}}}},'max')===null,'unsafe link');
  ck(api.contactDestination({...state,snapshot:{...snap,card:{...card,communicationUnverified:true}}},'wa')===null,'no permission');
+ const lookupState={...state,snapshot:{...snap,card:{...card,communicationUnverified:true,canContact:false,lookupChannels:['wa','tg']}}};
+ ck(api.contactLookupDestination(lookupState,'wa')?.url==='https://wa.me/79000000002'&&!api.composeTarget(lookupState,'wa',msg),'lookup never permits prefilling');
+ ck(!api.contactLookupDestination({...lookupState,dirty:true},'wa')&&!api.contactLookupDestination({...lookupState,snapshot:{...lookupState.snapshot,workMaintenance:true}},'wa')&&!api.contactLookupDestination(lookupState,'call'),'lookup guards');
+ ck(!api.contactLookupDestination({...lookupState,snapshot:{...lookupState.snapshot,card:{...lookupState.snapshot.card,status:'optout'}}},'wa'),'lookup optout blocked');
+ const lstate={...lookupState,snapshot:{...lookupState.snapshot,day:'2026-12-13'}},opened={id:card.id,rev:card.rev,day:'2026-12-13',channel:'wa'};
+ ck(api.lookupResultChannel(lstate,opened)==='wa'&&!api.lookupResultChannel(lstate,null)&&!api.lookupResultChannel(lstate,{...opened,rev:99})&&!api.lookupResultChannel({...lstate,view:'home'},opened),'actual outcome channel bound to last checked card');
  ck(api.contactDestination({...state,snapshot:{...snap,workMaintenance:true}},'wa')===null,'maintenance');
  ck(api.contactDestination({...state,dirty:true},'wa')===null,'draft');
  ck(api.contactPanelVisible({...snap,card:{...card,status:'queued',canContact:false,canRecord:false}}),'queued owned card keeps channels visible');
