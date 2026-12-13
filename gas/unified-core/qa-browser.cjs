@@ -245,7 +245,7 @@ async function main(){
    const seed=[['pilot-000001','Анна Тестовая','+12025550101','new','',0,'','Анна','unknown','unknown'],['pilot-000002','Мария Тестовая','+12025550102','new','',0,'','Мария','unknown','unknown']];
    const state=api75.init({...settings,mode:'PILOT'},seed,scripts),journal=[],calls=[],errors=[];
    const loaded={state,history:{appendRow:r=>journal.push(r),getLastRow:()=>journal.length+1}};
-   async function connect(actor){
+   async function connect(actor,lookup=false){
     const ctx=await browser.newContext({viewport:{width:390,height:800},reducedMotion:'reduce'}),page=await ctx.newPage();
     page.on('pageerror',e=>errors.push(String(e)));
     await page.addInitScript(()=>{window.copied=[];Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async v=>{window.copied.push(v);}}});});
@@ -257,7 +257,7 @@ async function main(){
       const input=route.request().postDataJSON();calls.push({actor,action:input.action});const q=api75.parse(JSON.stringify(input));
       if(!q)throw Error('invalid r75 browser command '+input.action);
       const digest=hash(q.command),action=q.command.action;
-      const result=['evidence_search','evidence_view','evidence_verify','evidence_revoke'].includes(action)?api75.evidence(loaded,cfg,props,actor,q,at,false,digest):['staff_view','staff_availability','staff_transfer'].includes(action)?api75.staff(loaded,cfg,props,actor,q,false):api75.web(loaded,actor,q,at,cfg.staff,cfg.admins,digest,true,true,true);
+      const result=['evidence_search','evidence_view','evidence_verify','evidence_revoke'].includes(action)?api75.evidence(loaded,cfg,props,actor,q,at,false,digest):['staff_view','staff_availability','staff_transfer'].includes(action)?api75.staff(loaded,cfg,props,actor,q,false):api75.web(loaded,actor,q,at,cfg.staff,cfg.admins,digest,true,true,true,lookup);
       if(result.row)journal.push(result.row);for(const row of journal)if(!state.seen.has(row[0])){state.seen.add(row[0]);state.webReceipts[row[0]]=JSON.parse(row[6]).receipt;}
       delete result.row;
       return route.fulfill({status:200,contentType:'application/json',headers:{'Access-Control-Allow-Origin':'*'},body:JSON.stringify({protocol,release:'1.2.0-r7',build:'1.2.0-r7.5.4',requestId:input.requestId,...result})});
@@ -348,9 +348,11 @@ async function main(){
    await employee.ctx.close();await admin.ctx.close();
    // Isolate a fresh synthetic first-contact workflow, independent of evidence/transfer fixtures above.
    Object.assign(state,api75.init({...settings,mode:'PILOT'},seed,scripts));journal.length=0;calls.length=0;
-   const fresh=await connect('202'),u=fresh.page;
+   const fresh=await connect('202',true),u=fresh.page;
    await u.locator('#start').click();await u.locator('#card').waitFor({state:'visible'});
-   ck(await u.locator('#pick-wa').isDisabled(),'UAT unverified card cannot open messenger');
+   ck(await u.locator('#wa-compose').isVisible()&&(await u.locator('#wa-compose').textContent()).includes('Открыть контакт'),'UAT unverified existing record gets separate lookup');
+   const lookupBefore=journal.length;await u.locator('#wa-compose').click();await u.waitForFunction(()=>window.opened.length===1);ck(await u.evaluate(()=>window.opened[0].startsWith('https://wa.me/')&&!new URL(window.opened[0]).searchParams.has('text')&&window.copied.length===0)&&journal.length===lookupBefore&&calls.at(-1).action==='contact_lookup','UAT lookup read-only without prefilled text');
+   ck(!await u.locator('#quick-outcomes').isVisible(),'UAT lookup not a contact outcome');await u.evaluate(()=>{window.opened.length=0;});
    ck(!await u.locator('#contact-edit').isVisible()&&!await u.locator('#policy-purpose').isVisible()&&!await u.locator('#pick-wa').isVisible(),'UAT compact default card');
    ck(!await u.locator('#prep-basis').isVisible()&&await u.locator('#prep-skip').isVisible(),'UAT no required questionnaire in daily card');
    await u.locator('#card-settings summary').first().click();await u.locator('#prep-basis').click();

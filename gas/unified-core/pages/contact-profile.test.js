@@ -25,6 +25,10 @@ async function run(src){
  ck(api.contactDestination({...state,snapshot:{...snap,card:{...card,contactProfile:{...profile,wa:'-'}}}},'wa')===null,'disabled WA');
  ck(api.contactDestination({...state,snapshot:{...snap,card:{...card,contactProfile:{...profile,max:'https://evil.example/u/x'}}}},'max')===null,'unsafe link');
  ck(api.contactDestination({...state,snapshot:{...snap,card:{...card,communicationUnverified:true}}},'wa')===null,'no permission');
+ const lookupState={...state,snapshot:{...snap,card:{...card,communicationUnverified:true,canContact:false,lookupChannels:['wa','tg']}}};
+ ck(api.contactLookupDestination(lookupState,'wa')?.url==='https://wa.me/79000000002'&&!api.composeTarget(lookupState,'wa',msg),'lookup never permits prefilling');
+ ck(!api.contactLookupDestination({...lookupState,dirty:true},'wa')&&!api.contactLookupDestination({...lookupState,snapshot:{...lookupState.snapshot,workMaintenance:true}},'wa')&&!api.contactLookupDestination(lookupState,'call'),'lookup guards');
+ ck(!api.contactLookupDestination({...lookupState,snapshot:{...lookupState.snapshot,card:{...lookupState.snapshot.card,status:'optout'}}},'wa'),'lookup optout blocked');
  ck(api.contactDestination({...state,snapshot:{...snap,workMaintenance:true}},'wa')===null,'maintenance');
  ck(api.contactDestination({...state,dirty:true},'wa')===null,'draft');
  ck(api.contactPanelVisible({...snap,card:{...card,status:'queued',canContact:false,canRecord:false}}),'queued owned card keeps channels visible');
