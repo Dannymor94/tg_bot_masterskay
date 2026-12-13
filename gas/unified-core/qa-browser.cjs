@@ -56,6 +56,7 @@ async function main(){
    if(actor==='101'){
      ck(!await page.locator('#appearance-fallback').isVisible(),'admin home free of appearance controls');
      await page.locator('#nav-admin').click();
+     ck(!await page.locator('#font').isVisible(),'appearance initially collapsed');await page.locator('#settings summary').first().click();
      ck(await page.locator('#appearance-admin #font').isVisible(),'font accessible in Settings');
      await page.locator('#font').click();
      ck(await page.locator('html').getAttribute('data-font')==='large','font changed locally');
@@ -64,6 +65,7 @@ async function main(){
    }else{
      ck(!await page.locator('#appearance-fallback').isVisible(),'staff home free of appearance controls');
      await page.locator('#nav-admin').click();
+     ck(!await page.locator('#font').isVisible(),'appearance initially collapsed');await page.locator('#settings summary').first().click();
      ck(await page.locator('#appearance-admin #font').isVisible()&&await page.locator('#admin-body').isHidden(),'staff preferences only, no admin data');
    }
    ck(calls.length===1,'appearance does not write or read server');
