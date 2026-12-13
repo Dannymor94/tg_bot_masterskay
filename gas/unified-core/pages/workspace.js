@@ -2,7 +2,7 @@
 (function(root,factory){const api=factory();if(typeof module==='object'&&module.exports)module.exports=api;else api.mount(root);})(typeof window==='object'?window:this,function(){
 'use strict';
 const API='https://script.google.com/macros/s/AKfycbxsNrbLKPw8nfgli-ZpqDexGPO7sc3eEZqkqf-ieq5wdS_A51jFZNndH7cvgCt0iekY0A/exec';
-const protocol='crm-demo-v1',release='1.2.0-r7',uiRelease='r7.5.6',uiRevision='r7.5.6-ui3';
+const protocol='crm-demo-v1',release='1.2.0-r7',uiRelease='r7.5.6',uiRevision='r7.5.6-ui4';
 const channels={wa:'WhatsApp',tg:'Telegram',max:'MAX',call:'Звонок',other:'Другой'};
 const sizes=['compact','normal','large','xlarge'];
 const themes=['system','light','dark'];
@@ -71,6 +71,8 @@ function navModel(snap){
  return personal(out.sort((a,b)=>a.order-b.order||(a.id<b.id?-1:a.id>b.id?1:0)));
 }
 function visitLabel(c){if(!c||!Object.prototype.hasOwnProperty.call(c,'lastVisitDay'))return '';const label={very_warm:'Очень тёплый',warm:'Тёплый',moderate:'Умеренно тёплый',cool:'Остывающий',cold:'Холодный',unknown:'Дата неизвестна'}[c.warmth]||'';return c.lastVisitDay&&addDay(c.lastVisitDay,0)===c.lastVisitDay?['Посещение: '+c.lastVisitDay.split('-').reverse().join('.'),label].filter(Boolean).join(' · '):'Дата посещения неизвестна';}
+function backTarget(s){if(!s?.snapshot||s.view==='home')return '';if(['outcomes','schedule'].includes(s.view))return s.snapshot.card?'card':'';if(s.view==='card')return s.origin==='clients'?'clients':'home';return 'home';}
+function backBlocked(s){return !backTarget(s)||s.busy||!!s.pending||!!s.workNote||!!s.policyDraft||!!s.contactDraft||!!s.adminDraft||!!s.evidenceDraft;}
 function tabFor(view,origin){return view==='preferences'?'admin':['card','outcomes','schedule'].includes(view)?origin:view;}
 function fontSize(storage){try{const x=storage.getItem('masterskaya-font-v1');return sizes.includes(x)?x:'normal';}catch(_){return 'normal';}}
 function nextFont(size){return sizes[(sizes.indexOf(size)+1)%sizes.length];}
@@ -507,7 +509,7 @@ function mount(win){
   const nav=navModel(snap),navEl=get('main-nav');navEl.dataset.admin=snap?.capabilities?.adminSettings===1?'yes':'no';navEl.dataset.columns=String(nav.length);
   for(const name of ['home','clients','report','admin']){const b=get('nav-'+name),entry=nav.find(x=>x.id===name);b.hidden=!entry;if(entry){const label=b.querySelector?.('span');if(label&&label.textContent!==entry.label)label.textContent=entry.label;if(b.style)b.style.order=String(nav.indexOf(entry));}}
   for(const name of ['home','clients','report','admin']){const b=get('nav-'+name);b.className=tab===name?'active':'';b.setAttribute('aria-current',tab===name?'page':'false');b.disabled=s.busy||!!s.pending||!snap||!!s.workNote||!!s.policyDraft||!!s.contactDraft||(!!s.adminDraft||!!s.evidenceDraft)&&name!=='admin'||name==='admin'&&s.dirty&&!s.adminDraft;}
-  get('quick-search').disabled=s.busy||!!s.pending||!snap||!!s.adminDraft||!!s.contactDraft;get('card-back').disabled=s.busy||!!s.pending||!!s.workNote||!!s.policyDraft||!!s.contactDraft;
+  get('quick-search').disabled=s.busy||!!s.pending||!snap||!!s.adminDraft||!!s.contactDraft;get('card-back').hidden=!backTarget(s);get('card-back').disabled=backBlocked(s);
   
   const target=continueTarget(snap);get('start').hidden=!s.dirty&&(workFinished(snap)||internalLimit(snap));get('start').disabled=disabled||!snap||!!snap?.staffPaused||!!snap?.workMaintenance||(s.dirty&&!card);get('work-maintenance').hidden=!snap?.workMaintenance&&!snap?.staffPaused;get('work-maintenance').textContent=snap?.staffPaused?'Ваши рабочие задачи на паузе. История и аналитика доступны. Возобновление — через администратора.':'CRM на обслуживании. Запись остановлена.';get('internal-limit').hidden=!internalLimit(snap);get('goal-complete').hidden=!workFinished(snap);get('start').textContent=s.dirty?(s.workNote?'Продолжить заметку':s.schedule?'Продолжить планирование':s.policyDraft||s.contactDraft?'Продолжить настройки карточки':'Продолжить отметку'):target.kind==='next'?(snap?.planCreated?'Следующий клиент':snap?.capabilities?.internalWork===1?'Начать работу':'Начать общение'):snap?.card?.communicationUnverified?'Продолжить работу':'Продолжить общение';
   get('retry').hidden=s.busy||!s.pending;get('refresh').hidden=!s.stale||s.busy||!!s.pending;get('refresh').textContent=s.dirty?'Обновить и сбросить черновик':'Обновить карточку';
@@ -621,7 +623,7 @@ function mount(win){
   if(d){get('campaign-settings').open=true;field.value=d.field;value.value=d.value;}
   else{if(!Object.prototype.hasOwnProperty.call(adminFields,field.value))field.value='goal';value.value=adminValue(a,field.value);}
   const messenger=field.value==='defaultMessenger';get('admin-messenger-value').hidden=!messenger;get('admin-messenger-value').value=messenger?value.value:'wa';get('admin-messenger-value').disabled=blocked;value.hidden=messenger;
-  const library=helpField(field.value);get('admin-import-box').hidden=!library;get('admin-import-jump').disabled=blocked||s.dirty;get('admin-import-jump').hidden=library;get('admin-import').disabled=blocked||!library;value.maxLength=library?1250:256;value.rows=library?8:3;
+  const library=helpField(field.value);get('admin-import-box').hidden=!library;get('admin-import-jump').disabled=blocked||s.dirty;get('admin-import-jump').hidden=false;get('admin-import').disabled=blocked||!library;value.maxLength=library?1250:256;value.rows=library?8:3;
   field.disabled=blocked||!!d;value.disabled=blocked;get('admin-save').disabled=blocked||!adminCommand(a,d);get('admin-cancel').disabled=blocked||!d;
   get('admin-hint').textContent=messenger?'Общий канал команды. Индивидуальное предпочтение клиента имеет приоритет; разрешение проверяется отдельно.':library?(helpParse(value.value)===null?'До трёх разных текстов, каждый до 400 символов. Разделитель — отдельная строка ---.':'Подсказки доступны всей команде, в том числе по уже назначенным клиентам. Пустое поле удаляет варианты этой цели.'):field.value==='campaign_start'?'Новая кампания получит отдельный ID; уже назначенные клиенты сохранят старую версию.':field.value==='campaign_rename'?'История кампании сохранится.':'Изменения применяются к новым назначениям; текущий дневной план не пересчитывается.';
   const host=get('admin-staff');host.replaceChildren();
@@ -945,7 +947,7 @@ function mount(win){
  get('report-scope').value='mine';get('report-period').value='month';for(const k of ['report-campaign','report-channel','report-employee'])get(k).value='';
  c=createController(send,id,render);
  get('admin-field').value='goal';get('admin-field').addEventListener('change',()=>renderAdmin(c.read()));get('admin-value').addEventListener('input',()=>c.editAdmin(get('admin-field').value,get('admin-value').value));get('admin-messenger-value').addEventListener('change',()=>c.editAdmin('defaultMessenger',get('admin-messenger-value').value));get('admin-save').addEventListener('click',()=>handle(c.act('admin_config')));get('admin-cancel').addEventListener('click',()=>c.cancelAdmin());get('nav-admin').addEventListener('click',()=>c.navigate(c.read().snapshot?.capabilities?.adminSettings===1?'admin':'preferences'));
- get('admin-import-jump').addEventListener('click',()=>{const s=c.read();if(s.view!=='admin'||s.dirty||s.busy||s.pending||s.stale||s.snapshot?.workMaintenance)return;get('admin-field').value='help_first';renderAdmin(s);get('admin-import').focus();});
+ get('admin-import-jump').addEventListener('click',()=>{const s=c.read();if(s.view!=='admin'||s.dirty||s.busy||s.pending||s.stale||s.snapshot?.workMaintenance)return;if(!helpField(get('admin-field').value))get('admin-field').value='help_first';get('campaign-settings').open=true;renderAdmin(s);get('admin-import').focus();});
  get('admin-import').addEventListener('change',async()=>{const el=get('admin-import'),file=el.files?.[0],s=c.read(),field=get('admin-field').value,version=s.snapshot?.admin?.version,draft=s.adminDraft;if(!file)return;try{
   if(!helpField(field)||s.view!=='admin'||s.busy||s.pending||s.stale||!version||s.snapshot?.workMaintenance)throw Error('Выберите библиотеку текстов в настройках. Изменения сейчас недоступны.');
   if(!file.name.toLowerCase().endsWith('.txt'))throw Error('Нужен файл .txt в UTF-8. Или вставьте текст в поле.');
@@ -1081,7 +1083,7 @@ function mount(win){
  get('catalog-prev').addEventListener('click',()=>{const p=c.read().catalog;if(p?.hasPrevious)loadCatalog(p.offset-p.pageSize);});
  get('catalog-next').addEventListener('click',()=>{const p=c.read().catalog;if(p?.hasNext)loadCatalog(p.offset+p.pageSize);});
  for(const k of ['all','open','done'])get('filter-'+k).addEventListener('click',()=>{filter=k;renderClients(c.read());});
- get('return-draft').addEventListener('click',()=>c.navigate(c.read().workNote||c.read().policyDraft||c.read().contactDraft?'card':c.read().schedule?'schedule':'outcomes'));get('card-back').addEventListener('click',()=>{c.backToList();const s=c.read();if(s.view==='clients'&&s.snapshot?.capabilities?.catalog===1&&!s.catalog&&!s.dirty&&!s.stale&&!s.busy&&!s.pending)loadCatalog();});
+ get('return-draft').addEventListener('click',()=>c.navigate(c.read().workNote||c.read().policyDraft||c.read().contactDraft?'card':c.read().schedule?'schedule':'outcomes'));get('card-back').addEventListener('click',()=>{const before=c.read();if(backBlocked(before))return;const target=backTarget(before);if(before.view==='card')c.backToList();else if(target==='card')c.back();else c.navigate(target);const s=c.read();if(s.view==='clients'&&s.snapshot?.capabilities?.catalog===1&&!s.catalog&&!s.dirty&&!s.stale&&!s.busy&&!s.pending)loadCatalog();});
  for(const [button,key,label] of [['copy-name','name','⧉'],['copy-phone','phone','⧉']]){let timer;get(button).addEventListener('click',async()=>{const card=c.read().snapshot?.card,value=card?.[key];if(!value||key==='phone'&&(card.communicationUnverified||c.read().snapshot?.workMaintenance))return;try{await win.navigator.clipboard.writeText(value);get(button).textContent=key==='script'?'✓ Скопировано':'✓';get(button).dataset.copied='yes';if(timer)clearTimeout(timer);timer=setTimeout(()=>{get(button).textContent=label;delete get(button).dataset.copied;},1800);notice(key==='script'?'Текст скопирован':key==='phone'?'Телефон скопирован':'ФИО скопировано','good',true);}catch(_){notice('Копирование недоступно. Выделите текст вручную.','bad',true);}});}
  try{tg?.ready();tg?.expand();}catch(_){}
  render(c.read());

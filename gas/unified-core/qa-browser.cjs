@@ -341,7 +341,7 @@ async function main(){
    await p.locator('#contact-cancel').click();
    ck(await p.locator('#name').textContent()==='Анна Тестовая','cancel does not change profile');
    const backReads=calls.filter(x=>x.actor==='101'&&x.action==='catalog').length,backRows=journal.length;
-   await p.locator('#card-back').click();
+   ck(await p.locator('header #card-back').isVisible(),'UI4 back in top-left header');await p.locator('#card-back').click();
    await p.locator('#client-list button').filter({hasText:'Анна Тестовая'}).waitFor({state:'visible'});
    ck(calls.filter(x=>x.actor==='101'&&x.action==='catalog').length===backReads+1&&journal.length===backRows,'profile back reloads invalidated catalog exactly once without mutation');
    await p.locator('#client-list button').filter({hasText:'Анна Тестовая'}).click();
@@ -388,12 +388,12 @@ async function main(){
    const initialName=await lw.locator('#name').textContent();await lw.locator('#quick-sent').click();await lw.waitForFunction(()=>document.documentElement.dataset.busy==='no');ck(journal.length===beforeLookupResult+1&&calls.at(-1).action==='sent'&&(await lw.locator('#name').textContent())!==initialName,'lookup actual result one tap and next client');
    ck(!await lw.locator('#quick-outcomes').isVisible(),'lookup context never leaks to next card');await lookupWork.ctx.close();
    const freshAdmin=await connect('101'),v=freshAdmin.page;
-   await v.locator('#nav-admin').click();ck(!await v.locator('#admin-value').isVisible()&&!await v.locator('#font').isVisible()&&await v.locator('#campaign-settings summary').isVisible(),'UI3 settings compact by default');await v.locator('#campaign-settings summary').click();await v.locator('#admin-import-jump').click();
+   await v.locator('#nav-admin').click();ck(!await v.locator('#admin-value').isVisible()&&!await v.locator('#font').isVisible()&&await v.locator('#campaign-settings summary').isVisible(),'UI3 settings compact by default');ck(await v.locator('#admin-import-jump').isVisible()&&await v.locator('header #card-back').isVisible(),'UI4 scripts and back immediately accessible');await v.locator('#admin-import-jump').click();ck(await v.locator('#admin-import').isVisible(),'UI4 direct scripts opens import editor');
    const importBefore=journal.length;await v.locator('#admin-import').setInputFiles({name:'first.txt',mimeType:'text/plain',buffer:Buffer.from('Привет, {name}!\n---\nДобрый день, {name}!')});
    await v.waitForFunction(()=>document.getElementById('admin-value').value.includes('Добрый день'));
-   ck(journal.length===importBefore&&!await v.locator('#admin-save').isDisabled(),'UAT import creates draft only');
+   ck(journal.length===importBefore&&!await v.locator('#admin-save').isDisabled()&&await v.locator('header #card-back').isDisabled(),'UAT import creates draft only, back protects draft');
    await v.locator('#admin-save').click();await v.waitForFunction(()=>document.getElementById('status').textContent.includes('Настройки сохранены'));
-   ck(journal.length===importBefore+1,'UAT template import persists exactly once');
+   ck(journal.length===importBefore+1,'UAT template import persists exactly once');await v.locator('header #card-back').click();ck(await v.locator('#home').isVisible()&&!await v.locator('header #card-back').isVisible()&&journal.length===importBefore+1,'UI4 back to home without writes');
    ck(!errors.length,'UAT browser errors: '+errors.join(';'));await freshAdmin.ctx.close();
   }
   console.log(JSON.stringify({browser:'Chromium',passed:n}));
