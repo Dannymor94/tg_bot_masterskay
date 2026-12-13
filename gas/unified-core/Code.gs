@@ -3070,6 +3070,12 @@ function checkCRMLaunch(){
  const result={release:CRM_BUILD_,apiRelease:CRM_RELEASE_,journal:journalCapacity_(loaded.history.getLastRow()),dynamicConfig:{version:loaded.state.dynamicConfig?.version||1,active:!!loaded.state.dynamicConfig},mode:cfg.mode,contacts:Object.keys(loaded.state.contacts).length,catalogOnly:Object.values(loaded.state.contacts).filter(c=>c.eligible===false).length,internalWork:Object.values(loaded.state.contacts).filter(c=>!['optout','invalid','closed'].includes(c.status)).length,communicationUnverified:Object.values(loaded.state.contacts).filter(c=>c.eligible===false).length,testArchived:Object.values(loaded.state.contacts).filter(c=>c.testArchived).length,activeWorkPermissions:Object.values(loaded.state.contacts).filter(c=>!!currentWorkGrant_(c,day_(new Date().toISOString()))).length,excluded:Object.values(loaded.state.contacts).filter(c=>['optout','invalid'].includes(c.status)).length,workMaintenance:p.getProperty('CRM_WORK_MAINTENANCE')==='yes',legacySeedHoldPending:legacySeedHoldCandidates_(loaded.state).length,events:loaded.state.seen.size,staff:cfg.staff.length,admins:cfg.admins.length,
   endpointMatches:p.getProperty('CRM_WEBAPP_URL')===CRM_EXPECTED_API_,webhookMatches:info.url===webhookTarget_(cfg)||info.url===legacyTarget_(cfg),
   staffConsistency:staffConsistencyRead_(cfg,p).summary,pendingUpdates:info.pending_update_count||0,web:p.getProperty('CRM_WEB_DEMO_ENABLED')==='yes',hub:chatCompactEnabled_(),analytics:analyticsEnabled_(),credit:creditEnabled_(),reminders:reminderPolicy_(p).enabled};
+ if(cfg.mode==='PILOT'){
+  const d=day_(new Date().toISOString()),contacts=Object.values(loaded.state.contacts);
+  result.permissionReview={unknown:0,expired:0,revoked:0,verified:0,temporary:0,excluded:0};
+  for(const c of contacts)if(c.eligible===false&&!c.testArchived)result.permissionReview[permissionReviewState_(c,d)]++;
+  result.contactLookup={enabled:p.getProperty('CRM_CONTACT_LOOKUP_ENABLED')==='yes',ownedCandidates:contacts.filter(c=>cfg.staff.includes(c.owner)&&crmContactLookupChannels_(loaded.state,c,c.owner,d).length>0).length};
+ }
  console.log(JSON.stringify(result));return result;
 }
 
@@ -3378,7 +3384,7 @@ function sessionAuth_(req,now,cfg,sign){
 }
 
 // Shared-core API. Disabled by default. No doGet or public HTML RPC.
-const WEB_PROTOCOL_='crm-demo-v1',CRM_RELEASE_='1.2.0-r7',CRM_BUILD_='1.2.0-r7.5.4';
+const WEB_PROTOCOL_='crm-demo-v1',CRM_RELEASE_='1.2.0-r7',CRM_BUILD_='1.2.0-r7.5.5';
 function webParse_(raw){
  if(typeof raw!=='string'||raw.length>14000)return null;
  let v;try{v=JSON.parse(raw);}catch(_){return null;}
@@ -3840,7 +3846,7 @@ function webPlan_(loaded,a,request,now,staff,admins,digest,analyticsEnabled=fals
 }
 function workTransportGate_(cfg,req,p){
  if(cfg.mode!=='PILOT')return null;
- if(req.clientBuild!=='r7.5.4')return 'VERSION';
+ if(req.clientBuild!=='r7.5.5')return 'VERSION';
  if(p.getProperty('CRM_WORK_MAINTENANCE')==='yes'&&!['home','catalog','open','history','report','report_export','evidence_search','evidence_view'].includes(req.command.action))return 'DISABLED';
  return null;
 }
