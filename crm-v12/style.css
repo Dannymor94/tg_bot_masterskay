@@ -98,3 +98,5 @@ button.danger{border:1px solid #a34a45;color:var(--text);background:color-mix(in
 #contact-preference-row label{display:block;font-weight:600;margin:6px 0}#contact-preference-row select,#admin-messenger-value{width:100%;min-height:44px;font:inherit}#contact-preference-row small{display:block;color:var(--hint)}
 
 #compose-hint:empty{display:none}#compose-hint{margin:4px 0 8px}#settings label{overflow-wrap:anywhere}
+
+#policy-box label{display:block;margin:10px 0 4px}#policy-box input,#policy-box select{display:block;width:100%;min-width:0;min-height:44px;font:inherit;background:var(--control-bg);color:var(--text);border:1px solid var(--control-line);border-radius:8px;padding:8px;margin:0 0 8px}#policy-form-hint{overflow-wrap:anywhere}#contact-edit-block{margin:8px 0}
