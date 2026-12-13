@@ -96,3 +96,5 @@ button.danger{border:1px solid #a34a45;color:var(--text);background:color-mix(in
 #help-change:empty{display:none}#wa-compose{min-height:48px;margin-bottom:6px}
 
 #contact-preference-row label{display:block;font-weight:600;margin:6px 0}#contact-preference-row select,#admin-messenger-value{width:100%;min-height:44px;font:inherit}#contact-preference-row small{display:block;color:var(--hint)}
+
+#compose-hint:empty{display:none}#compose-hint{margin:4px 0 8px}#settings label{overflow-wrap:anywhere}
