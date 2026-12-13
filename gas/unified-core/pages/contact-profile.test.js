@@ -22,6 +22,7 @@ async function run(src){
  const prepared={id:card.id,rev:card.rev,channel:'wa',message:msg,prefill:true,target:wa,at:1000};
  ck(api.readyCompose(state,prepared,msg,2000)&&!api.readyCompose(state,prepared,msg,11001)&&!api.readyCompose(state,prepared,msg+'!',2000),'temporary prepared target validity');
  ck(!api.readyCompose({...state,snapshot:{...snap,card:{...card,rev:2}}},prepared,msg,2000),'stale card blocked');
+ const explicit={...prepared,channel:'tg',target:tg,explicit:true};ck(api.readyCompose(state,explicit,msg,2000)&&!api.readyCompose(state,{...explicit,explicit:false},msg,2000),'explicit tile independent of primary preference');
  ck(api.contactDestination(state,'tg').url==='https://t.me/example_test','TG username');
  ck(api.contactDestination(state,'max').url===profile.max,'MAX profile');
  ck(api.contactDestination(state,'call').url==='tel:'+profile.phone,'main phone');
