@@ -3370,7 +3370,7 @@ function sessionAuth_(req,now,cfg,sign){
 }
 
 // Shared-core API. Disabled by default. No doGet or public HTML RPC.
-const WEB_PROTOCOL_='crm-demo-v1',CRM_RELEASE_='1.2.0-r7',CRM_BUILD_='1.2.0-r7.5.1';
+const WEB_PROTOCOL_='crm-demo-v1',CRM_RELEASE_='1.2.0-r7',CRM_BUILD_='1.2.0-r7.5.4';
 function webParse_(raw){
  if(typeof raw!=='string'||raw.length>14000)return null;
  let v;try{v=JSON.parse(raw);}catch(_){return null;}
@@ -3822,7 +3822,7 @@ function webPlan_(loaded,a,request,now,staff,admins,digest,analyticsEnabled=fals
 }
 function workTransportGate_(cfg,req,p){
  if(cfg.mode!=='PILOT')return null;
- if(req.clientBuild!=='r7.5.1')return 'VERSION';
+ if(req.clientBuild!=='r7.5.4')return 'VERSION';
  if(p.getProperty('CRM_WORK_MAINTENANCE')==='yes'&&!['home','catalog','open','history','report','report_export','evidence_search','evidence_view'].includes(req.command.action))return 'DISABLED';
  return null;
 }

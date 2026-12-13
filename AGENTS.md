@@ -2,6 +2,10 @@
 
 `CLAUDE.md` imports this file. **ADR-24** delegates autonomous routine GitHub merges; owner-approved **ADR-25** governs risk-based QA via `docs/QA_POLICY.md` (single authoritative decision table). Do not ask the owner for ordinary GitHub, task, review or integration actions.
 
+## Sprint-based delivery (owner-approved)
+
+Follow `docs/CRM_SPRINT_POLICY.md`: roadmap → prioritized backlog → bounded sprint with a measurable goal → implementation → documented acceptance and commits/PR → next sprint. Keep nonblocking technical debt separately in the repository (CRM Issue #114). Preserve all existing security, QA and external-authority gates. Do not confuse the Python/YCLIENTS track with the GAS CRM track.
+
 ## 1. Context and communication
 
 1. Read this file, locate the next eligible task in `PLAN.md`, and read only the task's **Читать / Read** references and files being changed. Read `CONTEXT.md` or `docs/DECISIONS.md` more broadly when necessary to resolve a referenced contract.

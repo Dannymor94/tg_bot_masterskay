@@ -45,7 +45,7 @@ async function main(){
       const q=api.parse(JSON.stringify(input));
       const result=q?api.web({state},actor,q,now,staff,admins,'b'.repeat(64),true,true):{ok:false,code:'REQUEST'};
       delete result.row;
-      return route.fulfill({status:200,contentType:'application/json',headers:{'Access-Control-Allow-Origin':'*'},body:JSON.stringify({protocol,release:'1.2.0-r7',build:'1.2.0-r7.5.1',requestId:input.requestId,...result})});
+      return route.fulfill({status:200,contentType:'application/json',headers:{'Access-Control-Allow-Origin':'*'},body:JSON.stringify({protocol,release:'1.2.0-r7',build:'1.2.0-r7.5.4',requestId:input.requestId,...result})});
     }
     return route.abort();
    });
@@ -139,7 +139,7 @@ async function main(){
       if(r.row){const payload=JSON.parse(r.row[6]);working.seen.add(r.row[0]);working.webReceipts[r.row[0]]=payload.receipt;state=working;journal.push(r.row);}
       delete r.row;
       if(drop&&['outcome','sent'].includes(input.action)){drop=false;return route.abort();}
-      return route.fulfill({status:200,contentType:'application/json',headers:{'Access-Control-Allow-Origin':'*'},body:JSON.stringify({protocol,release:'1.2.0-r7',build:'1.2.0-r7.5.1',session:token,sessionExpires:1796846400,requestId:input.requestId,...r})});
+      return route.fulfill({status:200,contentType:'application/json',headers:{'Access-Control-Allow-Origin':'*'},body:JSON.stringify({protocol,release:'1.2.0-r7',build:'1.2.0-r7.5.4',session:token,sessionExpires:1796846400,requestId:input.requestId,...r})});
     }
     return route.abort();
    });
@@ -148,7 +148,7 @@ async function main(){
    const first=await page.locator('#name').textContent(),before=journal.length;
    ck(await page.locator('#copy-script').count()===1&&await page.locator('#help-copy').count()===0,'one message copy action');
    ck(await page.locator('#sent').count()===0&&!(await page.locator('#mode-footer').textContent()).includes('Демонстрационная'),'single outcome action and correct pilot mode');
-   await page.locator('#pick-tg').click();await page.waitForFunction(()=>window.opened.length===1);
+   if(!await page.locator('#pick-tg').isVisible())await page.locator('#card-channels summary').click();await page.locator('#pick-tg').click();await page.waitForFunction(()=>window.opened.length===1);
    ck((await page.evaluate(()=>window.opened)).length===1&&journal.length===before,'Telegram opening not a write');
    ck(await page.locator('#pick-tg').getAttribute('aria-pressed')==='true','channel selected');
    await page.locator('#outcome').click();
@@ -187,7 +187,7 @@ async function main(){
    await page.locator('#nav-home').click();await page.locator('#day-plan button').filter({hasText:first}).click();
    await page.locator('#card').waitFor({state:'visible'});
    ck(await page.locator('#name').textContent()===first,'reopen original card');
-   const last=journal.length;await page.locator('#pick-wa').click();await page.waitForFunction(()=>window.opened.at(-1)?.startsWith('https://wa.me/'));
+   const last=journal.length;if(!await page.locator('#pick-wa').isVisible())await page.locator('#card-channels summary').click();await page.locator('#pick-wa').click();await page.waitForFunction(()=>window.opened.at(-1)?.startsWith('https://wa.me/'));
    ck((await page.evaluate(()=>window.opened)).at(-1).startsWith('https://wa.me/')&&journal.length===last,'existing conversation opens without journal mutation');
    ck(!errors.length,'reopen no JS errors');
    await page.locator('#outcome').click();
@@ -221,7 +221,7 @@ async function main(){
    ck(calls.length===searchBefore+1&&calls.at(-1).action==='catalog'&&calls.at(-1).query==='Анна'&&journal.length===journalBefore,'debounced final query, one read and no mutation');
    await page.locator('#nav-home').click();await page.locator('#start').click();await page.locator('#card').waitFor({state:'visible'});
    await page.evaluate(()=>{window.flowClicks=[];document.addEventListener('click',e=>{const b=e.target.closest('button');if(b)window.flowClicks.push(b.id||b.textContent.trim());},true);});
-   await page.locator('#pick-tg').click();await page.waitForFunction(()=>window.opened.at(-1)?.startsWith('https://t.me/'));await page.locator('#outcome').click();
+   if(!await page.locator('#pick-tg').isVisible())await page.locator('#card-channels summary').click();await page.locator('#pick-tg').click();await page.waitForFunction(()=>window.opened.at(-1)?.startsWith('https://t.me/'));await page.locator('#outcome').click();
    await page.getByRole('button',{name:'Написал, жду ответа',exact:true}).click();
    await page.locator('#note').fill('Синтетическая заметка к отправке');await page.locator('#outcome-due-mode').selectOption('7');await page.locator('#outcome-next-goal').selectOption('feedback');
    const sendBefore=journal.length;drop=true;await page.locator('#save').click();await page.locator('#retry').waitFor({state:'visible'});
@@ -260,7 +260,7 @@ async function main(){
       const result=['evidence_search','evidence_view','evidence_verify','evidence_revoke'].includes(action)?api75.evidence(loaded,cfg,props,actor,q,at,false,digest):['staff_view','staff_availability','staff_transfer'].includes(action)?api75.staff(loaded,cfg,props,actor,q,false):api75.web(loaded,actor,q,at,cfg.staff,cfg.admins,digest,true,true,true);
       if(result.row)journal.push(result.row);for(const row of journal)if(!state.seen.has(row[0])){state.seen.add(row[0]);state.webReceipts[row[0]]=JSON.parse(row[6]).receipt;}
       delete result.row;
-      return route.fulfill({status:200,contentType:'application/json',headers:{'Access-Control-Allow-Origin':'*'},body:JSON.stringify({protocol,release:'1.2.0-r7',build:'1.2.0-r7.5.1',requestId:input.requestId,...result})});
+      return route.fulfill({status:200,contentType:'application/json',headers:{'Access-Control-Allow-Origin':'*'},body:JSON.stringify({protocol,release:'1.2.0-r7',build:'1.2.0-r7.5.4',requestId:input.requestId,...result})});
      }
      return route.abort();
     });
@@ -286,8 +286,8 @@ async function main(){
    ck(await e.locator('#name').textContent()==='Анна Тестовая','r75 eligible client priority');
    ck(await e.locator('#pick-tg').isDisabled()&&!await e.locator('#pick-wa').isDisabled(),'r75 scoped channel buttons');
    ck((await e.locator('#help-text').inputValue()).includes('Здравствуйте, Анна'),'r75 approved script');
-   const beforeCombined=journal.length;await e.locator('#help-text').fill('Синтетический уточнённый текст');await e.locator('#wa-compose').click();await e.waitForFunction(()=>window.opened.length===1);
-   ck(calls.some(x=>x.actor==='202'&&x.action==='evidence_use')&&await e.evaluate(()=>window.opened[0].startsWith('https://wa.me/')&&window.copied.at(-1)==='Синтетический уточнённый текст'),'comfort one-click copy and checked WA');
+   const beforeCombined=journal.length;await e.locator('#help-text').fill('Синтетический уточнённый текст');await e.locator('#wa-compose').click();await e.waitForFunction(()=>window.opened.length===1||document.getElementById('wa-compose').textContent.includes('Открыть готовый диалог'));if(await e.evaluate(()=>window.opened.length===0))await e.locator('#wa-compose').click();await e.waitForFunction(()=>window.opened.length===1);
+   ck(calls.some(x=>x.actor==='202'&&x.action==='evidence_use')&&await e.evaluate(()=>window.opened[0].startsWith('https://wa.me/')&&new URL(window.opened[0]).searchParams.get('text')==='Синтетический уточнённый текст'&&window.copied.length===0),'comfort one-click copy and checked WA');
    ck(journal.length===beforeCombined+1&&await e.locator('#help-text').inputValue()==='Синтетический уточнённый текст','grant once and same script draft preserved');
    const quickBefore=journal.length;await e.locator('#quick-sent').click();ck(await e.locator('#choices button').filter({hasText:'Написал, жду ответа'}).getAttribute('aria-pressed')==='true'&&journal.length===quickBefore,'comfort quick result preselected no write');await e.locator('#reset').click();await e.locator('#cancel').click();
    await p.locator('summary').filter({hasText:'Сотрудники и доступ'}).click();
@@ -295,7 +295,7 @@ async function main(){
    await p.getByRole('button',{name:'Временно приостановить',exact:true}).click();
    await p.getByRole('button',{name:'Возобновить работу',exact:true}).waitFor({state:'visible'});
    ck(state.staffAvailability['202'].paused&&!state.contacts['pilot-000001'].workGrant,'r75 pause clears grant');
-   await e.locator('#pick-wa').click();await e.waitForFunction(()=>document.getElementById('status').textContent.includes('Разрешение изменилось'));
+   if(!await e.locator('#pick-wa').isVisible())await e.locator('#card-channels summary').click();await e.locator('#pick-wa').click();await e.waitForFunction(()=>document.getElementById('status').textContent.includes('Разрешение изменилось'));
    ck(await e.evaluate(()=>window.opened.length)===1,'r75 stale card cannot open channel after pause');
    await e.reload();await e.waitForFunction(()=>document.getElementById('work-maintenance').textContent.includes('на паузе')&&!document.getElementById('work-maintenance').hidden);
    ck(await e.locator('#start').isDisabled(),'r75 paused employee read-only');
@@ -308,7 +308,7 @@ async function main(){
    // CONTACT: real DOM editing on the assigned card, duplicate rejection and save.
    await p.locator('#nav-clients').click();
    await p.locator('#client-list button').filter({hasText:'Анна Тестовая'}).click();
-   await p.locator('#contact-edit').waitFor({state:'visible'});
+   if(!await p.locator('#contact-edit').isVisible())await p.locator('#card-settings summary').first().click();await p.locator('#contact-edit').waitFor({state:'visible'});
    const quickRows=journal.filter(r=>r[4]==='contact_edit').length;
    await p.locator('#contact-quick-tg').click();await p.locator('#contact-quick-username').fill('Fixture_Quick');await p.locator('#contact-quick-save').click();await p.waitForFunction(()=>document.getElementById('status').textContent==='Карточка сохранена'&&document.getElementById('contact-quick-editor').hidden);
    ck(state.contacts['pilot-000001'].contactAddresses.tg==='@fixture_quick'&&state.contacts['pilot-000001'].permissionEvidence.evidence.channels.join()==='wa','quick TG keeps existing WA evidence');
@@ -330,7 +330,7 @@ async function main(){
    ck(journal.filter(r=>r[4]==='contact_edit').length===editsBefore+1,'profile one journal row');
    ck(state.contacts['pilot-000001'].contactAddresses.wa==='+12025550109'&&state.contacts['pilot-000001'].permissionEvidence.evidence===null,'profile address updates and revokes old evidence');
    ck(await p.locator('#pick-wa').isDisabled(),'new address not authorized by old evidence');
-   ck(await p.locator('#card-contact-actions').isVisible()&&await p.locator('#pick-tg').isVisible()&&await p.locator('#pick-max').isVisible()&&await p.locator('#pick-call').isVisible(),'unverified profile shows all channel buttons');
+   if(!await p.locator('#pick-tg').isVisible())await p.locator('#card-channels summary').click();ck(await p.locator('#card-contact-actions').isVisible()&&await p.locator('#pick-tg').isVisible()&&await p.locator('#pick-max').isVisible()&&await p.locator('#pick-call').isVisible(),'unverified profile shows all channel buttons');
    ck((await p.locator('#contact-mode').textContent()).includes('подтвердите основание'),'unverified profile explains disabled transitions');
    ck((await p.locator('#contact-profile-summary').textContent()).includes('@fixture_person'),'saved channels visible');
    await p.locator('#contact-edit').click();
@@ -342,10 +342,44 @@ async function main(){
    await p.locator('#client-list button').filter({hasText:'Анна Тестовая'}).waitFor({state:'visible'});
    ck(calls.filter(x=>x.actor==='101'&&x.action==='catalog').length===backReads+1&&journal.length===backRows,'profile back reloads invalidated catalog exactly once without mutation');
    await p.locator('#client-list button').filter({hasText:'Анна Тестовая'}).click();
-   await p.locator('#contact-edit').waitFor({state:'visible'});
+   if(!await p.locator('#contact-edit').isVisible())await p.locator('#card-settings summary').first().click();await p.locator('#contact-edit').waitFor({state:'visible'});
    ck((await p.locator('#contact-profile-summary').textContent()).includes('@fixture_person'),'reopened card has saved profile');
    ck(!errors.length,'r75 browser JS errors: '+errors.join(';'));
    await employee.ctx.close();await admin.ctx.close();
+   // Isolate a fresh synthetic first-contact workflow, independent of evidence/transfer fixtures above.
+   Object.assign(state,api75.init({...settings,mode:'PILOT'},seed,scripts));journal.length=0;calls.length=0;
+   const fresh=await connect('202'),u=fresh.page;
+   await u.locator('#start').click();await u.locator('#card').waitFor({state:'visible'});
+   ck(await u.locator('#pick-wa').isDisabled(),'UAT unverified card cannot open messenger');
+   ck(!await u.locator('#contact-edit').isVisible()&&!await u.locator('#policy-purpose').isVisible()&&!await u.locator('#pick-wa').isVisible(),'UAT compact default card');
+   await u.locator('#prep-basis').click();
+   await u.locator('#policy-basis').selectOption('request');
+   ck(await u.locator('#policy-save').isDisabled()&&(await u.locator('#policy-form-hint').textContent()).includes('цель'),'UAT incomplete grant explained');
+   ck(await u.locator('#contact-edit').isDisabled()&&await u.locator('#contact-cancel-policy').isVisible(),'UAT edit conflict explained');
+   await u.locator('#contact-cancel-policy').click();
+   ck(!await u.locator('#contact-edit').isDisabled(),'UAT cancel restores editing');
+   await u.locator('#contact-edit').click();await u.locator('#contact-cancel').click();
+   await u.locator('#prep-basis').click();await u.locator('#policy-basis').selectOption('request');
+   await u.locator('#policy-purpose').fill('Ответ на запрос клиента');
+   await u.locator('#policy-evidence').fill('Синтетический запрос 123');
+   const grants=journal.length;
+   await u.locator('#policy-save').click();await u.waitForFunction(()=>document.getElementById('status').textContent.includes('Основание подтверждено'));
+   ck(!await u.locator('#contact-edit').isVisible()&&await u.locator('#wa-compose').isVisible(),'UAT grant returns to compact work screen');
+   ck(journal.length===grants+1&&!await u.locator('#pick-wa').isDisabled()&&await u.locator('#pick-tg').isDisabled(),'UAT one genuine fixture grant and scoped channel');
+   ck((await u.locator('#help-text').inputValue()).trim().length>0,'UAT text available after grant');
+   await u.locator('#wa-compose').click();await u.waitForFunction(()=>window.opened.length===1||document.getElementById('wa-compose').textContent.includes('Открыть готовый диалог'));
+   if(await u.evaluate(()=>window.opened.length===0))await u.locator('#wa-compose').click();
+   await u.waitForFunction(()=>window.opened.length===1);
+   ck(await u.evaluate(()=>new URL(window.opened[0]).searchParams.get('text')===document.getElementById('help-text').value),'UAT exact prefilled message no send');
+   await fresh.ctx.close();
+   const freshAdmin=await connect('101'),v=freshAdmin.page;
+   await v.locator('#nav-admin').click();await v.locator('#admin-import-jump').click();
+   const importBefore=journal.length;await v.locator('#admin-import').setInputFiles({name:'first.txt',mimeType:'text/plain',buffer:Buffer.from('Привет, {name}!\n---\nДобрый день, {name}!')});
+   await v.waitForFunction(()=>document.getElementById('admin-value').value.includes('Добрый день'));
+   ck(journal.length===importBefore&&!await v.locator('#admin-save').isDisabled(),'UAT import creates draft only');
+   await v.locator('#admin-save').click();await v.waitForFunction(()=>document.getElementById('status').textContent.includes('Настройки сохранены'));
+   ck(journal.length===importBefore+1,'UAT template import persists exactly once');
+   ck(!errors.length,'UAT browser errors: '+errors.join(';'));await freshAdmin.ctx.close();
   }
   console.log(JSON.stringify({browser:'Chromium',passed:n}));
  }finally{if(browser)await browser.close();await new Promise(resolve=>server.close(resolve));}

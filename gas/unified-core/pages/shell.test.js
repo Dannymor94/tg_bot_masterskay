@@ -69,7 +69,7 @@ async function run(src,html){
  nodes['help-text'].value='Адаптированный ответ';nodes['help-text'].input();await nodes['copy-script'].click();ck(copied==='Адаптированный ответ'&&calls===helperCalls+1&&!c.read().dirty&&effects===1,'copy no request or credit');ck(nodes['copy-script'].textContent.includes('Скопировано')&&nodes['copy-script'].dataset.copied==='yes','helper button acknowledgement');
  c.navigate('home');c.navigate('card');ck(nodes['help-text'].value==='Адаптированный ответ','local text retained for same card');
  await c.act('open',outside);ck(nodes['help-text'].value==='Test','different client resets local text');
- c.navigate('home');nodes['nav-admin'].click();nodes['admin-field'].value='help_first';nodes['admin-field'].change();
+ c.navigate('home');nodes['nav-admin'].click();nodes['admin-import-jump'].click();ck(nodes['admin-field'].value==='help_first','direct import entry');
  ck(!nodes['admin-import-box'].hidden&&nodes['admin-value'].value==='Первый'&&nodes['admin-value'].maxLength===1250,'library editor');
  const imports=calls;nodes['admin-import'].files=[{name:'variants.txt',size:40,text:async()=>'\uFEFFПривет\r\n\r\nКак дела?\r\n---\r\nДобрый день'}];await nodes['admin-import'].change();
  ck(c.read().adminDraft.value==='Привет\n\nКак дела?\n---\nДобрый день'&&!nodes['admin-save'].disabled&&calls===imports,'TXT loaded as draft, no write');

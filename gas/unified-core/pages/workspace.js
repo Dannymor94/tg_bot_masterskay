@@ -2,10 +2,24 @@
 (function(root,factory){const api=factory();if(typeof module==='object'&&module.exports)module.exports=api;else api.mount(root);})(typeof window==='object'?window:this,function(){
 'use strict';
 const API='https://script.google.com/macros/s/AKfycbxsNrbLKPw8nfgli-ZpqDexGPO7sc3eEZqkqf-ieq5wdS_A51jFZNndH7cvgCt0iekY0A/exec';
-const protocol='crm-demo-v1',release='1.2.0-r7',uiRelease='r7.5.1';
+const protocol='crm-demo-v1',release='1.2.0-r7',uiRelease='r7.5.4';
 const channels={wa:'WhatsApp',tg:'Telegram',max:'MAX',call:'Звонок',other:'Другой'};
 const sizes=['compact','normal','large','xlarge'];
 const themes=['system','light','dark'];
+const AUTO_PREFS_KEY='masterskaya-auto-v1',AUTO_DEFAULTS=Object.freeze({prefill:true,primary:true,fastConfirm:false,showNext:true,fastOpen:true});
+function autoPreferences(raw){return Object.fromEntries(Object.entries(AUTO_DEFAULTS).map(([k,v])=>[k,typeof raw?.[k]==='boolean'?raw[k]:v]));}
+function readAutoPreferences(storage){try{return autoPreferences(JSON.parse(storage.getItem(AUTO_PREFS_KEY)||'null'));}catch(_){return autoPreferences(null);}}
+function composeTarget(s,k,message,prefill=true){
+ const target=contactDestination(s,k);if(!target)return null;
+ if(!prefill||!['wa','tg'].includes(k)||typeof message!=='string'||!message.trim())return {...target,prefilled:false};
+ try{const url=target.url+'?text='+encodeURIComponent(message);if(url.length<=1800)return {...target,url,prefilled:true};}catch(_){}
+ return {...target,prefilled:false};
+}
+function readyCompose(s,p,message,now=Date.now()){
+ if(!p||now<p.at||now-p.at>10000||s.snapshot?.card?.id!==p.id||s.snapshot.card.rev!==p.rev||s.channel&&s.channel!==p.previousChannel&&s.channel!==p.channel||message!==p.message||preferredMessenger(s.snapshot)!==p.channel)return false;
+ const target=composeTarget(s,p.channel,message,p.prefill);
+ return !!target&&target.url===p.target.url&&target.prefilled===p.target.prefilled;
+}
 function themePref(storage){try{const x=storage.getItem('masterskaya-theme-v1');return themes.includes(x)?x:'system';}catch(_){return 'system';}}
 function visibleClients(plan,query,filter){
  const words=String(query||'').trim().toLocaleLowerCase('ru').split(/\s+/).filter(Boolean);
@@ -92,6 +106,18 @@ function helpParse(v){
  const clean=v.replace(/^\uFEFF/,'').replace(/\r\n?/g,'\n').trim();if(!clean)return [];
  const rows=clean.split(/^\s*---\s*$/m).map(x=>x.trim());
  return rows.length<=3&&rows.every(x=>x.length>0&&x.length<=400)&&new Set(rows).size===rows.length?rows:null;
+}
+function grantDraftIssue(card,d){
+ if(!d||!['wa','tg','max','call'].includes(d.channel))return 'Выберите канал обращения.';
+ if(!profileTarget(card,d.channel))return 'Для этого канала сначала уточните контактные данные.';
+ if(!['request','consent'].includes(d.basis))return 'Выберите фактическое основание обращения.';
+ if(typeof d.purpose!=='string'||d.purpose.trim().length<8||d.purpose.trim().length>120)return 'Укажите цель обращения (8–120 символов).';
+ if(typeof d.evidence!=='string'||d.evidence.trim().length<8||d.evidence.trim().length>160)return 'Укажите реальную ссылку или идентификатор подтверждения (8–160 символов).';
+ return '';
+}
+function importTemplateText(win,file){
+ if(typeof file?.text==='function')return file.text();
+ return new Promise((resolve,reject)=>{if(typeof win.FileReader!=='function'){reject(Error('WebView не поддерживает чтение файла. Вставьте текст вручную.'));return;}const reader=new win.FileReader();reader.onload=()=>resolve(String(reader.result||''));reader.onerror=()=>reject(Error('Не удалось прочитать файл.'));reader.readAsText(file,'UTF-8');});
 }
 function helpChoice(h,key){const groups=h?.groups||[];return groups.find(g=>g.key===key)||groups.find(g=>g.key===h?.goal)||groups[0]||null;}
 
@@ -338,7 +364,7 @@ function createController(send,id,notify){
   }
   if(action==='evidence_revoke'&&view==='card'&&c?.canVerifyEvidence&&c.evidenceSummary&&!dirty())return execute({action,contactId:c.id,rev:c.rev});
   if(action==='grant_permission'&&view==='card'&&c?.canGrantPermission&&policyDraft&&policyDraft.id===c.id&&policyDraft.rev===c.rev){
-   const {channel,basis,purpose,evidence}=policyDraft;if(!['wa','tg','max','call'].includes(channel)||!['request','consent'].includes(basis)||purpose.trim().length<8||purpose.trim().length>120||evidence.trim().length<8||evidence.trim().length>160)return null;
+   const {channel,basis,purpose,evidence}=policyDraft;if(grantDraftIssue(c,policyDraft))return null;
    return execute({action,contactId:c.id,rev:c.rev,channel,basis,purpose:purpose.trim(),evidence:evidence.trim()});
   }
   if(action==='revoke_permission'&&view==='card'&&c?.canRevokePermission&&!dirty())return execute({action,contactId:c.id,rev:c.rev});
@@ -398,14 +424,15 @@ function createController(send,id,notify){
 function mount(win){
  const doc=win.document,get=x=>doc.getElementById(x),tg=win.Telegram?.WebApp,initData=tg?.initData||'';
  let session='',sessionExpires=0;
- const status=get('status'),toast=get('action-toast'),buttons=[],tagButtons=[];let toastTimer=null,lastSynced=0,helpKey='',helpGroup='',helpIndex=0,helpText='',helpEdited=false,helpCardId='',launchBusy=false;
+ const status=get('status'),toast=get('action-toast'),buttons=[],tagButtons=[];let toastTimer=null,lastSynced=0,helpKey='',helpGroup='',helpIndex=0,helpText='',helpEdited=false,helpCardId='',launchBusy=false,preparedCompose=null;
  let theme='system',query='',filter='all',lastView=null,lastCardId=null,dayLimit=10,dayKey='',scrollPositions={home:0,clients:0};try{theme=themePref(win.localStorage);}catch(_){}
  function showTheme(){doc.documentElement.dataset.theme=theme;get('theme').value=theme;}
  showTheme();get('theme').addEventListener('change',()=>{const v=get('theme').value;if(!themes.includes(v))return;theme=v;try{win.localStorage.setItem('masterskaya-theme-v1',theme);}catch(_){}showTheme();});
  let size='normal';try{size=fontSize(win.localStorage);}catch(_){}
  function showFont(){doc.documentElement.dataset.font=size;const names={compact:'Компактный',normal:'Обычный',large:'Крупный',xlarge:'Очень крупный'};get('font').textContent='Аа · '+names[size];get('font').setAttribute('aria-label','Размер текста: '+names[size]+'. Нажмите для изменения');}
  showFont();get('font').addEventListener('click',()=>{size=nextFont(size);try{win.localStorage.setItem('masterskaya-font-v1',size);}catch(_){}showFont();});
- let c,delight=null,appearanceInAdmin=false;
+ let c,delight=null,appearanceInAdmin=false,autoPrefs=readAutoPreferences(win.localStorage);
+ for(const k of Object.keys(AUTO_DEFAULTS)){const el=get('auto-'+k);el.checked=autoPrefs[k];el.addEventListener('change',()=>{autoPrefs=autoPreferences({...autoPrefs,[k]:!!el.checked});preparedCompose=null;try{win.localStorage.setItem(AUTO_PREFS_KEY,JSON.stringify(autoPrefs));}catch(_){}if(c)render(c.read());});}
  try{delight=win.CRMDelight.mount(doc,tg,win.localStorage,win.matchMedia?.('(prefers-reduced-motion: reduce)'));}catch(_){}
  const effect=fn=>{try{if(delight)fn(delight);}catch(_){}};
  function notice(text,kind='',pop=false){status.textContent=text;status.className=kind;if(toastTimer)clearTimeout(toastTimer);toast.hidden=true;if(pop){toast.textContent=(kind==='good'?'✓ ':kind==='bad'?'! ':'')+text;toast.className='action-toast '+kind;toast.hidden=false;if(kind!=='busy')toastTimer=setTimeout(()=>{toast.hidden=true;},kind==='bad'?6500:3000);}}
@@ -424,11 +451,13 @@ function mount(win){
   const switched=lastView!==s.view;if(switched){if(lastView==='clients')cancelCatalogTimer();if(lastView==='home'||lastView==='clients')scrollPositions[lastView]=win.scrollY||0;lastView=s.view;}
   const snap=s.snapshot,card=snap?.card,disabled=s.busy||!!s.pending||s.stale;
   const changedClient=s.view==='card'&&lastCardId!==card?.id;if(s.view==='card')lastCardId=card?.id||null;
+  if(changedClient||switched&&s.view==='card'){get('card-settings').open=!!(s.policyDraft||s.contactDraft||s.workNote);get('card-channels').open=snap?.mode!=='PILOT';get('policy-box').open=!!s.policyDraft&&!card?.canVerifyEvidence;get('evidence-box').open=!!s.policyDraft&&!!card?.canVerifyEvidence;get('standalone-note').open=!!s.workNote;}
+  get('card-settings').hidden=!card;get('card-channels').hidden=false;
   // Reparent the existing local controls; keep listeners and preferences intact.
   const adminAppearance=!!snap;
   if(appearanceInAdmin!==adminAppearance){const panel=get('settings');get(adminAppearance?'appearance-admin':'appearance-fallback').append(panel);panel.open=adminAppearance;appearanceInAdmin=adminAppearance;}
   get('appearance-fallback').hidden=adminAppearance;
-  get('release-label').textContent='V1.2 · '+uiRelease+' · '+(snap?.mode==='PILOT'?'ПИЛОТ':snap?.mode==='DEMO'?'ДЕМО':'Подключение');get('exclude-box').hidden=!card?.canExclude;for(const k of ['optout','invalid'])get('exclude-'+k).disabled=disabled||s.dirty||!card?.canExclude;get('contact-mode').textContent=contactModeText(snap);get('card-contact-actions').hidden=!contactPanelVisible(snap);get('policy-box').hidden=(!card?.canGrantPermission&&!card?.canRevokePermission)||!!card?.canVerifyEvidence;renderEvidence(s,disabled);get('policy-active').textContent=card?.allowedChannel?'Подтверждённый канал на сегодня: '+channels[card.allowedChannel]+' · '+card.permissionPurpose:'';get('policy-archive').hidden=!card?.canArchiveTest;get('policy-archive').disabled=disabled||s.dirty;get('policy-revoke').hidden=!card?.canRevokePermission;get('policy-revoke').disabled=disabled||s.dirty;for(const k of ['channel','basis','purpose','evidence']){const el=get('policy-'+k),v=s.policyDraft?.[k]||'';if(el.value!==v)el.value=v;el.disabled=disabled||s.dirty&&!s.policyDraft||!card?.canGrantPermission;}get('policy-save').disabled=disabled||!s.policyDraft||!card?.canGrantPermission;get('policy-cancel').disabled=disabled;get('internal-work-hint').hidden=!card?.communicationUnverified||!!card?.allowedChannel||!!card?.canUseEvidence;get('copy-phone').hidden=!!card?.communicationUnverified||!!snap?.workMaintenance||!!snap?.staffPaused;get('standalone-note').hidden=!card?.canNote;get('standalone-note-save').disabled=disabled||!s.workNote?.text.trim();get('standalone-note-cancel').disabled=disabled;get('standalone-note-text').readOnly=disabled||s.dirty&&!s.workNote;if(get('standalone-note-text').value!==(s.workNote?.text||''))get('standalone-note-text').value=s.workNote?.text||'';get('journal-warning').hidden=!snap?.journal?.warning;get('journal-warning').textContent=snap?.journal?.warning?'Журнал: '+snap.journal.used+' из '+snap.journal.limit+'. '+(snap.journal.full?'Запись остановлена.':'Нужна проверка вместимости.')+' Обратитесь к администратору.':'';
+  get('release-label').textContent='V1.2 · '+uiRelease+' · '+(snap?.mode==='PILOT'?'ПИЛОТ':snap?.mode==='DEMO'?'ДЕМО':'Подключение');get('exclude-box').hidden=!card?.canExclude;for(const k of ['optout','invalid'])get('exclude-'+k).disabled=disabled||s.dirty||!card?.canExclude;get('contact-mode').textContent=contactModeText(snap);get('card-contact-actions').hidden=!contactPanelVisible(snap);get('policy-box').hidden=(!card?.canGrantPermission&&!card?.canRevokePermission)||!!card?.canVerifyEvidence;renderEvidence(s,disabled);get('policy-active').textContent=card?.allowedChannel?'Подтверждённый канал на сегодня: '+channels[card.allowedChannel]+' · '+card.permissionPurpose:'';get('policy-archive').hidden=!card?.canArchiveTest;get('policy-archive').disabled=disabled||s.dirty;get('policy-revoke').hidden=!card?.canRevokePermission;get('policy-revoke').disabled=disabled||s.dirty;for(const k of ['channel','basis','purpose','evidence']){const el=get('policy-'+k),v=s.policyDraft?.[k]||'';if(el.value!==v)el.value=v;el.disabled=disabled||s.dirty&&!s.policyDraft||!card?.canGrantPermission;}const grantIssue=grantDraftIssue(card,s.policyDraft);get('policy-form-hint').textContent=card?.canGrantPermission?grantIssue||'Данные заполнены. Подтвердите только действительное основание.':'';get('policy-save').disabled=disabled||!card?.canGrantPermission||!!grantIssue;get('policy-cancel').disabled=disabled;get('internal-work-hint').hidden=true;get('copy-phone').hidden=!!card?.communicationUnverified||!!snap?.workMaintenance||!!snap?.staffPaused;get('standalone-note').hidden=!card?.canNote;get('standalone-note-save').disabled=disabled||!s.workNote?.text.trim();get('standalone-note-cancel').disabled=disabled;get('standalone-note-text').readOnly=disabled||s.dirty&&!s.workNote;if(get('standalone-note-text').value!==(s.workNote?.text||''))get('standalone-note-text').value=s.workNote?.text||'';get('journal-warning').hidden=!snap?.journal?.warning;get('journal-warning').textContent=snap?.journal?.warning?'Журнал: '+snap.journal.used+' из '+snap.journal.limit+'. '+(snap.journal.full?'Запись остановлена.':'Нужна проверка вместимости.')+' Обратитесь к администратору.':'';
   get('mode-footer').textContent=snap?.mode==='PILOT'?'Пилотная CRM · общение вручную.':snap?.mode==='DEMO'?'Демонстрационная CRM. Не вводите реальные сведения.':'Подключение CRM.';
   get('report-mode').textContent='Учитываются уникальные клиенты за день.'+(snap?.mode==='DEMO'?' Данные демонстрационные.':'');
   renderSessionStatus();
@@ -462,10 +491,11 @@ function mount(win){
   renderPeriodReport(s);renderAdmin(s);renderHelp(s);
   renderPrimaryMessenger(s);
   const quick=!disabled&&!s.dirty&&!!card?.canRecord&&!!s.channel&&!snap?.workMaintenance&&!snap?.staffPaused;
+  get('quick-sent').textContent=autoPrefs.fastConfirm&&snap?.mode==='PILOT'?(autoPrefs.showNext?'Подтверждаю отправку · следующий':'Подтверждаю отправку · в план'):'Написал, жду ответа';
   get('quick-sent').hidden=s.channel==='call'||!canRecordSent(card);get('quick-talked').hidden=s.channel!=='call';get('quick-missed').hidden=s.channel!=='call';get('quick-reply').hidden=s.channel==='call'||card?.phase==='first'||snap?.capabilities?.structuredOutcomes!==1;
   get('quick-outcomes').hidden=!quick||['quick-sent','quick-talked','quick-missed','quick-reply'].every(k=>get(k).hidden);
   const prep=card?.workLane==='preparation'&&!snap?.workMaintenance&&!snap?.staffPaused&&!card?.testArchived&&!['closed','invalid','optout'].includes(card?.status);
-  get('prep-actions').hidden=!prep;get('prep-basis').textContent='Проверить основание '+channels[preferredMessenger(snap)];get('prep-basis').hidden=!card?.canGrantPermission&&!card?.canVerifyEvidence;get('prep-basis').disabled=disabled||s.dirty;get('prep-skip').hidden=!card?.canRecord||card?.status==='waiting';get('prep-skip').disabled=disabled||s.dirty;get('prep-info').textContent=prep?(card?.canGrantPermission||card?.canVerifyEvidence?'Проверьте реальное основание обращения. Можно уточнить данные или отложить без отметки общения.':card?.status==='queued'?'Возьмите карточку в работу, чтобы уточнить данные.':'Уточните данные; для исходящего обращения требуется подтверждённое основание.'):'';
+  get('prep-actions').hidden=!prep;get('prep-basis').textContent='Проверить основание '+channels[preferredMessenger(snap)];get('prep-basis').hidden=!card?.canGrantPermission&&!card?.canVerifyEvidence;get('prep-basis').disabled=disabled||s.dirty;get('prep-skip').hidden=!card?.canRecord||card?.status==='waiting';get('prep-skip').disabled=disabled||s.dirty;get('prep-info').textContent=prep?(card?.canGrantPermission||card?.canVerifyEvidence?'Для первого обращения нужно действительное основание.':card?.status==='queued'?'Возьмите карточку в работу.':'Нет подтверждённого основания.'):'';
   get('schedule-open').hidden=!card?.canSchedule||snap?.capabilities?.scheduling!==1;get('schedule-open').disabled=disabled||s.dirty;get('schedule-open').textContent=card?.nextDueDay?'Изменить срок / цель':card?.communicationUnverified?'Назначить задачу':'Назначить следующее общение';
   if(card){
    get('card-next').textContent=card.nextDueDay?[card.nextGoal||'Следующее общение',card.nextDueDay.split('-').reverse().join('.')].join(' · '):'';get('card-note').textContent=card.lastNote||'';get('card-visit').textContent=visitLabel(card);get('card-context').hidden=!card.nextDueDay&&!card.lastNote&&!visitLabel(card);get('script-version').textContent=card.scriptVersion?'Версия '+card.scriptVersion:'';
@@ -495,10 +525,14 @@ function mount(win){
  }
  function renderPrimaryMessenger(s){
   const snap=s.snapshot,card=snap?.card,k=preferredMessenger(snap),available=channelAvailable(snap,k),numberOnly=k==='max'&&/^\+[1-9]\d{7,14}$/.test(profileTarget(card,k)),label=channels[k];
-  get('preferred-messenger-label').textContent=card?'Основной: '+label+(available?'':' · переход пока недоступен'):'';
-  get('wa-compose').hidden=snap?.mode!=='PILOT'||!card||!available||(!numberOnly&&!helpText.trim());
+  get('preferred-messenger-label').textContent=card?'Основной: '+label:'';
+
+  const ready=readyCompose(s,preparedCompose,helpText);
+  if(!ready&&!s.busy)preparedCompose=null;
+  get('wa-compose').hidden=!autoPrefs.primary||snap?.mode!=='PILOT'||!card||!available;
   get('wa-compose').disabled=s.busy||!!s.pending||s.stale||s.dirty||launchBusy;
-  get('wa-compose').textContent=numberOnly?'Скопировать номер для поиска в MAX':'Скопировать текст и открыть '+label;
+  get('wa-compose').textContent=numberOnly?'Скопировать номер для поиска в MAX':ready?'Открыть готовый диалог · '+label:!helpText.trim()?'Открыть '+label:autoPrefs.prefill&&['wa','tg'].includes(k)?'Открыть диалог с готовым текстом · '+label:'Скопировать текст и открыть '+label;
+  get('compose-hint').textContent=get('wa-compose').hidden?'':ready?'Разрешение проверено. Если диалог не открылся, нажмите ещё раз.':autoPrefs.prefill&&['wa','tg'].includes(k)?'Сообщение подставляется, отправляете Вы. Для длинного текста — копирование.':'';
  }
  function syncClosing(s){try{if(s.pending||s.dirty||helpEdited)tg?.enableClosingConfirmation?.();else tg?.disableClosingConfirmation?.();}catch(_){}}
  function renderHelp(s){
@@ -548,7 +582,7 @@ function mount(win){
   if(d){field.value=d.field;value.value=d.value;}
   else{if(!Object.prototype.hasOwnProperty.call(adminFields,field.value))field.value='goal';value.value=adminValue(a,field.value);}
   const messenger=field.value==='defaultMessenger';get('admin-messenger-value').hidden=!messenger;get('admin-messenger-value').value=messenger?value.value:'wa';get('admin-messenger-value').disabled=blocked;value.hidden=messenger;
-  const library=helpField(field.value);get('admin-import-box').hidden=!library;get('admin-import').disabled=blocked||!library;value.maxLength=library?1250:256;value.rows=library?8:3;
+  const library=helpField(field.value);get('admin-import-box').hidden=!library;get('admin-import-jump').disabled=blocked||s.dirty;get('admin-import-jump').hidden=library;get('admin-import').disabled=blocked||!library;value.maxLength=library?1250:256;value.rows=library?8:3;
   field.disabled=blocked||!!d;value.disabled=blocked;get('admin-save').disabled=blocked||!adminCommand(a,d);get('admin-cancel').disabled=blocked||!d;
   get('admin-hint').textContent=messenger?'Общий канал команды. Индивидуальное предпочтение клиента имеет приоритет; разрешение проверяется отдельно.':library?(helpParse(value.value)===null?'До трёх разных текстов, каждый до 400 символов. Разделитель — отдельная строка ---.':'Подсказки доступны всей команде, в том числе по уже назначенным клиентам. Пустое поле удаляет варианты этой цели.'):field.value==='campaign_start'?'Новая кампания получит отдельный ID; уже назначенные клиенты сохранят старую версию.':field.value==='campaign_rename'?'История кампании сохранится.':'Изменения применяются к новым назначениям; текущий дневной план не пересчитывается.';
   const host=get('admin-staff');host.replaceChildren();
@@ -627,7 +661,7 @@ function mount(win){
  function renderContactProfile(s,disabled){
   const card=s.snapshot?.card,d=s.contactDraft;
   const panel=get('contact-profile-panel');panel.hidden=!card?.contactProfile;
-  get('contact-edit').hidden=!card?.canEditContact||!!d;get('contact-edit').disabled=disabled||s.dirty;
+  get('contact-edit-block').hidden=!s.policyDraft;get('contact-cancel-policy').hidden=!s.policyDraft;get('contact-cancel-policy').disabled=disabled;get('contact-edit').hidden=!card?.canEditContact||!!d;get('contact-edit').disabled=disabled||s.dirty;
   get('contact-edit-fields').hidden=!d||!!d.quick;
   const p=card?.contactProfile;
   get('contact-quick').hidden=!p||!card.canEditContact||!!d;get('contact-preference').value=p?.preferredMessenger||'';get('contact-preference').disabled=disabled||s.dirty||!card?.canEditContact;get('contact-preference-row').hidden=!p||!card?.canEditContact||!!d;
@@ -831,7 +865,7 @@ function mount(win){
  function loadReport(){return handle(c.act('report',readReportFields()));}
 
  async function handle(p){
-  if(!p)return;const operation=c.read().pending?.action;notice((actionLabels[operation]||'Выполняем')+'…','busy',true);const r=await p;if(!r){notice('');return;}
+  if(!p)return;const operation=c.read().pending?.action,priorId=c.read().snapshot?.card?.id;notice((actionLabels[operation]||'Выполняем')+'…','busy',true);const r=await p;if(!r){notice('');return;}
   if(r.ok){
    if(r.snapshot)lastSynced=Date.now();const receipt=r.receipt;
    if(r.reportExport){const x=r.reportExport;get('report-export-text').value=x.csv;get('report-export-text').hidden=false;try{const url=win.URL.createObjectURL(new win.Blob(['\uFEFF',x.csv],{type:'text/csv;charset=utf-8'}));const a=doc.createElement('a');a.href=url;a.download=x.filename;a.click();setTimeout(()=>win.URL.revokeObjectURL(url),1000);}catch(_){}notice('CSV подготовлен. Если файл не скачался, скопируйте текст.','good',true);return;}
@@ -844,6 +878,7 @@ function mount(win){
    if(receipt?.action==='admin_config'){notice('Настройки сохранены · версия '+r.snapshot.admin.version,'good',true);return;}
    if(receipt?.action==='contact_edit'){notice('Карточка сохранена','good',true);return;}
    if(receipt?.action==='note'){notice('Заметка сохранена','good',true);return;}
+   if(receipt?.action==='grant_permission'||receipt?.action==='evidence_use'||receipt?.action==='revoke_permission'){notice(receipt.action==='revoke_permission'?'Основание отозвано':'Основание подтверждено. Можно открыть разрешённый канал.','good',true);return;}
    if(receipt?.action==='extra'){notice('Дополнительные клиенты добавлены. Дневная цель не изменена.','good',true);return;}
    if(r.catalog?.reset){notice('Список обновился. Начните с первой десятки.','good',true);return;}
    if(receipt?.action==='schedule'&&r.savedSchedule){notice((r.replayed?'Сохранение ранее подтверждено':'Задача сохранена')+' · '+r.savedSchedule.dueDay+' · '+followGoals[r.savedSchedule.goal],'good',true);}
@@ -851,6 +886,7 @@ function mount(win){
     if(!r.replayed&&!['skip','optout','invalid'].includes(receipt.action)&&r.snapshot.progress.basis==='confirmed')effect(d=>d.confirmed({confirmed:true,eventId:receipt.id,before:receipt.before,after:receipt.after,quota:receipt.quota,outcomes:receipt.outcomes,undo:receipt.action==='undo'}));
     notice(r.replayed?'Сохранение ранее подтверждено':receipt.action==='optout'?'Клиент исключён из общения':receipt.action==='invalid'?'Неверный номер отмечен':receipt.action==='undo'?'Отметка отменена':receipt.action==='skip'?'Отложено до завтра':receipt.action==='sent'?'Отправка отмечена'+(receipt.channel?' · '+channels[receipt.channel]:''):'Итог общения сохранён'+(r.snapshot.card?(r.snapshot.card.id===r.previousCardId?' · текущая карточка':' · следующий клиент: '+r.snapshot.card.name):' · нет следующего клиента'),'good',true);
    }else notice(receipt?.action==='take'?'Клиент взят в работу':receipt?.action==='resume'?'Диалог открыт':receipt?.action==='plan'?'План сформирован':operation==='open'||operation==='next'?(r.snapshot.card?'Карточка открыта':'Нет доступных клиентов'):operation==='home'?'Данные обновлены':r.snapshot.card?'Готово':'Данные обновлены','good',!!receipt&&['take','resume','plan'].includes(receipt.action)||['open','next','home'].includes(operation));
+   if(!autoPrefs.showNext&&['sent','outcome'].includes(receipt?.action)&&priorId&&c.read().view==='card'&&c.read().snapshot?.card?.id!==priorId)c.navigate('home');
   }else{
    const reasons={DUPLICATE_CONTACT:'Этот номер или адрес уже есть у другого клиента. Проверьте данные.',CONFIG_STALE:'Справочник изменился. Черновик сохранён. Проверьте варианты и подтвердите снова.',VERSION:'Версии интерфейса и GAS различаются. Откройте CRM после согласованного обновления; перед повторной отметкой проверьте историю.',FORBIDDEN:'Недостаточно прав для этого действия.',AUTH:'Вход истёк или аккаунт не подключён к CRM. Если Вы новый сотрудник, обратитесь к администратору для подключения Вашего Telegram-аккаунта. Иначе откройте CRM заново и проверьте журнал перед повторной отметкой.',CAPACITY:'Журнал заполнен. Запись не выполнена; обратитесь к администратору.',BUSY:'Сервер занят. Повторите безопасно.',STALE:'Данные изменились. Обновите их; текущие изменения не сохранены.',CONFLICT:'Запрос конфликтует с предыдущим. Обновите карточку.',DISABLED:r.maintenance?'CRM на обслуживании. Запись остановлена. Обновите данные после завершения.':'API недоступен для этого действия.',REQUEST:'Запрос отклонён.',SERVER:'Сохранение не подтверждено. Повторите безопасно.',UNKNOWN:'Ответ потерян. Повторите безопасно.'};
    notice(reasons[r.code]||'Действие не подтверждено.','bad',true);
@@ -870,7 +906,19 @@ function mount(win){
  get('report-scope').value='mine';get('report-period').value='month';for(const k of ['report-campaign','report-channel','report-employee'])get(k).value='';
  c=createController(send,id,render);
  get('admin-field').value='goal';get('admin-field').addEventListener('change',()=>renderAdmin(c.read()));get('admin-value').addEventListener('input',()=>c.editAdmin(get('admin-field').value,get('admin-value').value));get('admin-messenger-value').addEventListener('change',()=>c.editAdmin('defaultMessenger',get('admin-messenger-value').value));get('admin-save').addEventListener('click',()=>handle(c.act('admin_config')));get('admin-cancel').addEventListener('click',()=>c.cancelAdmin());get('nav-admin').addEventListener('click',()=>c.navigate(c.read().snapshot?.capabilities?.adminSettings===1?'admin':'preferences'));
- get('admin-import').addEventListener('change',async()=>{const el=get('admin-import'),file=el.files?.[0],s=c.read(),field=get('admin-field').value,version=s.snapshot?.admin?.version,draft=s.adminDraft;if(!file)return;try{if(!helpField(field)||s.view!=='admin'||s.busy||s.pending||s.stale||!version||!file.name.toLowerCase().endsWith('.txt')||file.size>8192)throw Error('file');const v=await file.text(),rows=helpParse(v),now=c.read();if(!rows?.length||now.view!=='admin'||now.snapshot?.admin?.version!==version||now.adminDraft!==draft||get('admin-field').value!==field||now.busy||now.pending||now.stale)throw Error('changed');c.editAdmin(field,rows.join('\n---\n'));notice('Шаблоны загружены в черновик. Проверьте и сохраните.','good',true);}catch(_){notice('Не удалось загрузить TXT. Проверьте формат и ограничения; текущий черновик не изменён.','bad',true);}finally{el.value='';}});
+ get('admin-import-jump').addEventListener('click',()=>{const s=c.read();if(s.view!=='admin'||s.dirty||s.busy||s.pending||s.stale||s.snapshot?.workMaintenance)return;get('admin-field').value='help_first';renderAdmin(s);get('admin-import').focus();});
+ get('admin-import').addEventListener('change',async()=>{const el=get('admin-import'),file=el.files?.[0],s=c.read(),field=get('admin-field').value,version=s.snapshot?.admin?.version,draft=s.adminDraft;if(!file)return;try{
+  if(!helpField(field)||s.view!=='admin'||s.busy||s.pending||s.stale||!version||s.snapshot?.workMaintenance)throw Error('Выберите библиотеку текстов в настройках. Изменения сейчас недоступны.');
+  if(!file.name.toLowerCase().endsWith('.txt'))throw Error('Нужен файл .txt в UTF-8. Или вставьте текст в поле.');
+  if(file.size>8192)throw Error('Файл слишком большой. Разделите тексты по целям.');
+  const v=await importTemplateText(win,file),rows=helpParse(v),now=c.read();
+  if(!rows?.length)throw Error('До трёх неповторяющихся текстов, каждый до 400 символов. Разделитель — отдельная строка ---. Кодировка UTF-8.');
+  if(now.view!=='admin'||now.snapshot?.admin?.version!==version||now.adminDraft!==draft||get('admin-field').value!==field||now.busy||now.pending||now.stale||now.snapshot?.workMaintenance)throw Error('Настройки изменились. Выберите файл заново.');
+  const value=rows.join('\n---\n');c.editAdmin(field,value);
+  if(c.read().adminDraft?.field!==field||c.read().adminDraft?.value!==value)throw Error('Черновик не создан. Завершите другое изменение.');
+  notice(adminCommand(c.read().snapshot.admin,c.read().adminDraft)?'Тексты загружены. Нажмите «Сохранить настройки».':'Эти тексты уже сохранены.','good',true);
+ }catch(e){notice(e instanceof Error?e.message:'Не удалось загрузить TXT.','bad',true);}finally{el.value='';}});
+
  get('help-goal').addEventListener('change',()=>chooseHelp(true));get('help-variant').addEventListener('change',()=>chooseHelp(false));get('help-text').addEventListener('input',()=>{helpText=get('help-text').value;helpEdited=true;get('help-change').textContent='';get('copy-script').disabled=!helpText.trim();const s=c.read();renderPrimaryMessenger(s);syncClosing(s);});let helpCopyTimer;get('copy-script').addEventListener('click',async()=>{const s=c.read(),key=helpKey;if(s.view!=='card'||s.busy||s.pending||s.stale||!key||!helpText.trim())return;try{await win.navigator.clipboard.writeText(helpText);if(helpKey!==key)return;const b=get('copy-script');b.textContent='✓ Скопировано';b.dataset.copied='yes';if(helpCopyTimer)clearTimeout(helpCopyTimer);helpCopyTimer=setTimeout(()=>{b.textContent='Копировать текст';delete b.dataset.copied;},1800);notice('Текст скопирован','good',true);}catch(_){if(helpKey===key)notice('Копирование недоступно. Выделите текст вручную.','bad',true);}});
 
  for(const k of ['optout','invalid'])get('exclude-'+k).addEventListener('click',()=>{const s=c.read(),card=s.snapshot?.card;if(!card?.canExclude||s.dirty||s.busy||s.pending||s.stale)return;const msg=k==='optout'?'Исключить клиента из дальнейшего общения?':'Отметить номер как неверный и исключить из общения?';const done=ok=>{const current=c.read();if(ok&&current.view==='card'&&current.snapshot?.card?.id===card.id&&current.snapshot.card.rev===card.rev)handle(c.act(k));};if(typeof tg?.showConfirm==='function')tg.showConfirm(msg,done);else if(typeof win.confirm==='function')done(win.confirm(msg));});
@@ -883,24 +931,40 @@ function mount(win){
  get('admin-evidence-revoke').addEventListener('click',()=>{const p=c.read().evidenceAdmin?.selected;if(!p)return;const done=ok=>{const x=c.read().evidenceAdmin?.selected;if(ok&&x?.id===p.id&&x.rev===p.rev)handle(c.act('evidence_revoke'));};if(typeof tg?.showConfirm==='function')tg.showConfirm('Отозвать основание обращения?',done);else done(win.confirm('Отозвать основание обращения?'));});
  for(const k of ['basis','purpose','evidence','expiresDay','script'])get('evidence-'+k).addEventListener(k==='basis'?'change':'input',()=>c.editPolicy(k,get('evidence-'+k).value));
  for(const k of ['wa','tg','max','call']){get('evidence-check-'+k).addEventListener('change',()=>c.editPolicy('channels',['wa','tg','max','call'].filter(ch=>get('evidence-check-'+ch).checked)));}
- get('evidence-save').addEventListener('click',()=>handle(c.act('evidence_verify')));get('evidence-cancel').addEventListener('click',()=>c.cancelPolicy());get('evidence-revoke').addEventListener('click',()=>{const card=c.read().snapshot?.card;if(!card)return;const done=ok=>{const x=c.read();if(ok&&x.snapshot?.card?.id===card.id&&x.snapshot.card.rev===card.rev)handle(c.act('evidence_revoke'));};if(typeof tg?.showConfirm==='function')tg.showConfirm('Отозвать основание обращения?',done);else done(win.confirm('Отозвать основание обращения?'));});
- for(const k of ['channel','basis','purpose','evidence'])get('policy-'+k).addEventListener(['channel','basis'].includes(k)?'change':'input',()=>c.editPolicy(k,get('policy-'+k).value));get('policy-save').addEventListener('click',()=>handle(c.act('grant_permission')));get('policy-cancel').addEventListener('click',()=>c.cancelPolicy());get('policy-revoke').addEventListener('click',()=>handle(c.act('revoke_permission')));get('policy-archive').addEventListener('click',()=>{const s=c.read(),card=s.snapshot?.card;if(!card?.canArchiveTest||s.dirty||s.busy||s.pending||s.stale)return;const done=ok=>{const x=c.read();if(ok&&x.view==='card'&&x.snapshot?.card?.id===card.id&&x.snapshot.card.rev===card.rev)handle(c.act('archive_test','TEST_PROFILE'));};const msg='Это собственная тестовая карточка? Убрать из плана, не удаляя историю и не отмечая отказ?';if(typeof tg?.showConfirm==='function')tg.showConfirm(msg,done);else if(typeof win.confirm==='function')done(win.confirm(msg));});
- get('prep-basis').addEventListener('click',()=>{const s=c.read(),card=s.snapshot?.card;if(s.view!=='card'||s.dirty||s.busy||s.pending||s.stale||!card)return;const admin=card.canVerifyEvidence===true,el=get(admin?'evidence-box':'policy-box');if(el.hidden)return;el.open=true;const preferred=preferredMessenger(s.snapshot);if(admin){if(!card.evidenceSummary&&profileTarget(card,preferred))c.editPolicy('channels',[preferred]);get('evidence-basis').focus();}else{if(profileTarget(card,preferred))c.editPolicy('channel',preferred);get('policy-basis').focus();}});get('prep-skip').addEventListener('click',()=>handle(c.act('skip')));
- for(const [id,k] of [['quick-sent','sent_only'],['quick-talked','talked'],['quick-missed','call_missed'],['quick-reply','reply']])get(id).addEventListener('click',()=>{if(c.quickOutcome(k))effect(d=>d.selection());});
+ get('evidence-save').addEventListener('click',()=>handle(c.act('evidence_verify')));get('evidence-cancel').addEventListener('click',()=>{c.cancelPolicy();if(!c.read().policyDraft)get('evidence-box').open=false;});get('evidence-revoke').addEventListener('click',()=>{const card=c.read().snapshot?.card;if(!card)return;const done=ok=>{const x=c.read();if(ok&&x.snapshot?.card?.id===card.id&&x.snapshot.card.rev===card.rev)handle(c.act('evidence_revoke'));};if(typeof tg?.showConfirm==='function')tg.showConfirm('Отозвать основание обращения?',done);else done(win.confirm('Отозвать основание обращения?'));});
+ for(const k of ['channel','basis','purpose','evidence'])get('policy-'+k).addEventListener(['channel','basis'].includes(k)?'change':'input',()=>c.editPolicy(k,get('policy-'+k).value));get('policy-save').addEventListener('click',()=>{const s=c.read(),err=grantDraftIssue(s.snapshot?.card,s.policyDraft);if(err){notice(err,'bad',true);return;}const p=c.act('grant_permission');if(!p){notice('Сохранение недоступно. Проверьте состояние карточки.','bad',true);return;}handle(p).then(()=>{const x=c.read();if(!x.policyDraft&&!x.pending){get('policy-box').open=false;if(x.view==='card'&&channelAvailable(x.snapshot,preferredMessenger(x.snapshot)))get('card-settings').open=false;}});});const cancelBasis=()=>{c.cancelPolicy();if(!c.read().policyDraft){get('policy-box').open=false;get('evidence-box').open=false;notice('Ввод основания отменён.','good',true);}};get('policy-cancel').addEventListener('click',cancelBasis);get('contact-cancel-policy').addEventListener('click',cancelBasis);get('policy-revoke').addEventListener('click',()=>handle(c.act('revoke_permission')));get('policy-archive').addEventListener('click',()=>{const s=c.read(),card=s.snapshot?.card;if(!card?.canArchiveTest||s.dirty||s.busy||s.pending||s.stale)return;const done=ok=>{const x=c.read();if(ok&&x.view==='card'&&x.snapshot?.card?.id===card.id&&x.snapshot.card.rev===card.rev)handle(c.act('archive_test','TEST_PROFILE'));};const msg='Это собственная тестовая карточка? Убрать из плана, не удаляя историю и не отмечая отказ?';if(typeof tg?.showConfirm==='function')tg.showConfirm(msg,done);else if(typeof win.confirm==='function')done(win.confirm(msg));});
+ get('prep-basis').addEventListener('click',()=>{const s=c.read(),card=s.snapshot?.card;if(s.view!=='card'||s.dirty||s.busy||s.pending||s.stale||!card)return;const admin=card.canVerifyEvidence===true,el=get(admin?'evidence-box':'policy-box');if(el.hidden)return;get('card-settings').open=true;el.open=true;const preferred=preferredMessenger(s.snapshot);if(admin){if(!card.evidenceSummary&&profileTarget(card,preferred))c.editPolicy('channels',[preferred]);get('evidence-basis').focus();}else{if(profileTarget(card,preferred))c.editPolicy('channel',preferred);get('policy-basis').focus();}});get('prep-skip').addEventListener('click',()=>handle(c.act('skip')));
+ for(const [id,k] of [['quick-sent','sent_only'],['quick-talked','talked'],['quick-missed','call_missed'],['quick-reply','reply']])get(id).addEventListener('click',()=>{const s=c.read();if(k==='sent_only'&&autoPrefs.fastConfirm&&s.snapshot?.mode==='PILOT'&&s.view==='card'&&!s.snapshot.workMaintenance&&!s.snapshot.staffPaused&&!actionBlock(s,'sent')){handle(c.act('sent'));return;}if(c.quickOutcome(k))effect(d=>d.selection());});
  get('standalone-note-text').addEventListener('input',()=>c.editWorkNote(get('standalone-note-text').value));get('standalone-note-save').addEventListener('click',()=>handle(c.act('note')));get('standalone-note-cancel').addEventListener('click',()=>c.cancelWorkNote());
+ async function openPrepared(p){
+  const current=c.read(),label=channels[p.channel];
+  if(!readyCompose(current,p,helpText)){preparedCompose=null;notice('Карточка, сообщение или срок проверки изменились. Проверьте снова.','bad',true);return;}
+  if(!p.target.prefilled&&p.message.trim()){
+   try{await win.navigator.clipboard.writeText(p.message);}catch(_){notice('Не удалось скопировать текст. Скопируйте вручную или используйте отдельную кнопку мессенджера.','bad',true);return;}
+   if(!readyCompose(c.read(),p,helpText))return;
+  }
+  try{
+   if(p.target.kind==='telegram'&&typeof tg?.openTelegramLink==='function')tg.openTelegramLink(p.target.url);
+   else if(typeof tg?.openLink==='function')tg.openLink(p.target.url);
+   else if(typeof win.open==='function'){if(!win.open(p.target.url,'_blank','noopener,noreferrer'))throw Error('popup');}
+   else throw Error('unsupported');
+  }catch(_){notice('Переход не подтверждён. Нажмите ещё раз или используйте отдельную кнопку.','bad',true);return;}
+  c.setChannel(p.channel);effect(d=>d.selection());notice((p.target.prefilled?'Текст подставлен':p.message.trim()?'Текст скопирован':'Диалог подготовлен')+' · переход в '+label+' запрошен. Отправьте вручную.','good',true);
+ }
  get('wa-compose').addEventListener('click',async()=>{
-  const before=c.read(),card=before.snapshot?.card,key=helpKey,message=helpText,k=preferredMessenger(before.snapshot),label=channels[k];
-  if(launchBusy||before.view!=='card'||before.busy||before.pending||before.stale||before.dirty||!channelAvailable(before.snapshot,k))return;
+  const before=c.read(),card=before.snapshot?.card,message=helpText,k=preferredMessenger(before.snapshot),started=Date.now();
+  if(launchBusy||!autoPrefs.primary||before.view!=='card'||before.busy||before.pending||before.stale||before.dirty||!channelAvailable(before.snapshot,k))return;
   if(k==='max'&&/^\+[1-9]\d{7,14}$/.test(profileTarget(card,k))){get('pick-max').click();return;}
-  if(!message.trim())return;
   launchBusy=true;try{
-   const p=c.act(channelPermitted(before.snapshot,k)?'contact_check':'evidence_use',k);if(!p)return;
-   const r=await p;if(!r?.ok){notice('Разрешение изменилось или проверка недоступна.','bad',true);return;}
-   const current=c.read(),target=contactDestination(current,k);if(!target||current.snapshot?.card?.id!==card.id||helpKey!==key||helpText!==message){notice('Карточка или сообщение изменились. Проверьте текст.','bad',true);return;}
-   try{await win.navigator.clipboard.writeText(message);}catch(_){notice('Не удалось скопировать текст. Скопируйте его вручную и нажмите нужный канал.','bad',true);return;}
-   const fresh=c.read(),again=contactDestination(fresh,k);if(!again||fresh.snapshot?.card?.id!==card.id||fresh.snapshot.card.rev!==current.snapshot.card.rev||again.url!==target.url||helpKey!==key||helpText!==message)return;
-   try{if(target.kind==='telegram'&&typeof tg?.openTelegramLink==='function')tg.openTelegramLink(target.url);else if(typeof tg?.openLink==='function')tg.openLink(target.url);else if(typeof win.open==='function'){if(!win.open(target.url,'_blank','noopener,noreferrer'))throw Error('popup');}else throw Error('unsupported');}catch(_){notice('Текст скопирован. Откройте '+label+' отдельной кнопкой.','bad',true);return;}
-   c.setChannel(k);effect(d=>d.selection());notice('Текст скопирован · '+label+' открыт. Отправьте вручную.','good',true);
+   if(readyCompose(before,preparedCompose,message)){await openPrepared(preparedCompose);return;}
+   preparedCompose=null;
+   const pending=c.act(channelPermitted(before.snapshot,k)?'contact_check':'evidence_use',k);if(!pending)return;
+   const result=await pending;if(!result?.ok){notice('Разрешение изменилось или проверка недоступна.','bad',true);return;}
+   const current=c.read(),target=composeTarget(current,k,message,autoPrefs.prefill);
+   if(!target||current.snapshot?.card?.id!==card.id||preferredMessenger(current.snapshot)!==k||helpText!==message){notice('Карточка или сообщение изменились. Проверьте текст.','bad',true);return;}
+   preparedCompose={id:card.id,rev:current.snapshot.card.rev,channel:k,previousChannel:current.channel,message,prefill:autoPrefs.prefill,target,at:Date.now()};
+   if(autoPrefs.fastOpen&&Date.now()-started<700)await openPrepared(preparedCompose);
+   else notice('Разрешение проверено. Нажмите «Открыть готовый диалог».','good',true);
   }finally{launchBusy=false;renderPrimaryMessenger(c.read());}
  });
  for(const k of Object.keys(channels)){
@@ -956,5 +1020,5 @@ function mount(win){
  if(initData)handle(c.act('home')).then(()=>{const target=launchSection(win.location?.hash),s=c.read();if(!s.snapshot||s.stale||s.pending)return;if(target==='admin'&&s.snapshot.capabilities?.adminSettings===1)c.navigate('admin');else if(target==='due'){c.navigate('clients');get('catalog-scope').value='mine';get('catalog-stage').value='due';loadCatalog();}else if(target==='report'){c.navigate('report');if(s.snapshot.capabilities?.reports===1)loadReport();}});else notice('Откройте CRM через кнопку Telegram.','bad');
  return c;
 }
-return {release,uiRelease,transportResponse,internalLimit,profileTarget,preferredMessenger,quickUsername,channelAvailable,channelPermitted,contactPanelVisible,contactModeText,visitLabel,canContact,contactDestination,recentSentChannel,dashboardModel,helpParse,helpChoice,launchSection,adminCommand,workFinished,sessionNotice,safeRefresh,actionBlock,reportFields,reportMatches,toggle,createController,mount,fontSize,nextFont,themePref,visibleClients,navModel,tagModel,tabFor,dayRows,daySections,continueTarget,addDay,scheduleValid};
+return {release,uiRelease,transportResponse,internalLimit,grantDraftIssue,importTemplateText,autoPreferences,readAutoPreferences,composeTarget,readyCompose,profileTarget,preferredMessenger,quickUsername,channelAvailable,channelPermitted,contactPanelVisible,contactModeText,visitLabel,canContact,contactDestination,recentSentChannel,dashboardModel,helpParse,helpChoice,launchSection,adminCommand,workFinished,sessionNotice,safeRefresh,actionBlock,reportFields,reportMatches,toggle,createController,mount,fontSize,nextFont,themePref,visibleClients,navModel,tagModel,tabFor,dayRows,daySections,continueTarget,addDay,scheduleValid};
 });
