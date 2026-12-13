@@ -467,7 +467,7 @@ function mount(win){
  function showFont(){doc.documentElement.dataset.font=size;const names={compact:'Компактный',normal:'Обычный',large:'Крупный',xlarge:'Очень крупный'};get('font').textContent='Аа · '+names[size];get('font').setAttribute('aria-label','Размер текста: '+names[size]+'. Нажмите для изменения');}
  showFont();get('font').addEventListener('click',()=>{size=nextFont(size);try{win.localStorage.setItem('masterskaya-font-v1',size);}catch(_){}showFont();});
  let c,delight=null,appearanceInAdmin=false,autoPrefs=readAutoPreferences(win.localStorage);
- for(const k of Object.keys(AUTO_DEFAULTS)){const el=get('auto-'+k);if(!el)continue;el.checked=autoPrefs[k];el.addEventListener('change',()=>{autoPrefs=autoPreferences({...autoPrefs,[k]:!!el.checked});preparedCompose=null;try{win.localStorage.setItem(AUTO_PREFS_KEY,JSON.stringify(autoPrefs));}catch(_){}if(c)render(c.read());});}
+ for(const k of Object.keys(AUTO_DEFAULTS)){if(k==='primary')continue;const el=get('auto-'+k);el.checked=autoPrefs[k];el.addEventListener('change',()=>{autoPrefs=autoPreferences({...autoPrefs,[k]:!!el.checked});preparedCompose=null;try{win.localStorage.setItem(AUTO_PREFS_KEY,JSON.stringify(autoPrefs));}catch(_){}if(c)render(c.read());});}
  try{delight=win.CRMDelight.mount(doc,tg,win.localStorage,win.matchMedia?.('(prefers-reduced-motion: reduce)'));}catch(_){}
  const effect=fn=>{try{if(delight)fn(delight);}catch(_){}};
  function notice(text,kind='',pop=false){status.textContent=text;status.className=kind;if(toastTimer)clearTimeout(toastTimer);toast.hidden=true;if(pop){toast.textContent=(kind==='good'?'✓ ':kind==='bad'?'! ':'')+text;toast.className='action-toast '+kind;toast.hidden=false;if(kind!=='busy')toastTimer=setTimeout(()=>{toast.hidden=true;},kind==='bad'?6500:3000);}}
@@ -550,7 +550,7 @@ function mount(win){
   for(const k of Object.keys(tags))get('tags-'+k).hidden=snap?.capabilities?.structuredOutcomes!==1||!tagAllowed(k,s.draft.selected);
   for(const [k,v,b] of tagButtons){const on=s.draft[k].includes(v);b.className=on?'on':'';b.setAttribute('aria-pressed',String(on));b.disabled=disabled||!tagAllowed(k,s.draft.selected);}
   get('outcome-summary').textContent=sentOnly(s.draft)?'Сообщение отправлено, ответ ещё не получен. Касание будет отмечено, срок назначен автоматически.':s.draft.selected.length?'Выбрано результатов: '+s.draft.selected.length+(s.draft.selected.some(k=>k==='talked'||k==='reply')?' · касание учитывается один раз':' · без подтверждения общения касание не засчитывается в новой методике'):'Выберите то, что действительно произошло.';
-  for(const key of ['channel-card','channel-outcome']){get(key).value=s.channel;get(key).disabled=disabled;}for(const k of Object.keys(channels))for(const prefix of ['pick-','outcome-pick-']){const b=get(prefix+k);if(!b)continue;b.className='small channel-'+k+(s.channel===k?' on':'');b.setAttribute('aria-pressed',String(s.channel===k));b.disabled=disabled||!(card?.canRecord||prefix==='pick-'&&(canContact(snap)||card?.canUseEvidence||lookupAvailable(snap,k)))||prefix==='pick-'&&(s.dirty||snap?.mode==='PILOT'&&['wa','tg','max','call'].includes(k)&&!channelAvailable(snap,k)&&!lookupAvailable(snap,k));}
+  for(const key of ['channel-card','channel-outcome']){get(key).value=s.channel;get(key).disabled=disabled;}for(const k of Object.keys(channels))for(const prefix of ['pick-','outcome-pick-']){if(prefix==='pick-'&&k==='other')continue;const b=get(prefix+k);b.className='small channel-'+k+(s.channel===k?' on':'');b.setAttribute('aria-pressed',String(s.channel===k));b.disabled=disabled||!(card?.canRecord||prefix==='pick-'&&(canContact(snap)||card?.canUseEvidence||lookupAvailable(snap,k)))||prefix==='pick-'&&(s.dirty||snap?.mode==='PILOT'&&['wa','tg','max','call'].includes(k)&&!channelAvailable(snap,k)&&!lookupAvailable(snap,k));}
   get('selected-channel').textContent=s.channel?'Выбран канал: '+channels[s.channel]:'';get('outcome-channel-title').textContent=s.channel?'Канал: '+channels[s.channel]+' · изменить':'Выберите канал общения';if(switched||!s.channel)get('outcome-channel').open=!s.channel;
   if(get('note').value!==s.draft.note)get('note').value=s.draft.note;get('note-box').hidden=sentOnly(s.draft)&&!s.draft.note&&!atomicOutcome(s);
   const showFollow=atomicOutcome(s)&&!!s.draft.selected.length&&!s.draft.selected.includes('booked');get('outcome-followup').hidden=!showFollow;get('outcome-due-mode').value=s.draft.dueMode;get('outcome-custom-due').hidden=s.draft.dueMode!=='custom';get('outcome-goal-box').hidden=s.draft.dueMode==='auto';get('outcome-due-day').min=snap?.day||'';get('outcome-due-day').max=addDay(snap?.day,90);get('outcome-due-day').value=s.draft.dueDay;get('outcome-next-goal').value=s.draft.nextGoal;for(const id of ['outcome-due-mode','outcome-due-day','outcome-next-goal'])get(id).disabled=disabled||!showFollow;get('outcome-due-hint').textContent=s.draft.dueMode==='auto'?'Срок по правилам кампании и выбранному результату.':customOutcomeDue(s)?'Следующее общение: '+customOutcomeDue(s).nextDueDay.split('-').reverse().join('.')+' · '+followGoals[s.draft.nextGoal]+'. Сохранится вместе с итогом.':'Укажите корректную дату.';
@@ -564,7 +564,7 @@ function mount(win){
   const ready=readyCompose(s,preparedCompose,helpText);
   if(!ready&&!s.busy)preparedCompose=null;
   for(const k of ['wa','tg','max','call']){
-   const b=get('pick-'+k),label=b.querySelector('span'),prepared=ready&&preparedCompose.channel===k;
+   const b=get('pick-'+k),label=get('pick-label-'+k),prepared=ready&&preparedCompose.channel===k;
    label.textContent=channels[k]+(prepared?' · открыть':'');
    const blocked=snap?.mode==='PILOT'&&!channelAvailable(snap,k)&&!lookupAvailable(snap,k);
    b.title=blocked?(k==='call'&&card?.communicationUnverified?'Для исходящего звонка требуется основание':'Канал пока недоступен. Проверьте настройки карточки.'):channels[k];
@@ -1035,7 +1035,7 @@ function mount(win){
  }
  for(const k of Object.keys(channels)){
    get('outcome-pick-'+k).addEventListener('click',()=>{if(c.setChannel(k)){get('outcome-channel').open=false;effect(d=>d.selection());}else if(c.read().draft.selected.includes('call_missed')||sentOnly(c.read().draft))notice('Сначала снимите несовместимый результат, затем смените канал.','bad',true);});
-   get('pick-'+k)?.addEventListener('click',async()=>{
+   if(k!=='other')get('pick-'+k).addEventListener('click',async()=>{
      const before=c.read();if(launchBusy||before.view!=='card')return;
      if(before.snapshot?.mode==='PILOT'&&['wa','tg','max'].includes(k)&&!(k==='max'&&/^\+[1-9]\d{7,14}$/.test(profileTarget(before.snapshot.card,k)))){await openMessenger(k);return;}
      if(before.snapshot?.card?.communicationUnverified&&!channelAvailable(before.snapshot,k))return;
