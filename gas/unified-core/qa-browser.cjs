@@ -352,6 +352,8 @@ async function main(){
    const fresh=await connect('202',true),u=fresh.page;
    await u.locator('#start').click();await u.locator('#card').waitFor({state:'visible'});
    ck(await u.locator('#wa-compose').isVisible()&&(await u.locator('#wa-compose').textContent()).includes('Открыть контакт'),'UAT unverified existing record gets separate lookup');
+   ck(await u.locator('#script-box').isVisible()&&(await u.locator('#help-text').inputValue()).trim().length>0&&(await u.locator('#message-title').textContent())==='Черновик сообщения','UAT production unknown displays script draft');
+   const draft=await u.locator('#help-text').inputValue();await u.locator('#help-text').fill(draft+' Проверка');await u.locator('#copy-script').click();await u.waitForFunction(()=>window.copied.length===1);ck(await u.evaluate(()=>window.copied[0]===document.getElementById('help-text').value),'UAT explicit draft copy');await u.evaluate(()=>{window.copied.length=0;});
    const lookupBefore=journal.length;await u.locator('#wa-compose').click();await u.waitForFunction(()=>window.opened.length===1);ck(await u.evaluate(()=>window.opened[0].startsWith('https://wa.me/')&&!new URL(window.opened[0]).searchParams.has('text')&&window.copied.length===0)&&journal.length===lookupBefore&&calls.at(-1).action==='contact_lookup','UAT lookup read-only without prefilled text');
    ck(await u.locator('#quick-sent').isVisible()&&(await u.locator('#selected-channel').textContent())===''&&journal.length===lookupBefore,'UAT lookup prepares optional actual result but does not choose channel or write');await u.evaluate(()=>{window.opened.length=0;});
    ck(!await u.locator('#contact-edit').isVisible()&&!await u.locator('#policy-purpose').isVisible()&&!await u.locator('#pick-wa').isVisible(),'UAT compact default card');
@@ -371,7 +373,7 @@ async function main(){
    await u.locator('#policy-save').click();await u.waitForFunction(()=>document.getElementById('status').textContent.includes('Основание подтверждено'));
    ck(!await u.locator('#contact-edit').isVisible()&&await u.locator('#wa-compose').isVisible(),'UAT grant returns to compact work screen');
    ck(journal.length===grants+1&&!await u.locator('#pick-wa').isDisabled()&&await u.locator('#pick-tg').isDisabled(),'UAT one genuine fixture grant and scoped channel');
-   ck((await u.locator('#help-text').inputValue()).trim().length>0,'UAT text available after grant');
+   ck((await u.locator('#help-text').inputValue()).trim().length>0&&(await u.locator('#message-title').textContent())==='Сообщение'&&!(await u.locator('#help-text').inputValue()).endsWith(' Проверка'),'UAT authorized script replaces unapproved edited draft');
    await u.locator('#wa-compose').click();await u.waitForFunction(()=>window.opened.length===1||document.getElementById('wa-compose').textContent.includes('Открыть готовый диалог'));
    if(await u.evaluate(()=>window.opened.length===0))await u.locator('#wa-compose').click();
    await u.waitForFunction(()=>window.opened.length===1);
