@@ -34,6 +34,11 @@ async function run(src){
  ck(api.contactModeText({...snap,card:{...card,communicationUnverified:true,canContact:false}}).includes('подтвердите основание'),'unverified reason');
  ck(api.contactModeText({...snap,card:{...card,contactProfile:{...profile,wa:'-'}}}).includes('Недоступны: WhatsApp'),'disabled destination reason');
  ck(!api.contactPanelVisible({...snap,card:{...card,testArchived:true}}),'archived test hides channel panel');
+ const validGrant={channel:'wa',basis:'request',purpose:'Ответ на запрос',evidence:'Синтетический ID'};
+ ck(api.grantDraftIssue(card,null).includes('канал')&&api.grantDraftIssue(card,{channel:'wa'}).includes('основание'),'incomplete permission form explained');
+ ck(api.grantDraftIssue(card,{...validGrant,purpose:''}).includes('цель')&&api.grantDraftIssue(card,{...validGrant,evidence:''}).includes('идентификатор'),'missing fields explained');
+ ck(!api.grantDraftIssue(card,validGrant)&&api.grantDraftIssue({...card,contactProfile:{...profile,wa:'-'}},validGrant).includes('контактные'),'valid grant and unavailable destination');
+ const fallbackText=await api.importTemplateText({FileReader:class{readAsText(){this.result='Тест';this.onload();}}},{});ck(fallbackText==='Тест','FileReader fallback');
  let calls=[],mode='ok',seq=0;
  const c=api.createController(async q=>{calls.push(q);if(q.action==='home')return {ok:true,requestId:q.requestId,snapshot:snap};if(mode==='duplicate')return {ok:false,code:'DUPLICATE_CONTACT',requestId:q.requestId};return {ok:true,requestId:q.requestId,snapshot:{...snap,card:{...card,rev:q.rev+1,contactProfile:q.profile}},receipt:{id:q.requestId,action:'contact_edit'}};},()=>String(++seq),()=>{});
  await c.act('home');c.navigate('card');c.beginContactEdit();ck(c.read().contactDraft&&c.read().dirty,'draft begins');
@@ -45,6 +50,11 @@ async function run(src){
  c.beginContactEdit();c.editContact('preferredMessenger','tg');const prefSaved=await c.act('contact_edit');ck(prefSaved.ok&&c.read().snapshot.card.contactProfile.preferredMessenger==='tg','individual preference saved via contact edit');ck(!c.beginContactEdit('max'),'existing MAX not overwritten');
  const empty={...profile,tg:'',max:''},snap2={...snap,card:{...card,contactProfile:empty}};const d=api.createController(async q=>q.action==='home'?{ok:true,requestId:q.requestId,snapshot:snap2}:{ok:true,requestId:q.requestId,snapshot:{...snap2,card:{...snap2.card,rev:2,contactProfile:q.profile}},receipt:{id:q.requestId,action:'contact_edit'}},()=>String(++seq),()=>{});
  await d.act('home');d.navigate('card');ck(d.beginContactEdit('max')&&d.read().contactDraft.profile.max===profile.phone,'quick MAX uses primary');await d.act('contact_edit');ck(!d.read().dirty&&d.read().snapshot.card.contactProfile.max===profile.phone,'quick MAX saved');
+ const ps={...snap,card:{...card,canGrantPermission:true,communicationUnverified:true,canContact:false,canSend:false,script:''}};let grantCalls=0;
+ const pc=api.createController(async q=>q.action==='home'?{ok:true,requestId:q.requestId,snapshot:ps}:q.action==='grant_permission'?{ok:true,requestId:q.requestId,snapshot:{...ps,card:{...ps.card,rev:2,canContact:true,allowedChannel:'wa',permissionDay:new Date(Date.now()+10800000).toISOString().slice(0,10),script:'Тестовый текст'}},receipt:{id:q.requestId,action:'grant_permission'}}:null,()=>String(++grantCalls),()=>{});
+ await pc.act('home');pc.navigate('card');pc.editPolicy('channel','wa');ck(pc.act('grant_permission')===null&&!pc.beginContactEdit(),'incomplete draft never writes and blocks competing edits');pc.cancelPolicy();ck(pc.beginContactEdit(),'cancel restores edit');pc.cancelContact();
+ for(const [k,v] of Object.entries(validGrant))pc.editPolicy(k,v);
+ ck((await pc.act('grant_permission')).ok&&!pc.read().dirty&&api.contactDestination(pc.read(),'wa')?.url==='https://wa.me/79000000002','explicit grant unlocks checked destination');
  return n;
 }
 if(require.main===module)run(fs.readFileSync(path.join(__dirname,'workspace.js'),'utf8')).then(n=>console.log(JSON.stringify({passed:n}))).catch(e=>{console.error(e);process.exitCode=1;});module.exports=run;
