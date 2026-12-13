@@ -45,7 +45,7 @@ async function main(){
       const q=api.parse(JSON.stringify(input));
       const result=q?api.web({state},actor,q,now,staff,admins,'b'.repeat(64),true,true):{ok:false,code:'REQUEST'};
       delete result.row;
-      return route.fulfill({status:200,contentType:'application/json',headers:{'Access-Control-Allow-Origin':'*'},body:JSON.stringify({protocol,release:'1.2.0-r7',build:'1.2.0-r7.5.5',requestId:input.requestId,...result})});
+      return route.fulfill({status:200,contentType:'application/json',headers:{'Access-Control-Allow-Origin':'*'},body:JSON.stringify({protocol,release:'1.2.0-r7',build:'1.2.0-r7.5.6',requestId:input.requestId,...result})});
     }
     return route.abort();
    });
@@ -139,7 +139,7 @@ async function main(){
       if(r.row){const payload=JSON.parse(r.row[6]);working.seen.add(r.row[0]);working.webReceipts[r.row[0]]=payload.receipt;state=working;journal.push(r.row);}
       delete r.row;
       if(drop&&['outcome','sent'].includes(input.action)){drop=false;return route.abort();}
-      return route.fulfill({status:200,contentType:'application/json',headers:{'Access-Control-Allow-Origin':'*'},body:JSON.stringify({protocol,release:'1.2.0-r7',build:'1.2.0-r7.5.5',session:token,sessionExpires:1796846400,requestId:input.requestId,...r})});
+      return route.fulfill({status:200,contentType:'application/json',headers:{'Access-Control-Allow-Origin':'*'},body:JSON.stringify({protocol,release:'1.2.0-r7',build:'1.2.0-r7.5.6',session:token,sessionExpires:1796846400,requestId:input.requestId,...r})});
     }
     return route.abort();
    });
@@ -260,7 +260,7 @@ async function main(){
       const result=['evidence_search','evidence_view','evidence_verify','evidence_revoke'].includes(action)?api75.evidence(loaded,cfg,props,actor,q,at,false,digest):['staff_view','staff_availability','staff_transfer'].includes(action)?api75.staff(loaded,cfg,props,actor,q,false):api75.web(loaded,actor,q,at,cfg.staff,cfg.admins,digest,true,true,true,lookup);
       if(result.row)journal.push(result.row);for(const row of journal)if(!state.seen.has(row[0])){state.seen.add(row[0]);state.webReceipts[row[0]]=JSON.parse(row[6]).receipt;}
       delete result.row;
-      return route.fulfill({status:200,contentType:'application/json',headers:{'Access-Control-Allow-Origin':'*'},body:JSON.stringify({protocol,release:'1.2.0-r7',build:'1.2.0-r7.5.5',requestId:input.requestId,...result})});
+      return route.fulfill({status:200,contentType:'application/json',headers:{'Access-Control-Allow-Origin':'*'},body:JSON.stringify({protocol,release:'1.2.0-r7',build:'1.2.0-r7.5.6',requestId:input.requestId,...result})});
      }
      return route.abort();
     });
@@ -352,6 +352,8 @@ async function main(){
    const fresh=await connect('202',true),u=fresh.page;
    await u.locator('#start').click();await u.locator('#card').waitFor({state:'visible'});
    ck(await u.locator('#wa-compose').isVisible()&&(await u.locator('#wa-compose').textContent()).includes('Открыть контакт'),'UAT unverified existing record gets separate lookup');
+   ck(await u.locator('#script-box').isVisible()&&(await u.locator('#help-text').inputValue()).trim().length>0&&(await u.locator('#message-title').textContent())==='Черновик сообщения','UAT production unknown displays script draft');
+   const draft=await u.locator('#help-text').inputValue();await u.locator('#help-text').fill(draft+' Проверка');await u.locator('#copy-script').click();await u.waitForFunction(()=>window.copied.length===1);ck(await u.evaluate(()=>window.copied[0]===document.getElementById('help-text').value),'UAT explicit draft copy');await u.evaluate(()=>{window.copied.length=0;});
    const lookupBefore=journal.length;await u.locator('#wa-compose').click();await u.waitForFunction(()=>window.opened.length===1);ck(await u.evaluate(()=>window.opened[0].startsWith('https://wa.me/')&&!new URL(window.opened[0]).searchParams.has('text')&&window.copied.length===0)&&journal.length===lookupBefore&&calls.at(-1).action==='contact_lookup','UAT lookup read-only without prefilled text');
    ck(await u.locator('#quick-sent').isVisible()&&(await u.locator('#selected-channel').textContent())===''&&journal.length===lookupBefore,'UAT lookup prepares optional actual result but does not choose channel or write');await u.evaluate(()=>{window.opened.length=0;});
    ck(!await u.locator('#contact-edit').isVisible()&&!await u.locator('#policy-purpose').isVisible()&&!await u.locator('#pick-wa').isVisible(),'UAT compact default card');
@@ -371,7 +373,7 @@ async function main(){
    await u.locator('#policy-save').click();await u.waitForFunction(()=>document.getElementById('status').textContent.includes('Основание подтверждено'));
    ck(!await u.locator('#contact-edit').isVisible()&&await u.locator('#wa-compose').isVisible(),'UAT grant returns to compact work screen');
    ck(journal.length===grants+1&&!await u.locator('#pick-wa').isDisabled()&&await u.locator('#pick-tg').isDisabled(),'UAT one genuine fixture grant and scoped channel');
-   ck((await u.locator('#help-text').inputValue()).trim().length>0,'UAT text available after grant');
+   ck((await u.locator('#help-text').inputValue()).trim().length>0&&(await u.locator('#message-title').textContent())==='Сообщение'&&!(await u.locator('#help-text').inputValue()).endsWith(' Проверка'),'UAT authorized script replaces unapproved edited draft');
    await u.locator('#wa-compose').click();await u.waitForFunction(()=>window.opened.length===1||document.getElementById('wa-compose').textContent.includes('Открыть готовый диалог'));
    if(await u.evaluate(()=>window.opened.length===0))await u.locator('#wa-compose').click();
    await u.waitForFunction(()=>window.opened.length===1);

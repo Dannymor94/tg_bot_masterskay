@@ -26,7 +26,7 @@ function run(src){
  let rejected=false;try{api.replay(restored,[row]);}catch(_){rejected=true;}ck(rejected,'duplicate journal row rejected');
  rejected=false;try{const bad=row.slice();bad[2]='tg:101';api.replay(build(),[bad]);}catch(_){rejected=true;}ck(rejected,'forged actor rejected');
  rejected=false;try{api.row(restored,now);}catch(_){rejected=true;}ck(rejected,'no second hold');
- const gate=api.gate({mode:'PILOT'},{clientBuild:'r7.5.5',command:{action:'contact_edit'}},{getProperty:()=> 'yes'});ck(gate==='DISABLED','maintenance gate blocks contact write');
+ const gate=api.gate({mode:'PILOT'},{clientBuild:'r7.5.6',command:{action:'contact_edit'}},{getProperty:()=> 'yes'});ck(gate==='DISABLED','maintenance gate blocks contact write');
  return n;
 }
 if(require.main===module)console.log(JSON.stringify({passed:run(fs.readFileSync(path.join(__dirname,'Code.gs'),'utf8'))}));module.exports=run;

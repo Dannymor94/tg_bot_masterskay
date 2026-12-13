@@ -1,4 +1,4 @@
-// r7.5.5 operations regression; synthetic only, never contacts actual clients.
+// r7.5.6 operations regression; synthetic only, never contacts actual clients.
 const fs=require('node:fs'),path=require('node:path');
 const src=fs.readFileSync(path.join(__dirname,'Code.gs'),'utf8');
 const ui=fs.readFileSync(path.join(__dirname,'pages/workspace.js'),'utf8');
@@ -9,14 +9,14 @@ function run(src,ui){
  const rows=Array.from({length:2583},(_,i)=>['pilot-'+String(i+1).padStart(6,'0'),'Тест '+(i+1),'1202555'+String(i+1).padStart(4,'0'),'new','',0,'','Тест','unknown','unknown',i<1800?new Date(Date.UTC(2026,6,28)-i*86400000).toISOString().slice(0,10):'']);
  const now='2026-12-10T21:00:00Z',day='2026-12-11',st=a.init(settings,rows,scripts);let id=0,passed=0;
  const ck=(v,msg)=>{if(!v)throw Error(msg);passed++},journal=[];
- const req=(action,fields={},build='r7.5.5')=>a.parse(JSON.stringify({protocol:'crm-demo-v1',release:'1.2.0-r7',clientBuild:build,initData:'synthetic',requestId:(++id).toString(16).padStart(32,'0'),action,...fields}));
+ const req=(action,fields={},build='r7.5.6')=>a.parse(JSON.stringify({protocol:'crm-demo-v1',release:'1.2.0-r7',clientBuild:build,initData:'synthetic',requestId:(++id).toString(16).padStart(32,'0'),action,...fields}));
  const go=(action,fields={},actor='101')=>{const q=req(action,fields),x=a.web({state:st},actor,q,now,['101','202'],['101'],String(id).padStart(64,'0'),true,true);if(x.row){journal.push(x.row);st.seen.add(x.row[0]);st.webReceipts[x.row[0]]=JSON.parse(x.row[6]).receipt;}return x;};
  ck(!a.progress(st,'101',day).includes('Прежняя методика'),'no false midnight legacy');
  ck(a.report(st,day,['101'],'101').text.includes('План ещё не сформирован'),'report no plan');
  ck(a.gate({mode:'PILOT'},req('home',{},'r7.4.1'),{getProperty:()=>null})==='VERSION','old UI gate');
  ck(a.gate({mode:'PILOT'},req('home',{},'r7.4.3'),{getProperty:()=>null})==='VERSION','deployed r743 UI cannot mutate r75');
- ck(a.gate({mode:'PILOT'},req('home',{},'r7.5.4'),{getProperty:()=>null})==='VERSION','published r754 UI rejected');
- ck(a.gate({mode:'PILOT'},req('home',{},'r7.5.5'),{getProperty:()=>null})===null,'r755 release gate exact');
+ ck(a.gate({mode:'PILOT'},req('home',{},'r7.5.5'),{getProperty:()=>null})==='VERSION','published r755 UI rejected');
+ ck(a.gate({mode:'PILOT'},req('home',{},'r7.5.6'),{getProperty:()=>null})===null,'r756 release gate exact');
  ck(a.gate({mode:'PILOT'},req('plan'),{getProperty:()=>'yes'})==='DISABLED','maintenance');
  ck(a.gate({mode:'PILOT'},req('home'),{getProperty:()=>'yes'})===null,'maintenance read');
  const start=go('plan');ck(start.ok&&start.snapshot.plan.length===10&&start.snapshot.progress.count===0,'plan 10 no credit');
@@ -25,6 +25,8 @@ function run(src,ui){
  const next=go('next');let c=next.snapshot.card;ck(c?.communicationUnverified&&!c.canSend&&!c.canContact&&c.canRecord,'card');
  ck(!go('open',{contactId:c.id,rev:c.rev},'202').ok,'foreign scope');
  ck(!m.exports.contactDestination({snapshot:next.snapshot,view:'card'},'wa'),'unknown external destination blocked');
+ ck(c.script===''&&c.draftScript==='Synthetic Тест'&&c.draftHelp&&m.exports.cardMessageModel(c).draftOnly,'production-like unknown: separate personalized draft even lookup flag off');
+ ck(!m.exports.composeTarget({snapshot:next.snapshot,view:'card'},'wa',c.draftScript),'draft cannot auto compose');
  const note=go('note',{contactId:c.id,rev:c.rev,note:'Synthetic note'});ck(note.ok&&note.snapshot.progress.count===0&&note.snapshot.card.lastNote==='Synthetic note','note no credit');c=note.snapshot.card;
  const outcome=go('outcome',{contactId:c.id,rev:c.rev,selected:['talked'],note:'Synthetic dialogue',stay:true,channel:'call'});ck(outcome.ok&&outcome.snapshot.progress.count===1,'manual fact');
  const afterReply=outcome.snapshot.card;const logged=go('sent',{contactId:afterReply.id,rev:afterReply.rev,channel:'wa'});ck(logged.ok&&logged.snapshot.progress.count===1&&!st.contacts[afterReply.id].eligible,'actual manual send fact, no second credit or permission');
@@ -39,7 +41,7 @@ function run(src,ui){
  ck(m.exports.channelPermitted(permitted.snapshot,'wa',Date.parse(now))&&!m.exports.channelPermitted(permitted.snapshot,'tg',Date.parse(now)),'only verified channel');
  const granted=permitted.snapshot.card;
  const revoked=go('revoke_permission',{contactId:granted.id,rev:granted.rev},'202');
- ck(revoked.ok&&!revoked.snapshot.card.canContact,'employee revocation');
+ ck(revoked.ok&&!revoked.snapshot.card.canContact&&!revoked.snapshot.card.draftScript,'employee revocation');
  const replay=a.init(settings,rows,scripts);for(const row of journal){const p=JSON.parse(row[6]);a.check(replay,p.ops,row[0],row[2],p.receipt);p.ops.forEach(o=>a.apply(replay,o));replay.seen.add(row[0]);replay.webReceipts[row[0]]=p.receipt;}
  ck(JSON.stringify(replay.contacts)===JSON.stringify(st.contacts)&&JSON.stringify(replay.plans)===JSON.stringify(st.plans),'journal replay');
  ck(Object.values(replay.contacts).every(c=>c.eligible===false),'flags immutable');
@@ -48,7 +50,7 @@ function run(src,ui){
  const original=tr('202','next').snapshot.card;
  const annotated=tr('202','note',{contactId:original.id,rev:original.rev,note:'Inherited synthetic note'}).snapshot.card;
  const approved=tr('202','grant_permission',{contactId:annotated.id,rev:annotated.rev,channel:'wa',basis:'request',purpose:'Synthetic requested response',evidence:'Synthetic documented request'}).snapshot.card;
- ck(approved.script.length>0&&approved.help,'verified card has script and help');
+ ck(approved.script.length>0&&approved.help&&!approved.draftScript&&!m.exports.cardMessageModel(approved).draftOnly,'verified card has script and help');
  ck(tr('202','schedule',{contactId:approved.id,rev:approved.rev,dueDay:'2026-12-15',goal:'reply'}).ok,'original followup');
  const before=JSON.parse(JSON.stringify(ts.followups[original.id]));
  let denied=false;try{a.transfer(ts,'202','202','101',['101'],['101'],now)}catch(_){denied=true;}ck(denied,'nonadmin transfer rejected');
@@ -74,10 +76,11 @@ function run(src,ui){
  ck(m.exports.internalLimit(step.snapshot),'UI stops automatic next when internal plan exhausted');
  ck(m.exports.transportResponse({protocol:'crm-demo-v1',release:'1.2.0-r7',ok:false,code:'REQUEST',requestId:null},{requestId:'a'}).code==='VERSION','old strict parser response classified as VERSION');
  ck(m.exports.transportResponse({protocol:'crm-demo-v1',release:'1.2.0-r7',ok:true,requestId:'a',build:'1.2.0-r7.4.1',snapshot:{mode:'PILOT'}},{requestId:'a'}).code==='VERSION','live build mismatch');
- ck(m.exports.transportResponse({protocol:'crm-demo-v1',release:'1.2.0-r7',ok:true,requestId:'a',build:'1.2.0-r7.5.4',snapshot:{mode:'PILOT'}},{requestId:'a'}).code==='VERSION','old GAS rejected by new UI');
- ck(m.exports.transportResponse({protocol:'crm-demo-v1',release:'1.2.0-r7',ok:true,requestId:'a',build:'1.2.0-r7.5.5',snapshot:{mode:'PILOT'}},{requestId:'a'}).ok,'exact live build accepted');
+ ck(m.exports.transportResponse({protocol:'crm-demo-v1',release:'1.2.0-r7',ok:true,requestId:'a',build:'1.2.0-r7.5.5',snapshot:{mode:'PILOT'}},{requestId:'a'}).code==='VERSION','old GAS rejected by new UI');
+ ck(m.exports.transportResponse({protocol:'crm-demo-v1',release:'1.2.0-r7',ok:true,requestId:'a',build:'1.2.0-r7.5.6',snapshot:{mode:'PILOT'}},{requestId:'a'}).ok,'exact live build accepted');
  const frozen=a.maint({snapshot:{...next.snapshot,capabilities:{...next.snapshot.capabilities},card:{...next.snapshot.card}},catalog:{rows:[{canTake:true,canOpen:true}]}},true);
  ck(frozen.snapshot.workMaintenance&&!frozen.snapshot.card.canRecord&&!frozen.snapshot.card.canNote&&!frozen.snapshot.card.canSend&&!frozen.snapshot.card.canContact&&!frozen.catalog.rows[0].canTake&&frozen.catalog.rows[0].canOpen,'maintenance projection preserves read only access');
+ ck(!frozen.snapshot.card.draftScript&&!frozen.snapshot.card.draftHelp,'maintenance clears draft');
  ck(next.snapshot.card.canRecord,'projection never changes persisted state');
  return passed;
 }
