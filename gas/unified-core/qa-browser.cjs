@@ -455,7 +455,7 @@ async function main(){
    });
    await page.goto(origin+'/index.html');await page.waitForFunction(()=>!document.getElementById('nav-admin').disabled);await page.locator('#nav-admin').click();
    ck(await page.locator('#script-matrix-box').isVisible()&&await page.locator('#admin-import-jump').isVisible(),'new matrix and legacy editor preserved');
-   await page.locator('#script-matrix-box summary').click();await page.locator('#script-matrix-load').click();await page.locator('#script-matrix-list').getByRole('button',{name:'Проверить и опубликовать'}).waitFor();
+   await page.locator('#script-matrix-box > summary').click();await page.locator('#script-matrix-load').click();await page.locator('#script-matrix-list').getByRole('button',{name:'Проверить и опубликовать'}).waitFor();
    ck((await page.locator('#script-matrix-open').getAttribute('href')).endsWith('#gid=123')&&journal.length===0,'direct sheet and read-only list');
    await page.locator('#script-matrix-list').getByRole('button',{name:'Проверить и опубликовать'}).click();await page.locator('#script-matrix-preview').getByRole('button',{name:'Подтвердить публикацию'}).waitFor();
    ck((await page.locator('#script-matrix-preview').textContent()).includes('first {name}')&&journal.length===0,'full text preview no write');
