@@ -4142,3 +4142,122 @@ function webCRM_(e,cfg){
  }catch(_){return reply({ok:false,code:'SERVER'});}
  finally{if(locked)lock.releaseLock();}
 }
+
+
+// SCRIPT V1 / foundation. Additive only: legacy seed, replay and web behavior unchanged.
+// The matrix is a draft editor; published records must be immutable journal snapshots.
+const SCRIPT_MATRIX_SHEET_='Кампании и скрипты';
+const SCRIPT_MATRIX_HEADERS_=Object.freeze(['Кампания','Цель','Первое касание','Нет ответа','Есть интерес','Предложение','После результата','Критерий успеха','Интервал (дни)','Максимум касаний без ответа','Статус','ID кампании','Версия','Исходная версия CRM']);
+const SCRIPT_ROLES_=Object.freeze(['first','no_reply','interest','offer','after_result']);
+const SCRIPT_SUCCESS_=Object.freeze(['feedback','booking','purchase','return','referral','manual']);
+const SCRIPT_FACTS_=Object.freeze(['sent','reply','interest','feedback','offer','booking','purchase','attendance','return','referral','later','refused','optout','invalid','manual_success','no_reply_due']);
+function scriptText_(value,max){
+ require_(typeof value==='string'&&value.length<=max&&!/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\uFFFD]/.test(value),'Invalid script text');
+ return value.replace(/\r\n?/g,'\n').trim();
+}
+function scriptVariants_(value){
+ const v=scriptText_(value,3500);if(!v)return [];
+ const rows=v.split(/^\s*---\s*$/m).map(x=>x.trim());
+ require_(rows.length<=5&&rows.every(x=>x.length>0&&x.length<=600)&&new Set(rows).size===rows.length,'Invalid script variants');
+ return rows;
+}
+function scriptMatrixRow_(row){
+ require_(Array.isArray(row)&&row.length===SCRIPT_MATRIX_HEADERS_.length,'Invalid matrix width');
+ const name=scriptText_(row[0],80),goal=scriptText_(row[1],240),roles=Object.fromEntries(SCRIPT_ROLES_.map((k,i)=>[k,scriptVariants_(row[i+2])]));
+ const criterion=row[7],delay=row[8],cap=row[9],status=row[10],id=row[11],revision=row[12],sourceVersion=row[13];
+ require_(name&&goal&&SCRIPT_SUCCESS_.includes(criterion)&&Number.isSafeInteger(delay)&&delay>=1&&delay<=30&&Number.isSafeInteger(cap)&&cap>=1&&cap<=5,'Invalid campaign fields');
+ require_(['draft','active','archived'].includes(status)&&typeof id==='string'&&/^sc-[a-z0-9-]{1,60}$/.test(id)&&Number.isSafeInteger(revision)&&revision>=0&&Number.isSafeInteger(sourceVersion)&&sourceVersion>=1,'Invalid campaign identity');
+ return {id,revision,sourceVersion,name,goal,roles,criterion,delay,cap,status};
+}
+function scriptMatrixValidate_(rows){
+ require_(Array.isArray(rows)&&rows.length<=100,'Too many campaigns');
+ const records=rows.map(scriptMatrixRow_),ids=new Set();
+ for(const x of records){require_(!ids.has(x.id),'Duplicate campaign ID');ids.add(x.id);}
+ require_(records.filter(x=>x.status==='active').length<=1,'Only one active campaign in V1');
+ for(const x of records)if(x.status==='active')require_(x.revision>=1&&x.roles.first.length>0,'Published campaign requires first script');
+ return records;
+}
+// Read-only migration projection. Never infer that a reply or referral is an offer.
+function scriptMigrationDraft_(state){
+ require_(state&&state.cfg&&Number.isSafeInteger(state.cfg.version),'Invalid migration state');
+ const c=state.cfg,t=c.templates||{},h=c.helpTemplates||{},legacy=analyticsCampaign_(state,c.version);
+ const row=[c.campaign,c.goal,t.first||'',t.follow||'','','','','manual',c.followDays,2,'draft','sc-legacy-'+c.version,0,c.version];
+ // Keep the entire effective source in the manifest, not just mapped cells.
+ const inventory={campaign:legacy.key,version:c.version,templates:copy_(t),helpTemplates:copy_(h),contextDefaults:copy_(FOLLOW_CONTEXT)};
+ scriptMatrixValidate_([row]);
+ return {row,inventory,unmapped:Object.keys(t).filter(k=>!['first','follow'].includes(k)),helpGroups:Object.keys(h)};
+}
+function scriptPublishCandidate_(row,expectedRevision,sourceVersion){
+ const x=scriptMatrixRow_(row);
+ require_(x.status==='draft'&&x.revision===expectedRevision&&x.sourceVersion===sourceVersion,'Stale draft');
+ require_(x.roles.first.length>0,'First contact required');
+ return {...x,revision:x.revision+1,status:'active'};
+}
+function scriptRender_(text,firstName){
+ require_(typeof firstName==='string'&&firstName.length<=80,'Invalid first name');
+ // Literal replacement, not a regular-expression replacement string.
+ return text.split('{name}').join(firstName);
+}
+function scriptSuggest_(campaign,role,firstName,index=0){
+ require_(SCRIPT_ROLES_.includes(role)&&Number.isSafeInteger(index)&&index>=0,'Invalid template selection');
+ const variants=campaign.roles[role]||[];
+ if(!variants.length)return null;
+ require_(index<variants.length,'Invalid variant');
+ return {campaignId:campaign.id,revision:campaign.revision,role,variant:index,text:scriptRender_(variants[index],firstName)};
+}
+// Independent campaign progress and lifecycle facts. Caller must authenticate and record
+// actual actions; opening a messenger is not a fact. No external sends here.
+function scriptProgress_(campaign,progress,event){
+ require_(campaign.status==='active'&&progress&&progress.campaignId===campaign.id&&progress.revision===campaign.revision,'Campaign assignment version mismatch');
+ require_(event&&SCRIPT_FACTS_.includes(event.kind)&&analyticsTime_(event.at),'Invalid campaign event');
+ require_(['open','success','refused','exhausted','blocked'].includes(progress.status)&&Number.isSafeInteger(progress.attempts)&&progress.attempts>=0&&progress.attempts<=campaign.cap&&Number.isSafeInteger(progress.totalAttempts)&&progress.totalAttempts>=progress.attempts,'Invalid progress');
+ require_(!progress.lastAt||analyticsTime_(progress.lastAt)&&Date.parse(event.at)>=Date.parse(progress.lastAt),'Out-of-order fact');
+ const p=copy_(progress),kind=event.kind,day=day_(event.at);
+ p.lastAt=event.at;
+ if(kind==='optout'||kind==='invalid'){p.status='blocked';p.due='';p.next='none';return p;}
+ require_(p.status!=='blocked','Blocked contact');
+ // Post-result communication is a distinct optional task, not a renewed conversion.
+ if(p.status==='success'){require_(kind==='sent'||['reply','attendance','feedback','referral'].includes(kind),'Closed campaign');p.next='none';p.due='';return p;}
+ require_(p.status==='open','Closed campaign');
+ if(kind==='refused'){p.status='refused';p.due='';p.next='none';return p;}
+ if(kind==='sent'){
+  require_(p.attempts<campaign.cap,'Attempt limit reached');
+  p.attempts++;p.totalAttempts++;p.due=addDaysScript_(day,campaign.delay);p.next='wait';return p;
+ }
+ if(kind==='no_reply_due'){
+  require_(p.next==='wait'&&p.attempts>0&&p.due&&day>=p.due,'No reply not established');
+  p.due='';if(p.attempts>=campaign.cap||!campaign.roles.no_reply.length){p.status='exhausted';p.next='none';}else p.next='no_reply';return p;
+ }
+ if(kind==='later'){
+  require_(followDay_(event.due)&&event.due>=day,'Invalid agreed date');
+  p.due=event.due;p.next='manual';p.attempts=0;return p;
+ }
+ const success=campaign.criterion==='manual'?kind==='manual_success':kind===campaign.criterion;
+ if(success){p.status='success';p.due='';p.next=campaign.roles.after_result.length?'after_result':'none';return p;}
+ p.attempts=0;p.due='';p.next=kind==='interest'&&campaign.roles.interest.length?'interest':'manual';return p;
+}
+function addDaysScript_(day,n){return new Date(Date.parse(day+'T00:00:00Z')+n*86400000).toISOString().slice(0,10);}
+function scriptNewProgress_(campaign){
+ require_(campaign.status==='active','Campaign not published');
+ return {campaignId:campaign.id,revision:campaign.revision,status:'open',attempts:0,totalAttempts:0,due:'',next:'first',lastAt:''};
+}
+// Lifecycle is evidence, not a forced funnel position. Keep independent dates/facts.
+function scriptLifecycle_(prior,event){
+ require_(event&&SCRIPT_FACTS_.includes(event.kind)&&analyticsTime_(event.at),'Invalid lifecycle event');
+ const out=copy_(prior||{});
+ if(['reply','interest','booking','purchase','attendance','return','feedback','referral','optout','invalid'].includes(event.kind)){
+  const old=out[event.kind];if(!old||Date.parse(event.at)>=Date.parse(old))out[event.kind]=event.at;
+ }
+ return out;
+}
+// Editor-only diagnostic against GAS-selected book; never logs scripts, IDs or customer data.
+function previewCRMScriptMatrix(){
+ const cfg=config_(),lock=LockService.getScriptLock();
+ require_(lock.tryLock(5000),'CRM busy');
+ try{
+  const loaded=loadCRM_(cfg),book=SpreadsheetApp.openById(cfg.sheetId),draft=scriptMigrationDraft_(loaded.state);
+  const existing=book.getSheetByName(SCRIPT_MATRIX_SHEET_);
+  const result={readOnly:true,mode:cfg.mode,sourceVersion:loaded.state.cfg.version,legacyTemplates:Object.keys(draft.inventory.templates).length,legacyHelpGroups:draft.helpGroups.length,unmappedKeys:draft.unmapped,matrixExists:!!existing,clientCount:Object.keys(loaded.state.contacts).length};
+  console.log(JSON.stringify(result));return result;
+ }finally{lock.releaseLock();}
+}
