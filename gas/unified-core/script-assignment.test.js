@@ -1,4 +1,4 @@
-const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
+const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict'),crypto=require('node:crypto');
 const src=fs.readFileSync(path.join(__dirname,'Code.gs'),'utf8');
 const api=new Function(src+'\nreturn {init:initial_,draft:scriptMigrationDraft_,publish:scriptPublishCandidate_,reg:scriptRegistryApply_,parse:webParse_,web:webPlan_,replay:replayCRMJournal_,projection:scriptCardProjection_,assign:scriptAssignmentApply_,rowCheck:scriptAssignmentRowCheck_};')();
 let n=0;const ck=(x,m)=>{assert.ok(x,m);n++},fail=(f,m)=>{assert.throws(f,undefined,m);n++};
@@ -14,7 +14,7 @@ function publish(row,rev,base){
 const campaign=publish(row,0,0);
 function go(action,fields={}){
  const q=api.parse(JSON.stringify({protocol:'crm-demo-v1',initData:'fixture',requestId:(++seq).toString(16).padStart(32,'0'),action,...fields}));
- assert.ok(q,'valid request '+action);const r=api.web({state:s},'101',q,now,staff,admins,JSON.stringify(q.command),true,true);
+ assert.ok(q,'valid request '+action);const r=api.web({state:s},'101',q,now,staff,admins,crypto.createHash('sha256').update(JSON.stringify(q.command)).digest('hex'),true,true);
  assert.ok(r.ok,JSON.stringify(r));if(r.row){journal.push(r.row);s.seen.add(r.row[0]);s.webReceipts[r.row[0]]=JSON.parse(r.row[6]).receipt;}return r;
 }
 let card=go('next').snapshot.card,id=card.id;
