@@ -741,8 +741,8 @@ function followMake_(s,c,action,selected,due,goal,now,enabled,actionKey){
   if(!before&&!enabled)return null;
   const facts=analyticsFacts_(action,selected);
   const completed=!!before&&facts.confirmedContact;
-  const terminal=['closed','invalid','optout'].includes(c.status);
-  const disposition=before?(completed?'complete':terminal?'cancel':due?'reschedule':null):due&&!terminal?'schedule':null;
+  const terminal=['closed','invalid','optout'].includes(c.status),scriptCancel=scriptBookingWait_(s,c,action,selected,due)||scriptFinalMiss_(s,c,action,selected,due);
+  const disposition=before?(completed?'complete':terminal||scriptCancel?'cancel':due?'reschedule':null):due&&!terminal?'schedule':null;
   if(!disposition)return null;
   const id='f:'+c.owner+':'+c.id+':'+c.rev;
   let after=null;
@@ -773,7 +773,7 @@ function followApply_(s,op){
     require_(r.disposition==='schedule'?!r.before&&!!r.after:
       r.disposition==='reschedule'?!!r.before&&!!r.after&&!f.confirmedContact:
       r.disposition==='complete'?!!r.before&&f.confirmedContact:
-      !!r.before&&!r.after&&!f.confirmedContact&&['closed','invalid','optout'].includes(c.status),'Invalid follow-up transition');
+      !!r.before&&!r.after&&!f.confirmedContact&&(['closed','invalid','optout'].includes(c.status)||scriptBookingWait_(s,c,r.action,r.selected,'')||scriptFinalMiss_(s,c,r.action,r.selected,'')),'Invalid follow-up transition');
     if(r.before)require_(Date.parse(r.at)>=Date.parse(r.before.createdAt),'Follow-up before creation');
     if(r.after){
       const t=r.after;
@@ -2028,7 +2028,9 @@ function plan_(s,event,now,staff,admins){
       if(selected.includes('call_missed')){
         if(c.status==='closed')return stale();
         activity(c,'call_missed');if(draft.note)activity(c,'note',draft.note);
-        outcomePatch(c,{status:'waiting',due:due_(now,1)});
+        const transition=scriptMissedTransition_(s,c,now);
+        if(transition)patch(c,{...transition,...(transition.due&&event.kind==='web'&&event.web.nextDueDay?{due:followDate_(event.web.nextDueDay,now)}:{})});
+        else outcomePatch(c,{status:'waiting',due:due_(now,1)});
       }else{
         if(c.phase==='first'){
           if(!['claimed','ready'].includes(c.status))return stale();
@@ -2038,7 +2040,9 @@ function plan_(s,event,now,staff,admins){
         const primary=['booked','not_now','objection','interest','feedback','referral','talked','reply'].find(x=>selected.includes(x));
         selected.filter(x=>x!==primary).forEach(x=>activity(c,x));activity(c,primary);
         if(draft.note)activity(c,'note',draft.note);
-        if(primary==='booked')outcomePatch(c,{status:'closed',phase:'reply',due:''});
+        const transition=scriptOutcomeTransition_(s,c,selected,now);
+        if(transition)patch(c,transition);
+        else if(primary==='booked')outcomePatch(c,{status:'closed',phase:'reply',due:''});
         else if(primary==='not_now')outcomePatch(c,{status:'waiting',phase:'follow',due:due_(now,30)});
         else outcomePatch(c,{status:'ready',phase:primary==='feedback'?'referral':primary==='objection'?'clarify':'reply',due:now});
       }
@@ -2068,7 +2072,7 @@ function plan_(s,event,now,staff,admins){
     }
     if(k==='call_missed'){
       if(!['claimed','ready','waiting'].includes(c.status))return stale();
-      activity(c,k);patch(c,{status:'waiting',due:due_(now,1)});return afterActionView('next',c);
+      activity(c,k);patch(c,scriptMissedTransition_(s,c,now)||{status:'waiting',due:due_(now,1)});return afterActionView('next',c);
     }
     if(['reply','interest','feedback','referral','objection','talked','booked','not_now'].includes(k)){
       if(!['claimed','ready','waiting','closed'].includes(c.status))return stale();
@@ -2081,6 +2085,8 @@ function plan_(s,event,now,staff,admins){
         extendPlan(c);activity(c,'follow_sent');
       }
       activity(c,k);
+      const transition=scriptOutcomeTransition_(s,c,[k],now);
+      if(transition){patch(c,transition);return afterActionView(transition.status==='ready'?'card':'next',c);}
       if(k==='booked'){patch(c,{status:'closed',phase:'reply',due:''});return afterActionView('next',c);}
       if(k==='not_now'){patch(c,{status:'waiting',phase:'follow',due:due_(now,30)});return afterActionView('next',c);}
       if(k==='referral'){patch(c,{status:'ready',phase:'reply',due:now});return afterActionView('card',c);}
@@ -3843,8 +3849,8 @@ function webPlan_(loaded,a,request,now,staff,admins,digest,analyticsEnabled=fals
    const c=s.contacts[w.contactId];if(!c||c.owner!==a||c.rev!==w.rev||['optout','invalid'].includes(c.status))return {ok:false,code:'STALE'};
    return {ok:true,snapshot:snap(c.id,w.action==='history'?w.offset:0)};
  }
- if(s.mode==='DEMO'&&w.action==='sent'&&s.scriptAssignments?.[w.contactId]){
-  const c=s.contacts[w.contactId];if(c&&c.owner===a&&c.rev===w.rev){const next=scriptSentTransition_(s,c,now);if(w.nextDueDay&&next&&!next.due)return {ok:false,code:'REQUEST',snapshot:snap(c.id)};}
+ if(s.mode==='DEMO'&&s.scriptAssignments?.[w.contactId]&&w.nextDueDay&&['sent','outcome'].includes(w.action)){
+  const c=s.contacts[w.contactId];if(c&&c.owner===a&&c.rev===w.rev){const next=w.action==='sent'?scriptSentTransition_(s,c,now):w.selected.includes('call_missed')?scriptMissedTransition_(s,c,now):scriptOutcomeTransition_(s,c,w.selected,now);if(next&&(!next.due||w.action==='outcome'&&!w.selected.includes('call_missed')))return {ok:false,code:'REQUEST',snapshot:snap(c.id)};}
  }
  const day=day_(now),newCredit=creditPlan_(s,a,day)||(!roster_(s,a,day)&&analyticsEnabled&&creditEnabled);
  const before=(newCredit?explicitTouched_(s,a,day):touched_(s,a,day)).size;
@@ -4477,21 +4483,21 @@ function scriptCardProjection_(s,c,now,allowText){
  // Assignment is pinned by contact revision and time. Old facts inform lifecycle,
  // but do not count as a new campaign result. Void events remove corrected facts.
  const assigned=rows.filter(r=>Date.parse(r.at)>=Date.parse(a.at)&&Number(r.actionKey.split(':').pop())>=a.rev);
- let attempts=0,totalAttempts=0,lastSent='',role='first',status='open',due='',dueAt='',achievedAt='';
+ let attempts=0,totalAttempts=0,lastSent='',lastAttempt='',role='first',status='open',due='',dueAt='',achievedAt='';
  for(const r of assigned){
   const f=r.facts,kinds=scriptFactKinds_(r);
   if(f.optout||f.invalid){status='blocked';role='manual';due='';break;}
   if(status==='success'){if(f.sent)role='manual';continue;}
   if(kinds.includes(campaign.criterion)){status='success';achievedAt=r.at;role=campaign.roles.after_result.length?'after_result':'manual';due='';dueAt='';continue;}
-  if(f.sent){attempts++;totalAttempts++;lastSent=r.at;role='wait';dueAt=r.nextDue||due_(r.at,campaign.delay);due=day_(dueAt);}
+  if(f.sent||f.missedCall){attempts++;totalAttempts++;lastAttempt=f.sent?'message':'call';if(f.sent)lastSent=r.at;role='wait';dueAt=r.nextDue||due_(r.at,campaign.delay);due=day_(dueAt);}
   if(f.reply||f.interest||f.feedback||f.bookingReported||f.referral||f.objection||f.notNow){attempts=0;due='';dueAt='';role=f.interest&&campaign.roles.interest.length?'interest':'manual';}
-  if(f.missedCall||f.deferred){role='manual';due='';dueAt='';}
+  if(f.deferred&&role==='wait'&&r.nextDue&&attempts<campaign.cap){dueAt=r.nextDue;due=day_(dueAt);}
   // Legacy closed is ambiguous, not a confirmed refusal or purchase.
   if(f.closed){status='closed_unspecified';role='manual';due='';dueAt='';}
  }
  if(status==='open'&&role==='wait'&&Date.parse(now)>=Date.parse(dueAt)){
-  if(attempts>=campaign.cap||!campaign.roles.no_reply.length){status='exhausted';role='manual';due='';}
-  else role='no_reply';
+  if(attempts>=campaign.cap||lastAttempt==='message'&&!campaign.roles.no_reply.length){status='exhausted';role='manual';due='';}
+  else role=lastAttempt==='call'?'manual':'no_reply';
  }
  const manualTask=scriptManualTask_(s,c);
  const manualOverride=!!manualTask&&['open','exhausted'].includes(status);
@@ -4500,7 +4506,7 @@ function scriptCardProjection_(s,c,now,allowText){
  // The existing schedule/closure model has not yet been replaced; never expose
  // a send suggestion for a closed card or missing communication permission.
  const suggestion=allowText&&['claimed','ready'].includes(c.status)&&SCRIPT_ROLES_.includes(role)?scriptSuggest_(campaign,role,c.firstName):null;
- return {advisory:true,campaignId:a.campaignId,revision:a.revision,name:campaign.name,goal:campaign.goal,criterion:campaign.criterion,status,role,attempts,totalAttempts,lastSent,due,dueAt,manualOverride,achievedAt,lifecycle:all,suggestion};
+ return {advisory:true,campaignId:a.campaignId,revision:a.revision,name:campaign.name,goal:campaign.goal,criterion:campaign.criterion,status,role,attempts,totalAttempts,lastSent,lastAttempt,due,dueAt,manualOverride,achievedAt,lifecycle:all,suggestion};
 }
 
 // SCRIPT-05 increment B: the same approved DEMO card editor consumes the pinned
@@ -4537,6 +4543,7 @@ function scriptQueueAllowed_(s,c,now){
  if(s.mode!=='DEMO'||!s.scriptAssignments?.[c.id])return true;
  const p=scriptCardProjection_(s,c,now,false);
  if(p.manualOverride)return Date.parse(p.dueAt)<=Date.parse(now);
+ if(p.status==='open'&&c.status==='waiting'&&!c.due&&p.lifecycle.booking&&p.role==='manual')return false;
  if(p.status==='success')return p.role==='after_result'&&(!s.followups[c.id]?.due||Date.parse(s.followups[c.id].due)<=Date.parse(now));
  return p.status==='open'&&p.role!=='wait';
 }
@@ -4547,4 +4554,29 @@ function scriptSentTransition_(s,c,now){
  // Count actual message reports, not opens or implicit activity rows.
  const retry=p.attempts+1<campaign.cap&&campaign.roles.no_reply.length>0;
  return {status:'waiting',phase:'follow',due:retry?due_(now,campaign.delay):''};
+}
+
+// SCRIPT-06B1: factual outcomes and shared unanswered-attempt limit.
+// No acquisition is inferred from a reported booking.
+function scriptOutcomeTransition_(s,c,selected,now){
+ if(s.mode!=='DEMO'||!s.scriptAssignments?.[c.id])return null;
+ const p=scriptCardProjection_(s,c,now,false),campaign=scriptRegistryVersion_(s,p.campaignId,p.revision);
+ if(p.status==='success')return p.role==='after_result'?{status:'ready',phase:'reply',due:now}:{status:'closed',phase:'reply',due:''};
+ const kind={feedback:'feedback',booking:'booked',referral:'referral'}[campaign.criterion];
+ if(kind&&selected.includes(kind))return campaign.roles.after_result.length?{status:'ready',phase:'reply',due:now}:{status:'closed',phase:'reply',due:''};
+ if(selected.includes('booked'))return {status:'waiting',phase:'reply',due:''};
+ return null;
+}
+function scriptBookingWait_(s,c,action,selected,due){
+ return s.mode==='DEMO'&&!!s.scriptAssignments?.[c.id]&&c.status==='waiting'&&!due&&!c.due&&(action==='booked'||action==='multi'&&selected.includes('booked'));
+}
+function scriptMissedTransition_(s,c,now){
+ if(s.mode!=='DEMO'||!s.scriptAssignments?.[c.id])return null;
+ const p=scriptCardProjection_(s,c,now,false),campaign=scriptRegistryVersion_(s,p.campaignId,p.revision);
+ if(p.status==='success')return {status:'ready',phase:'reply',due:''}; // do not pretend accompaniment was completed
+ return {status:'waiting',phase:'follow',due:p.attempts+1<campaign.cap?due_(now,campaign.delay):''};
+}
+
+function scriptFinalMiss_(s,c,action,selected,due){
+ return s.mode==='DEMO'&&!!s.scriptAssignments?.[c.id]&&['waiting','ready'].includes(c.status)&&!due&&!c.due&&(action==='call_missed'||action==='multi'&&selected.includes('call_missed'));
 }
