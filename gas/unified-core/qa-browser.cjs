@@ -1,8 +1,9 @@
 // Real Chromium, local static files and synthetic core. No production network.
 const fs=require('node:fs'),path=require('node:path'),http=require('node:http'),assert=require('node:assert/strict');
 const {chromium}=require('playwright');
+const crypto=require('node:crypto');
 const src=fs.readFileSync(path.join(__dirname,'Code.gs'),'utf8');
-const api=new Function(src+'\nreturn {init:initial_,parse:webParse_,web:webPlan_,seed:dynConfigSeed_,tables:dynConfigTables_,draft:dynDraft_,applyConfig:dynJournalApply_,scriptDraft:scriptMigrationDraft_,scriptPublish:scriptPublishCandidate_,scriptRegistry:scriptRegistryApply_};')();
+const api=new Function(src+'\nreturn {init:initial_,parse:webParse_,web:webPlan_,seed:dynConfigSeed_,tables:dynConfigTables_,draft:dynDraft_,applyConfig:dynJournalApply_,scriptDraft:scriptMigrationDraft_,scriptPublish:scriptPublishCandidate_,scriptRegistry:scriptRegistryApply_,scriptMatrixWeb:scriptMatrixWeb_,scriptHeaders:SCRIPT_MATRIX_HEADERS_,replay:replayCRMJournal_};')();
 const settings={mode:'DEMO',storage:'event_log_v1',daily_goal:'2',follow_days:'3',campaign:'Test campaign',goal:'Feedback'};
 const contacts=Array.from({length:8},(_,i)=>['demo-'+String(i+1).padStart(2,'0'),'Демо '+(i+1),'','new','',0,'']);
 const scripts=['first','reply','follow','referral','clarify'].map(k=>[k,1,k+' {name}']);
@@ -431,6 +432,40 @@ async function main(){
    await page.locator('#script-fact-undo').click();await page.waitForFunction(()=>document.getElementById('status').textContent.includes('Факт отменён'));
    ck((await page.locator('#help-text').inputValue()).startsWith('Матрица,')&&calls.at(-1)==='script_fact_undo','undo returns original campaign stage');
    ck(!errors.length,'campaign browser errors: '+errors.join(';'));await ctx.close();
+  }
+  // Admin UI: real adapter, mocked workbook and replay, no real Google writes.
+  {
+   let state=api.init(settings,contacts,scripts),journal=[],data=[api.scriptHeaders.slice(),api.scriptDraft(state).row],calls=[],errors=[];
+   const cfg={mode:'DEMO',sheetId:'synthetic-book',staff,admins},props={getProperty:k=>({CRM_SCRIPT_MATRIX_WEB_ENABLED:'yes',CRM_SCRIPT_MATRIX_WEB_TARGET_ID:'synthetic-book',CRM_SCRIPT_PUBLICATION_REHEARSAL:'yes',CRM_WORK_MAINTENANCE:'yes'}[k]||null)};
+   const hash=x=>crypto.createHash('sha256').update(JSON.stringify(x)).digest('hex'),reload=()=>({state:api.replay(api.init(settings,contacts,scripts),journal)});
+   const sheet={getSheetId:()=>123,getLastRow:()=>data.length,getLastColumn:()=>14,getRange:()=>({getValues:()=>JSON.parse(JSON.stringify(data)),getFormulas:()=>data.map(r=>r.map(()=>''))})},book={getId:()=>cfg.sheetId,getSheetByName:()=>sheet};
+   const ctx=await browser.newContext({viewport:{width:390,height:800},reducedMotion:'reduce'}),page=await ctx.newPage();page.on('pageerror',e=>errors.push(String(e)));
+   await page.route('**/*',async route=>{
+    const url=route.request().url();
+    if(url.startsWith(origin+'/'))return route.continue();
+    if(url==='https://telegram.org/js/telegram-web-app.js')return route.fulfill({contentType:'application/javascript',body:"window.Telegram={WebApp:{initData:'synthetic',ready(){},expand(){},enableClosingConfirmation(){},disableClosingConfirmation(){}}};"});
+    if(url.startsWith('https://script.google.com/macros/s/')&&route.request().method()==='POST'){
+     const input=route.request().postDataJSON(),q=api.parse(JSON.stringify(input));calls.push(input.action);
+     let result;
+     if(input.action.startsWith('script_matrix_')){result=api.scriptMatrixWeb({state,history:{getLastRow:()=>journal.length+1,appendRow:r=>journal.push(JSON.parse(JSON.stringify(r)))}},cfg,props,'101',q,now,hash,()=>book,()=>{},reload);state=reload().state;}
+     else {assert.equal(input.action,'home');result=api.web({state},'101',q,now,staff,admins,hash(q.command),true,true);result.snapshot.capabilities.scriptMatrixAdmin=1;}
+     return route.fulfill({status:200,contentType:'application/json',headers:{'Access-Control-Allow-Origin':'*'},body:JSON.stringify({protocol,release:'1.2.0-r7',build:'1.2.0-r7.5.6',requestId:input.requestId,...result})});
+    }
+    return route.abort();
+   });
+   await page.goto(origin+'/index.html');await page.waitForFunction(()=>!document.getElementById('nav-admin').disabled);await page.locator('#nav-admin').click();
+   ck(await page.locator('#script-matrix-box').isVisible()&&await page.locator('#admin-import-jump').isVisible(),'new matrix and legacy editor preserved');
+   await page.locator('#script-matrix-box summary').click();await page.locator('#script-matrix-load').click();await page.locator('#script-matrix-list').getByRole('button',{name:'Проверить и опубликовать'}).waitFor();
+   ck((await page.locator('#script-matrix-open').getAttribute('href')).endsWith('#gid=123')&&journal.length===0,'direct sheet and read-only list');
+   await page.locator('#script-matrix-list').getByRole('button',{name:'Проверить и опубликовать'}).click();await page.locator('#script-matrix-preview').getByRole('button',{name:'Подтвердить публикацию'}).waitFor();
+   ck((await page.locator('#script-matrix-preview').textContent()).includes('first {name}')&&journal.length===0,'full text preview no write');
+   data[1][2]='updated {name}';await page.locator('#script-matrix-preview').getByRole('button',{name:'Подтвердить публикацию'}).click();await page.waitForFunction(()=>document.getElementById('status').className==='bad');
+   ck(journal.length===0&&await page.locator('#script-matrix-preview').getByRole('button',{name:'Подтвердить публикацию'}).count()===0,'conflict clears old approval');
+   await page.locator('#script-matrix-list').getByRole('button',{name:'Проверить и опубликовать'}).click();await page.locator('#script-matrix-preview').getByRole('button',{name:'Подтвердить публикацию'}).click();await page.waitForFunction(()=>document.getElementById('status').textContent.includes('Кампания опубликована'));
+   ck(journal.length===1&&(await page.locator('#script-matrix-list').textContent()).includes('Активна · версия 1'),'explicit publish and status');
+   await page.locator('#script-matrix-list').getByRole('button',{name:'Остановить кампанию'}).click();await page.locator('#script-matrix-preview').getByRole('button',{name:'Подтвердить остановку'}).click();await page.waitForFunction(()=>document.getElementById('status').textContent.includes('Кампания остановлена'));
+   ck(journal.length===2&&(await page.locator('#script-matrix-list').textContent()).includes('Неактивна'),'explicit archive');
+   ck(!errors.length,'matrix UI errors '+errors.join(';'));await ctx.close();
   }
   console.log(JSON.stringify({browser:'Chromium',passed:n}));
  }finally{if(browser)await browser.close();await new Promise(resolve=>server.close(resolve));}
