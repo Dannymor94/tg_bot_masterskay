@@ -3413,7 +3413,7 @@ function webParse_(raw){
  if(!v||typeof v!=='object'||Array.isArray(v)||v.protocol!==WEB_PROTOCOL_||
    typeof v.initData!=='string'||!v.initData||v.initData.length>8192||
    typeof v.requestId!=='string'||!/^[a-f0-9]{32}$/.test(v.requestId))return null;
- const fields={home:[],next:[],plan:[],evidence_search:['query'],evidence_view:['contactId','rev'],evidence_verify:['contactId','rev','basis','channels','purpose','evidence','expiresDay'],evidence_revoke:['contactId','rev'],staff_view:[],staff_availability:['target','operation','expected'],staff_access:['target','operation','expected'],staff_transfer:['target','recipient','expected'],admin_config:['version','field','value'],extra:['count'],report:['scope','period'],report_export:['scope','period'],catalog:['query','scope','stage','offset'],history:['contactId','rev','offset'],take:['contactId','rev'],open:['contactId','rev'],resume:['contactId','rev'],schedule:['contactId','rev','dueDay','goal'],note:['contactId','rev','note'],contact_edit:['contactId','rev','profile'],contact_check:['contactId','rev','channel'],contact_lookup:['contactId','rev','channel'],evidence_use:['contactId','rev','channel'],grant_permission:['contactId','rev','channel','basis','purpose','evidence'],revoke_permission:['contactId','rev'],archive_test:['contactId','rev','confirm'],optout:['contactId','rev'],invalid:['contactId','rev'],sent:['contactId','rev','channel'],skip:['contactId','rev'],
+ const fields={home:[],next:[],plan:[],evidence_search:['query'],evidence_view:['contactId','rev'],evidence_verify:['contactId','rev','basis','channels','purpose','evidence','expiresDay'],evidence_revoke:['contactId','rev'],staff_view:[],staff_availability:['target','operation','expected'],staff_access:['target','operation','expected'],staff_transfer:['target','recipient','expected'],admin_config:['version','field','value'],script_matrix_view:[],script_matrix_preview:['campaignId','operation'],script_matrix_apply:['campaignId','operation','approval'],extra:['count'],report:['scope','period'],report_export:['scope','period'],catalog:['query','scope','stage','offset'],history:['contactId','rev','offset'],take:['contactId','rev'],open:['contactId','rev'],resume:['contactId','rev'],schedule:['contactId','rev','dueDay','goal'],note:['contactId','rev','note'],contact_edit:['contactId','rev','profile'],contact_check:['contactId','rev','channel'],contact_lookup:['contactId','rev','channel'],evidence_use:['contactId','rev','channel'],grant_permission:['contactId','rev','channel','basis','purpose','evidence'],revoke_permission:['contactId','rev'],archive_test:['contactId','rev','confirm'],optout:['contactId','rev'],invalid:['contactId','rev'],sent:['contactId','rev','channel'],skip:['contactId','rev'],
    outcome:['contactId','rev','selected','note','stay','channel'],script_fact:['contactId','rev','fact'],script_fact_undo:['contactId','rev','factId'],undo:['undoKey']};
  if(typeof v.action!=='string'||!Object.prototype.hasOwnProperty.call(fields,v.action))return null;
  const extras=(v.action==='evidence_verify'?['script']:v.action==='evidence_search'?['filter','offset']:v.action==='catalog'?['pageSize','generation']:v.action==='outcome'?['reasons','needs','dictionaryVersion','nextDueDay','nextGoal']:v.action==='sent'?['note','nextDueDay','nextGoal']:['report','report_export'].includes(v.action)?['from','to','campaignKey','channel','employee']:[]).filter(k=>Object.prototype.hasOwnProperty.call(v,k));
@@ -3440,6 +3440,7 @@ function webParse_(raw){
    if(v.action==='staff_availability'&&!['pause','resume'].includes(v.operation)||v.action==='staff_access'&&!['add','remove'].includes(v.operation)||v.action==='staff_transfer'&&(!valid(v.recipient)||v.recipient===v.target))return null;
  }
  if(v.action==='admin_config'&&!adminEdit_(v))return null;
+ if(['script_matrix_preview','script_matrix_apply'].includes(v.action)&&(typeof v.campaignId!=='string'||!/^sc-[a-z0-9-]{1,60}$/.test(v.campaignId)||!['publish','archive'].includes(v.operation)||v.action==='script_matrix_apply'&&(typeof v.approval!=='string'||!/^[a-f0-9]{64}$/.test(v.approval))))return null;
  if(['report','report_export'].includes(v.action)&&!reportQuery_(v))return null;
  if(v.action==='history'&&(!Number.isSafeInteger(v.offset)||v.offset<0||v.offset>200000||v.offset%20!==0))return null;
  if(v.action==='schedule'&&(!followDay_(v.dueDay)||!followGoal_(v.goal)))return null;
@@ -4166,12 +4167,16 @@ function webCRM_(e,cfg){
    if(['staff_view','staff_access','staff_transfer','staff_availability'].includes(req.command.action)){
      const result=staffWeb_(loaded,cfg,props,a,req,maintenance);return reply({...result,session:auth.session,sessionExpires:auth.expires,build:CRM_BUILD_});
    }
+   if(SCRIPT_MATRIX_ACTIONS_.includes(req.command.action)){
+     const result=scriptMatrixWeb_(loaded,cfg,props,a,req,new Date().toISOString(),webDigest_,()=>SpreadsheetApp.openById(cfg.sheetId),()=>SpreadsheetApp.flush(),()=>loadCRM_(cfg));
+     return reply({...result,session:auth.session,sessionExpires:auth.expires,build:CRM_BUILD_});
+   }
    if(gate==='DISABLED'&&!loaded.state.seen.has('m:'+a+':'+req.requestId))return reply({ok:false,code:'DISABLED',maintenance:true});
    const result=['evidence_search','evidence_view','evidence_verify','evidence_revoke'].includes(req.command.action)?
      permissionEvidenceWeb_(loaded,cfg,props,a,req,new Date().toISOString(),maintenance,webDigest_(req.command)):
      webPlan_(loaded,a,req,new Date().toISOString(),cfg.staff,cfg.admins,webDigest_(req.command),analyticsEnabled_(),creditEnabled_(),props.getProperty('CRM_PERMISSION_EVIDENCE_ENABLED')==='yes',props.getProperty('CRM_CONTACT_LOOKUP_ENABLED')==='yes');
    if(result.row){if(maintenance)return reply({ok:false,code:'DISABLED',maintenance:true});if(journalCapacity_(loaded.history.getLastRow()).full)return reply({ok:false,code:'CAPACITY'});loaded.history.appendRow(result.row);SpreadsheetApp.flush();}
-   if(result.snapshot){result.snapshot.journal=journalCapacity_(loaded.history.getLastRow());maintenanceProjection_(result,maintenance);}
+   if(result.snapshot){result.snapshot.journal=journalCapacity_(loaded.history.getLastRow());maintenanceProjection_(result,maintenance);if(scriptMatrixWebAllowed_(loaded.state,cfg,props,a))result.snapshot.capabilities.scriptMatrixAdmin=1;}
    delete result.row;
    if(cfg.admins.includes(a)){if(result.snapshot?.reportOptions)result.snapshot.reportOptions.employeeLabels=Object.fromEntries(result.snapshot.reportOptions.employees.map(id=>[id,staffName_(props,id)+(cfg.staff.includes(id)?staffPaused_(loaded.state,id)?' · на паузе':'':' · бывший сотрудник')]));if(result.report?.members)for(const m of result.report.members)m.name=staffName_(props,m.actor)+(cfg.staff.includes(m.actor)?'':' · бывший сотрудник');}
    if(result.receipt){const r=result.receipt;result.receipt={id:r.id,action:r.action,before:r.before,after:r.after,quota:r.quota,outcomes:r.outcomes,channel:r.channel||null};}
@@ -4378,9 +4383,15 @@ function scriptRegistryApply_(state,event){
 }
 function scriptJournalApply_(state,row,payload){
  const key=String(row[0]),reg=scriptRegistry_(state);
- require_(key==='s:'+(reg.seq+1)&&analyticsTime_(String(row[1]))&&row[2]==='owner:script'&&row[3]===''&&row[4]==='script_registry'&&Number(row[5])===state.cfg.version&&row[7]==='OK','Invalid script journal provenance');
- require_(payload&&Object.keys(payload).join('|')==='ops'&&Array.isArray(payload.ops)&&payload.ops.length===1,'Invalid script journal payload');
+ require_(key==='s:'+(reg.seq+1)&&analyticsTime_(String(row[1]))&&row[3]===''&&row[4]==='script_registry'&&Number(row[5])===state.cfg.version&&row[7]==='OK','Invalid script journal provenance');
+ require_(payload&&Array.isArray(payload.ops)&&payload.ops.length===1,'Invalid script journal payload');
+ const r=payload.receipt;let alias='';
+ if(r){
+  require_(state.mode==='DEMO'&&Object.keys(payload).sort().join('|')==='ops|receipt'&&Object.keys(r).sort().join('|')==='action|actor|campaignId|digest|id|operation'&&typeof r.actor==='string'&&/^[1-9]\d{0,15}$/.test(r.actor)&&row[2]==='tg:'+r.actor&&/^[a-f0-9]{32}$/.test(r.id)&&/^[a-f0-9]{64}$/.test(r.digest)&&r.action==='script_matrix_apply'&&r.campaignId===payload.ops[0].id&&r.operation===payload.ops[0].action,'Invalid publication receipt');
+  alias='m:'+r.actor+':'+r.id;require_(!state.seen.has(alias),'Duplicate publication request');
+ }else require_(row[2]==='owner:script'&&Object.keys(payload).join('|')==='ops','Invalid owner publication');
  scriptRegistryApply_(state,payload.ops[0]);
+ if(alias){state.seen.add(alias);state.webReceipts[alias]=copy_(r);}
 }
 function scriptContent_(x){return {id:x.id,sourceVersion:x.sourceVersion,name:x.name,goal:x.goal,roles:x.roles,criterion:x.criterion,delay:x.delay,cap:x.cap};}
 function scriptRegistryPreview_(book,state,id,action,hash){
@@ -4406,21 +4417,21 @@ function scriptRegistryPreview_(book,state,id,action,hash){
  require_(typeof digest==='string'&&/^[a-f0-9]{64}$/.test(digest),'Invalid publication digest');
  return {changed:!!event,digest,base:reg.seq,active:copy_(reg.active),id,action,revision:event?.revision||latest,event};
 }
-function scriptRegistryPrepare_(book,loaded,id,action,approvedDigest,now,hash){
+function scriptRegistryPrepare_(book,loaded,id,action,approvedDigest,now,hash,receipt=null){
  const preview=scriptRegistryPreview_(book,loaded.state,id,action,hash);
  require_(approvedDigest===preview.digest,'Draft or published state changed after preview');
  if(!preview.changed)return {changed:false,revision:preview.revision};
  require_(analyticsTime_(now)&&!journalCapacity_(loaded.history.getLastRow()).full,'Journal full or invalid time');
- const key='s:'+(preview.base+1),payload={ops:[preview.event]},body=JSON.stringify(payload);
+ const key='s:'+(preview.base+1),payload={ops:[preview.event],...(receipt?{receipt}:{})},body=JSON.stringify(payload);
  require_(!loaded.state.seen.has(key)&&body.length<45000,'Invalid or oversized publication event');
  // Verify on detached state before the only append. Never mutate the loaded state in preview.
- const trial={cfg:loaded.state.cfg,scriptRegistry:copy_(scriptRegistry_(loaded.state))};
- const row=[key,now,'owner:script','','script_registry',loaded.state.cfg.version,body,'OK'];
+ const trial={mode:loaded.state.mode,cfg:loaded.state.cfg,scriptRegistry:copy_(scriptRegistry_(loaded.state)),seen:new Set(loaded.state.seen),webReceipts:{}};
+ const row=[key,now,receipt?'tg:'+receipt.actor:'owner:script','','script_registry',loaded.state.cfg.version,body,'OK'];
  scriptJournalApply_(trial,row,payload);
  return {changed:true,revision:preview.revision,row,expectedActive:copy_(trial.scriptRegistry.active)};
 }
-function scriptRegistryCommit_(book,loaded,id,action,approvedDigest,now,hash,flush,reload){
- const p=scriptRegistryPrepare_(book,loaded,id,action,approvedDigest,now,hash);
+function scriptRegistryCommit_(book,loaded,id,action,approvedDigest,now,hash,flush,reload,receipt=null){
+ const p=scriptRegistryPrepare_(book,loaded,id,action,approvedDigest,now,hash,receipt);
  if(!p.changed)return p;
  // If values changed since preparation, do not append. Later direct Sheet edits are new drafts.
  const check=scriptRegistryPreview_(book,loaded.state,id,action,hash);
@@ -4429,6 +4440,7 @@ function scriptRegistryCommit_(book,loaded,id,action,approvedDigest,now,hash,flu
  const readback=reload().state,actual=scriptRegistry_(readback),event=JSON.parse(p.row[6]).ops[0];
  require_(readback.seen.has(p.row[0])&&actual.seq===event.base+1&&JSON.stringify(actual.active)===JSON.stringify(p.expectedActive),'Publication readback failed; inspect journal before retry');
  if(event.action==='publish')require_(JSON.stringify(scriptRegistryVersion_(readback,id,event.revision))===JSON.stringify(event.snapshot),'Snapshot readback failed; inspect journal before retry');
+ if(receipt)require_(JSON.stringify(readback.webReceipts['m:'+receipt.actor+':'+receipt.id])===JSON.stringify(receipt),'Publication receipt readback failed');
  return {changed:true,revision:p.revision,seq:actual.seq,active:copy_(actual.active)};
 }
 // Owner-only editor rehearsal. Production gate deliberately closed until the
@@ -4658,4 +4670,56 @@ function scriptFactRowCheck_(ops,key,actor,receipt){
  require_(actor==='tg:'+r.actor&&receipt.actor===r.actor&&receipt.action===(add?'script_fact':'script_fact_undo')&&receipt.cardId===r.clientId&&receipt.cardRev===r.contactRev&&receipt.before===receipt.after&&receipt.channel===null&&Array.isArray(receipt.outcomes)&&!receipt.outcomes.length&&p?.type==='contact'&&p.id===r.clientId&&JSON.stringify(p.patch)===JSON.stringify({...(add?r.after:r.restore),rev:r.contactRev})&&ops.length===(hasTask?3:2),'Invalid lifecycle provenance');
  if(hasTask)require_(add?ops[2].type==='followup_v1'&&ops[2].record.action==='script_fact'&&ops[2].record.actionKey===r.actionKey&&p.followupExpected===ops[2].record.id:ops[2].type==='followup_void_v1'&&ops[2].id===r.taskId&&ops[2].key===r.actionKey,'Invalid lifecycle task provenance');
  else require_(!p.followupExpected,'Unexpected lifecycle task');
+}
+
+// SCRIPT-07A: one editable matrix in Sheets; Mini App reads, previews and
+// publishes the exact inspected snapshot. No web write to draft cells.
+const SCRIPT_MATRIX_ACTIONS_=Object.freeze(['script_matrix_view','script_matrix_preview','script_matrix_apply']);
+function scriptMatrixWebAllowed_(s,cfg,props,actor){
+ return cfg.mode==='DEMO'&&s.mode==='DEMO'&&cfg.staff.includes(actor)&&cfg.admins.includes(actor)&&!staffPaused_(s,actor)&&props.getProperty('CRM_PILOT_ENABLED')!=='yes'&&props.getProperty('CRM_SCRIPT_MATRIX_WEB_ENABLED')==='yes'&&props.getProperty('CRM_SCRIPT_MATRIX_WEB_TARGET_ID')===cfg.sheetId;
+}
+function scriptMatrixAdminProjection_(book,state,hash){
+ const reg=scriptRegistry_(state),sheet=book.getSheetByName(SCRIPT_MATRIX_SHEET_),id=book.getId();
+ require_(typeof id==='string'&&/^[A-Za-z0-9_-]+$/.test(id),'Invalid workbook ID');
+ const result={schema:1,exists:!!sheet,valid:false,sourceVersion:state.cfg.version,seq:reg.seq,active:copy_(reg.active),rows:[],url:'https://docs.google.com/spreadsheets/d/'+id+'/edit'};
+ if(!sheet){result.issue='Лист кампаний ещё не создан.';return result;}
+ const gid=sheet.getSheetId();require_(Number.isSafeInteger(gid)&&gid>=0,'Invalid sheet ID');result.url+='#gid='+gid;
+ let matrix;try{matrix=scriptMatrixRead_(sheet);}catch(_){result.issue='Проверьте заголовки, значения, формулы и уникальность ID в таблице.';return result;}
+ result.valid=true;result.issue='';
+ for(const x of matrix.records){
+  const revision=reg.latest[x.id]||0,active=reg.active?.id===x.id,prior=revision?reg.versions[x.id][revision]:null,changed=!prior||JSON.stringify(scriptContent_(x))!==JSON.stringify(scriptContent_(prior));
+  const baseline=x.sourceVersion===state.cfg.version&&(x.revision===0||x.revision===revision);
+  result.rows.push({id:x.id,name:x.name,goal:x.goal,criterion:x.criterion,revision,status:active?'active':revision?'inactive':'draft',changed,baseline,canPublish:x.status==='draft'&&baseline&&x.roles.first.length>0&&(!active||changed),canArchive:active,inSheet:true});
+ }
+ // Published history remains manageable even if someone removes a draft row.
+ for(const id of Object.keys(reg.latest))if(!result.rows.some(x=>x.id===id)){
+  const revision=reg.latest[id],p=reg.versions[id][revision],active=reg.active?.id===id;
+  result.rows.push({id,name:p.name,goal:p.goal,criterion:p.criterion,revision,status:active?'active':'inactive',changed:false,baseline:false,canPublish:false,canArchive:active,inSheet:false});
+ }
+ return result;
+}
+function scriptMatrixWeb_(loaded,cfg,props,actor,req,now,hash,open,flush,reload){
+ const s=loaded.state,w=req.command,key='m:'+actor+':'+req.requestId;
+ if(!cfg.staff.includes(actor)||!cfg.admins.includes(actor))return {ok:false,code:'FORBIDDEN'};
+ if(!scriptMatrixWebAllowed_(s,cfg,props,actor))return {ok:false,code:'DISABLED'};
+ const digest=hash(w),prior=s.webReceipts[key];
+ if(s.seen.has(key)&&(!prior||prior.digest!==digest||prior.action!==w.action||w.action!=='script_matrix_apply'))return {ok:false,code:'CONFLICT'};
+ const book=open();require_(book.getId()===cfg.sheetId,'Workbook mismatch');
+ const projection=state=>({...scriptMatrixAdminProjection_(book,state,hash),canApply:props.getProperty('CRM_SCRIPT_PUBLICATION_REHEARSAL')==='yes'&&props.getProperty('CRM_WORK_MAINTENANCE')==='yes'});
+ if(prior)return {ok:true,replayed:true,scriptMatrix:projection(s),publication:{id:prior.campaignId,action:prior.operation,confirmed:true}};
+ if(w.action==='script_matrix_view')return {ok:true,scriptMatrix:projection(s)};
+ if(!['script_matrix_preview','script_matrix_apply'].includes(w.action))return {ok:false,code:'REQUEST'};
+ let p;try{p=scriptRegistryPreview_(book,s,w.campaignId,w.operation,hash);}catch(_){return {ok:false,code:'REQUEST',scriptMatrix:projection(s)};}
+ if(w.action==='script_matrix_preview'){
+  const record=p.event?.snapshot||scriptRegistryVersion_(s,w.campaignId,p.revision);
+  return {ok:true,scriptMatrix:projection(s),scriptPreview:{id:p.id,action:p.action,digest:p.digest,changed:p.changed,revision:p.revision,record,previousActive:copy_(p.active)}};
+ }
+ if(props.getProperty('CRM_SCRIPT_PUBLICATION_REHEARSAL')!=='yes'||props.getProperty('CRM_WORK_MAINTENANCE')!=='yes')return {ok:false,code:'DISABLED'};
+ if(w.approval!==p.digest)return {ok:false,code:'CONFLICT',scriptMatrix:projection(s)};
+ if(!p.changed)return {ok:true,scriptMatrix:projection(s),publication:{id:p.id,action:p.action,confirmed:true,changed:false}};
+ if(journalCapacity_(loaded.history.getLastRow()).full)return {ok:false,code:'CAPACITY'};
+ const receipt={actor,id:req.requestId,digest,action:w.action,campaignId:w.campaignId,operation:w.operation};
+ const result=scriptRegistryCommit_(book,loaded,w.campaignId,w.operation,w.approval,now,hash,flush,reload,receipt);
+ const current=reload().state;
+ return {ok:true,scriptMatrix:projection(current),publication:{id:p.id,action:p.action,confirmed:true,changed:result.changed,revision:result.revision}};
 }

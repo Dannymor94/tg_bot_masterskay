@@ -1,0 +1,36 @@
+const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict'),crypto=require('node:crypto');
+const src=fs.readFileSync(path.join(__dirname,'Code.gs'),'utf8');
+const api=new Function(src+'\nreturn {init:initial_,draft:scriptMigrationDraft_,headers:SCRIPT_MATRIX_HEADERS_,parse:webParse_,web:scriptMatrixWeb_,replay:replayCRMJournal_,registry:scriptRegistry_,allowed:scriptMatrixWebAllowed_};')();
+let n=0;const ck=(x,m)=>{assert.ok(x,m);n++};
+const settings={mode:'DEMO',storage:'event_log_v1',daily_goal:'10',follow_days:'3',campaign:'Original',goal:'Feedback'},scripts=['first','reply','follow','referral','clarify'].map(k=>[k,1,k+' {name}']);
+const init=()=>api.init(settings,[],scripts),now='2026-12-14T12:00:00Z',hash=x=>crypto.createHash('sha256').update(JSON.stringify(x)).digest('hex'),clone=x=>JSON.parse(JSON.stringify(x));
+let s=init(),r=api.draft(s).row,data=[api.headers.slice(),r.slice()],journal=[],seq=0,opens=0,exists=true,formula=false,full=false;const id=r[11];
+const sheet={getSheetId:()=>123,getLastRow:()=>data.length,getLastColumn:()=>14,getRange:()=>({getValues:()=>clone(data),getFormulas:()=>data.map(row=>row.map(()=>formula?'=1':''))})};
+const book={getId:()=> 'synthetic-book',getSheetByName:()=>exists?sheet:null};
+const cfg={mode:'DEMO',sheetId:'synthetic-book',staff:['101','202'],admins:['101']},p={CRM_SCRIPT_MATRIX_WEB_ENABLED:'yes',CRM_SCRIPT_MATRIX_WEB_TARGET_ID:'synthetic-book',CRM_SCRIPT_PUBLICATION_REHEARSAL:'yes',CRM_WORK_MAINTENANCE:'yes'},props={getProperty:k=>p[k]||null};
+const reload=()=>({state:api.replay(init(),journal)}),loaded=()=>({state:s,history:{getLastRow:()=>full?10001:journal.length+1,appendRow:r=>journal.push(clone(r))}});
+function go(action,fields={},actor='101',requestId){
+ const q=api.parse(JSON.stringify({protocol:'crm-demo-v1',initData:'fixture',requestId:requestId||(++seq).toString(16).padStart(32,'0'),action,...fields}));
+ assert.ok(q,action);const result=api.web(loaded(),cfg,props,actor,q,now,hash,()=>{opens++;return book;},()=>{},reload);s=reload().state;return result;
+}
+ck(go('script_matrix_view',{},'202').code==='FORBIDDEN'&&opens===0,'staff cannot read scripts admin');p.CRM_SCRIPT_MATRIX_WEB_ENABLED='no';ck(go('script_matrix_view').code==='DISABLED'&&opens===0,'gate before read');p.CRM_SCRIPT_MATRIX_WEB_ENABLED='yes';
+cfg.mode='PILOT';ck(go('script_matrix_view').code==='DISABLED'&&opens===0,'PILOT closed');cfg.mode='DEMO';
+p.CRM_SCRIPT_MATRIX_WEB_TARGET_ID='wrong';ck(go('script_matrix_view').code==='DISABLED'&&opens===0,'wrong workbook closed');p.CRM_SCRIPT_MATRIX_WEB_TARGET_ID=cfg.sheetId;
+exists=false;ck(!go('script_matrix_view').scriptMatrix.exists,'missing matrix explained');exists=true;
+formula=true;ck(!go('script_matrix_view').scriptMatrix.valid,'invalid matrix explained');formula=false;
+let v=go('script_matrix_view').scriptMatrix;ck(v.rows.length===1&&v.rows[0].canPublish&&v.url.endsWith('#gid=123')&&journal.length===0,'read only and link');
+const fields={campaignId:id,operation:'publish'};let preview=go('script_matrix_preview',fields).scriptPreview;ck(preview.changed&&preview.record.roles.first[0]===r[2]&&journal.length===0,'preview actual text');
+let apply={...fields,approval:preview.digest};data[1][2]='changed';ck(go('script_matrix_apply',apply).code==='CONFLICT'&&journal.length===0,'stale preview no write');data[1][2]=r[2];
+p.CRM_WORK_MAINTENANCE='no';ck(go('script_matrix_apply',apply).code==='DISABLED'&&journal.length===0,'explicit rehearsal maintenance');p.CRM_WORK_MAINTENANCE='yes';
+full=true;ck(go('script_matrix_apply',apply).code==='CAPACITY'&&journal.length===0,'capacity check');full=false;
+const req='a'.repeat(32);let result=go('script_matrix_apply',apply,'101',req);ck(result.publication.confirmed&&result.scriptMatrix.rows[0].status==='active'&&journal.length===1,'publish once');
+ck(journal[0][2]==='tg:101'&&s.seen.has('m:101:'+req),'actor audit and receipt replay');
+ck(go('script_matrix_apply',apply,'101',req).replayed&&journal.length===1,'lost response retry');
+ck(go('script_matrix_apply',{...apply,approval:'b'.repeat(64)},'101',req).code==='CONFLICT','request identity conflict');
+ck(go('script_matrix_apply',apply).code==='CONFLICT'&&journal.length===1,'old approval rejected');
+v=go('script_matrix_view').scriptMatrix;ck(!v.rows[0].canPublish&&!v.rows[0].changed,'published unchanged');
+data[1][2]='second';preview=go('script_matrix_preview',fields).scriptPreview;ck(preview.revision===2,'next version');
+go('script_matrix_apply',{...fields,approval:preview.digest});ck(api.registry(s).versions[id][1].roles.first[0]===r[2]&&api.registry(s).versions[id][2].roles.first[0]==='second','versions retained');
+const archive={campaignId:id,operation:'archive'},a=go('script_matrix_preview',archive).scriptPreview;go('script_matrix_apply',{...archive,approval:a.digest});ck(!api.registry(s).active&&journal.length===3,'archive');
+const bad=clone(journal);bad[0][2]='tg:202';assert.throws(()=>api.replay(init(),bad));n++;
+console.log(JSON.stringify({passed:n}));
