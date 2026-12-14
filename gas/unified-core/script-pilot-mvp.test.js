@@ -1,0 +1,47 @@
+// Production-like catalog-only fixtures, no real external calls or Google writes.
+const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict'),crypto=require('node:crypto'),ui=require('./pages/workspace.js');
+const api=new Function(fs.readFileSync(path.join(__dirname,'Code.gs'),'utf8')+'\nreturn {init:initial_,draft:scriptMigrationDraft_,headers:SCRIPT_MATRIX_HEADERS_,parse:webParse_,matrix:scriptMatrixWeb_,allowed:scriptMatrixWebAllowed_,enabled:scriptMatrixPilotEnabled_,web:webPlan_,replay:replayCRMJournal_,registry:scriptRegistry_,card:scriptPilotCardText_,maintenance:maintenanceProjection_};')();
+const settings={mode:'PILOT',storage:'event_log_v1',daily_goal:'2',follow_days:'3',campaign:'Original',goal:'Feedback'},rows=Array.from({length:6},(_,i)=>['pilot-'+String(i+1).padStart(6,'0'),'Тест Имя '+(i+1),'1202555010'+i,'new','',0,'','Имя','unknown','unknown']),scripts=['first','reply','follow','referral','clarify'].map(k=>[k,1,k+' {name}']);
+const init=()=>api.init(settings,rows,scripts),clone=x=>JSON.parse(JSON.stringify(x)),hash=x=>crypto.createHash('sha256').update(JSON.stringify(x)).digest('hex');
+let s=init(),journal=[],seq=0,n=0,now='2026-12-14T12:00:00Z';const staff=['101','202'],admins=['101'],ck=(x,m)=>{assert.ok(x,m);n++};
+const cfg={mode:'PILOT',sheetId:'pilot-book',staff,admins},p={CRM_PILOT_ENABLED:'yes',CRM_SCRIPT_MATRIX_WEB_ENABLED:'yes',CRM_SCRIPT_MATRIX_WEB_TARGET_ID:'pilot-book'},props={getProperty:k=>p[k]||null};
+const row=api.draft(s).row;row[2]='Matrix {name}';row[3]='Follow matrix';row[4]='Interest matrix';row[5]='Offer matrix';row[6]='After result';
+const id=row[11],data=[api.headers.slice(),row],sheet={getSheetId:()=>123,getLastRow:()=>data.length,getLastColumn:()=>14,getRange:()=>({getValues:()=>clone(data),getFormulas:()=>data.map(r=>r.map(()=>''))}),appendRow:r=>data.push(clone(r))};
+const book={getId:()=>cfg.sheetId,getSheetByName:()=>sheet},reload=()=>({state:api.replay(init(),journal)}),loaded=()=>({state:s,history:{getLastRow:()=>journal.length+1,appendRow:r=>journal.push(clone(r))}});
+const req=(action,fields={},requestId)=>{const q=api.parse(JSON.stringify({protocol:'crm-demo-v1',initData:'fixture',requestId:requestId||(++seq).toString(16).padStart(32,'0'),action,...fields}));assert.ok(q,action);return q};
+function matrix(action,fields={},actor='101',requestId){const r=api.matrix(loaded(),cfg,props,actor,req(action,fields,requestId),now,hash,()=>book,()=>{},reload);s=reload().state;return r;}
+function go(action,fields={},actor='101',enabled=api.enabled(cfg,props)){const q=req(action,fields),r=api.web(loaded(),actor,q,now,staff,admins,hash(q.command),true,true,true,true,enabled);if(r.row){journal.push(r.row);s=reload().state;}return r;}
+let c=go('next').snapshot.card;const client=c.id;ck(c.draftScript==='first Имя'&&!c.canContact,'existing assigned unverified client before activation');
+ck(matrix('script_matrix_view').code==='DISABLED','explicit PILOT opt in required');
+p.CRM_SCRIPT_MATRIX_PILOT_ENABLED='yes';ck(matrix('script_matrix_view',{},'202').code==='FORBIDDEN','employee cannot admin');
+p.CRM_SCRIPT_MATRIX_WEB_TARGET_ID='wrong';ck(matrix('script_matrix_view').code==='DISABLED'&&!api.enabled(cfg,props),'wrong workbook denied');p.CRM_SCRIPT_MATRIX_WEB_TARGET_ID='pilot-book';
+p.CRM_WORK_MAINTENANCE='yes';const fields={campaignId:id,operation:'publish'},preview=matrix('script_matrix_preview',fields).scriptPreview,approval={...fields,approval:preview.digest};
+ck(matrix('script_matrix_apply',approval).code==='DISABLED','maintenance needs explicit approval');
+p.CRM_SCRIPT_PUBLICATION_REHEARSAL='yes';const before=s.contacts[client],key='a'.repeat(32);
+ck(matrix('script_matrix_apply',approval,'101',key).publication.confirmed,'authorized initial publication');
+ck(matrix('script_matrix_apply',approval,'101',key).replayed,'lost response retry');
+ck(JSON.stringify(s.contacts[client])===JSON.stringify(before)&&!s.scriptAssignments,'publication no contact mutation or assignment');
+delete p.CRM_SCRIPT_PUBLICATION_REHEARSAL;delete p.CRM_WORK_MAINTENANCE;
+c=go('open',{contactId:client,rev:s.contacts[client].rev}).snapshot.card;
+ck(c.draftScript==='Matrix Имя'&&!c.canContact&&!c.script&&ui.cardMessageModel(c).draftOnly,'already assigned client gets safe draft');
+ck(!ui.composeTarget({snapshot:{mode:'PILOT',card:c},view:'card'},'wa',c.draftScript),'draft not approved handoff');
+ck(!go('open',{contactId:client,rev:c.rev},'202').ok,'foreign card denied');
+const grant={contactId:client,rev:c.rev,channel:'wa',basis:'request',purpose:'Synthetic requested response',evidence:'Synthetic documented request'};
+c=go('grant_permission',grant).snapshot.card;
+ck(c.script==='Matrix Имя'&&c.canContact&&c.allowedChannel==='wa'&&ui.cardMessageModel(c).manual,'current grant gets matrix editor');
+ck(ui.channelPermitted({mode:'PILOT',card:c},'wa',Date.parse(now))&&!ui.channelPermitted({mode:'PILOT',card:c},'tg',Date.parse(now)),'permission channel unchanged');
+ck(c.help.groups.some(g=>g.key==='offer')&&c.help.groups.some(g=>g.key==='after_result'),'manual alternatives');
+const blocked=clone(c);const evidenceContact={...s.contacts[client],permissionEvidence:{evidence:null}};api.card(s,evidenceContact,blocked,now);ck(JSON.stringify(blocked)===JSON.stringify(c),'evidence-specific text untouched');
+const old=clone(c);data[1][2]='Updated {name}';const q=matrix('script_matrix_preview',fields).scriptPreview;data[1][2]='Conflicting';ck(matrix('script_matrix_apply',{...fields,approval:q.digest}).code==='CONFLICT','stale approval');
+data[1][2]='Updated {name}';const next=matrix('script_matrix_preview',fields).scriptPreview;ck(matrix('script_matrix_apply',{...fields,approval:next.digest}).publication.confirmed,'routine publish without maintenance');
+c=go('open',{contactId:client,rev:s.contacts[client].rev}).snapshot.card;
+ck(c.script==='Updated Имя'&&c.rev===old.rev&&c.campaignPreview.revision===2&&api.registry(s).versions[id][1].roles.first[0]==='Matrix {name}','same card gets latest published text, previous immutable');
+const disabled=go('open',{contactId:client,rev:c.rev},'101',false).snapshot.card;ck(disabled.script==='first Имя'&&!disabled.campaignPreview,'compatible fallback when feature flag off');
+const m={snapshot:{card:clone(c),capabilities:{}}};api.maintenance(m,true);ck(!m.snapshot.card.campaignPreview&&!m.snapshot.card.script&&!m.snapshot.card.canContact,'maintenance clears text');
+const r=go('sent',{contactId:client,rev:c.rev,channel:'wa'});ck(r.ok&&r.snapshot.progress.count===1&&!s.scriptAssignments,'existing confirmed send and daily credit');
+ck(!Object.values(s.interactions).some(x=>x.scriptUse),'no PILOT attribution');
+const second=go('next',{},'202').snapshot.card;ck(second.id!==client&&second.draftScript==='Updated Имя','second employee fresh card');
+const replay=api.replay(init(),journal);ck(JSON.stringify(replay.contacts)===JSON.stringify(s.contacts)&&JSON.stringify(replay.scriptRegistry)===JSON.stringify(s.scriptRegistry),'full journal replay');
+const archive={campaignId:id,operation:'archive'},a=matrix('script_matrix_preview',archive).scriptPreview;ck(matrix('script_matrix_apply',{...archive,approval:a.digest}).publication.confirmed,'archive');
+const fallback=go('open',{contactId:second.id,rev:s.contacts[second.id].rev},'202').snapshot.card;ck(fallback.draftScript==='first Имя'&&!fallback.campaignPreview,'archive reverts legacy text without mutation');
+console.log(JSON.stringify({passed:n}));
