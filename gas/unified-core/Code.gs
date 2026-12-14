@@ -4482,12 +4482,12 @@ function scriptCardProjection_(s,c,now,allowText){
   const f=r.facts,kinds=scriptFactKinds_(r);
   if(f.optout||f.invalid){status='blocked';role='manual';due='';break;}
   if(status==='success'){if(f.sent)role='manual';continue;}
-  if(kinds.includes(campaign.criterion)){status='success';achievedAt=r.at;role=campaign.roles.after_result.length?'after_result':'manual';due='';continue;}
+  if(kinds.includes(campaign.criterion)){status='success';achievedAt=r.at;role=campaign.roles.after_result.length?'after_result':'manual';due='';dueAt='';continue;}
   if(f.sent){attempts++;totalAttempts++;lastSent=r.at;role='wait';dueAt=r.nextDue||due_(r.at,campaign.delay);due=day_(dueAt);}
-  if(f.reply||f.interest||f.feedback||f.bookingReported||f.referral||f.objection||f.notNow){attempts=0;due='';role=f.interest&&campaign.roles.interest.length?'interest':'manual';}
-  if(f.missedCall||f.deferred){role='manual';due='';}
+  if(f.reply||f.interest||f.feedback||f.bookingReported||f.referral||f.objection||f.notNow){attempts=0;due='';dueAt='';role=f.interest&&campaign.roles.interest.length?'interest':'manual';}
+  if(f.missedCall||f.deferred){role='manual';due='';dueAt='';}
   // Legacy closed is ambiguous, not a confirmed refusal or purchase.
-  if(f.closed){status='closed_unspecified';role='manual';due='';}
+  if(f.closed){status='closed_unspecified';role='manual';due='';dueAt='';}
  }
  if(status==='open'&&role==='wait'&&Date.parse(now)>=Date.parse(dueAt)){
   if(attempts>=campaign.cap||!campaign.roles.no_reply.length){status='exhausted';role='manual';due='';}
@@ -4496,7 +4496,7 @@ function scriptCardProjection_(s,c,now,allowText){
  const manualTask=scriptManualTask_(s,c);
  const manualOverride=!!manualTask&&['open','exhausted'].includes(status);
  if(manualOverride){role='manual';dueAt=manualTask.due;due=day_(dueAt);}
- if(c.status==='optout'||c.status==='invalid'||c.testArchived){status='blocked';role='manual';due='';}
+ if(c.status==='optout'||c.status==='invalid'||c.testArchived){status='blocked';role='manual';due='';dueAt='';}
  // The existing schedule/closure model has not yet been replaced; never expose
  // a send suggestion for a closed card or missing communication permission.
  const suggestion=allowText&&['claimed','ready'].includes(c.status)&&SCRIPT_ROLES_.includes(role)?scriptSuggest_(campaign,role,c.firstName):null;
@@ -4530,14 +4530,14 @@ function scriptCardMessages_(s,c,card,now){
 // scheduled commitment. DEMO only, existing journal and task transitions reused.
 function scriptManualTask_(s,c){
  const task=s.followups[c.id];if(!task)return null;
- const latest=Object.values(s.followupEvents).filter(r=>r.clientId===c.id&&!s.followupVoids[r.id]&&r.after&&followEq_(r.after,task)).at(-1);
- return latest?.action==='schedule'?task:null;
+ const explicit=Object.values(s.followupEvents).some(r=>r.clientId===c.id&&!s.followupVoids[r.id]&&r.action==='schedule'&&r.after?.id===task.id);
+ return explicit?task:null;
 }
 function scriptQueueAllowed_(s,c,now){
  if(s.mode!=='DEMO'||!s.scriptAssignments?.[c.id])return true;
  const p=scriptCardProjection_(s,c,now,false);
  if(p.manualOverride)return Date.parse(p.dueAt)<=Date.parse(now);
- if(p.status==='success')return p.role==='after_result';
+ if(p.status==='success')return p.role==='after_result'&&(!s.followups[c.id]?.due||Date.parse(s.followups[c.id].due)<=Date.parse(now));
  return p.status==='open'&&p.role!=='wait';
 }
 function scriptSentTransition_(s,c,now){
