@@ -1,8 +1,9 @@
 // Real Chromium, local static files and synthetic core. No production network.
 const fs=require('node:fs'),path=require('node:path'),http=require('node:http'),assert=require('node:assert/strict');
 const {chromium}=require('playwright');
+const crypto=require('node:crypto');
 const src=fs.readFileSync(path.join(__dirname,'Code.gs'),'utf8');
-const api=new Function(src+'\nreturn {init:initial_,parse:webParse_,web:webPlan_,seed:dynConfigSeed_,tables:dynConfigTables_,draft:dynDraft_,applyConfig:dynJournalApply_};')();
+const api=new Function(src+'\nreturn {init:initial_,parse:webParse_,web:webPlan_,seed:dynConfigSeed_,tables:dynConfigTables_,draft:dynDraft_,applyConfig:dynJournalApply_,scriptDraft:scriptMigrationDraft_,scriptPublish:scriptPublishCandidate_,scriptRegistry:scriptRegistryApply_,scriptMatrixWeb:scriptMatrixWeb_,scriptHeaders:SCRIPT_MATRIX_HEADERS_,replay:replayCRMJournal_};')();
 const settings={mode:'DEMO',storage:'event_log_v1',daily_goal:'2',follow_days:'3',campaign:'Test campaign',goal:'Feedback'};
 const contacts=Array.from({length:8},(_,i)=>['demo-'+String(i+1).padStart(2,'0'),'Демо '+(i+1),'','new','',0,'']);
 const scripts=['first','reply','follow','referral','clarify'].map(k=>[k,1,k+' {name}']);
@@ -45,7 +46,7 @@ async function main(){
       const q=api.parse(JSON.stringify(input));
       const result=q?api.web({state},actor,q,now,staff,admins,'b'.repeat(64),true,true):{ok:false,code:'REQUEST'};
       delete result.row;
-      return route.fulfill({status:200,contentType:'application/json',headers:{'Access-Control-Allow-Origin':'*'},body:JSON.stringify({protocol,release:'1.2.0-r7',build:'1.2.0-r7.5.6',requestId:input.requestId,...result})});
+      return route.fulfill({status:200,contentType:'application/json',headers:{'Access-Control-Allow-Origin':'*'},body:JSON.stringify({protocol,release:'1.2.0-r7',build:'1.2.0-r7.5.7',requestId:input.requestId,...result})});
     }
     return route.abort();
    });
@@ -141,7 +142,7 @@ async function main(){
       if(r.row){const payload=JSON.parse(r.row[6]);working.seen.add(r.row[0]);working.webReceipts[r.row[0]]=payload.receipt;state=working;journal.push(r.row);}
       delete r.row;
       if(drop&&['outcome','sent'].includes(input.action)){drop=false;return route.abort();}
-      return route.fulfill({status:200,contentType:'application/json',headers:{'Access-Control-Allow-Origin':'*'},body:JSON.stringify({protocol,release:'1.2.0-r7',build:'1.2.0-r7.5.6',session:token,sessionExpires:1796846400,requestId:input.requestId,...r})});
+      return route.fulfill({status:200,contentType:'application/json',headers:{'Access-Control-Allow-Origin':'*'},body:JSON.stringify({protocol,release:'1.2.0-r7',build:'1.2.0-r7.5.7',session:token,sessionExpires:1796846400,requestId:input.requestId,...r})});
     }
     return route.abort();
    });
@@ -262,7 +263,7 @@ async function main(){
       const result=['evidence_search','evidence_view','evidence_verify','evidence_revoke'].includes(action)?api75.evidence(loaded,cfg,props,actor,q,at,false,digest):['staff_view','staff_availability','staff_transfer'].includes(action)?api75.staff(loaded,cfg,props,actor,q,false):api75.web(loaded,actor,q,at,cfg.staff,cfg.admins,digest,true,true,true,lookup);
       if(result.row)journal.push(result.row);for(const row of journal)if(!state.seen.has(row[0])){state.seen.add(row[0]);state.webReceipts[row[0]]=JSON.parse(row[6]).receipt;}
       delete result.row;
-      return route.fulfill({status:200,contentType:'application/json',headers:{'Access-Control-Allow-Origin':'*'},body:JSON.stringify({protocol,release:'1.2.0-r7',build:'1.2.0-r7.5.6',requestId:input.requestId,...result})});
+      return route.fulfill({status:200,contentType:'application/json',headers:{'Access-Control-Allow-Origin':'*'},body:JSON.stringify({protocol,release:'1.2.0-r7',build:'1.2.0-r7.5.7',requestId:input.requestId,...result})});
      }
      return route.abort();
     });
@@ -395,6 +396,100 @@ async function main(){
    await v.locator('#admin-save').click();await v.waitForFunction(()=>document.getElementById('status').textContent.includes('Настройки сохранены'));
    ck(journal.length===importBefore+1,'UAT template import persists exactly once');await v.locator('header #card-back').click();ck(await v.locator('#home').isVisible()&&!await v.locator('header #card-back').isVisible()&&journal.length===importBefore+1,'UI4 back to home without writes');
    ck(!errors.length,'UAT browser errors: '+errors.join(';'));await freshAdmin.ctx.close();
+  }
+  // Actual DEMO campaign allocation and matrix-backed editor on the existing card.
+  {
+   const state=api.init(settings,contacts,scripts),row=api.scriptDraft(state).row;
+   row[2]='Матрица, {name}!\n---\nВариант, {name}!';row[5]='Предложение, {name}!';row[7]='purchase';row[6]='Спасибо за приобретение';
+   const snapshot=api.scriptPublish(row,0,1);
+   api.scriptRegistry(state,{type:'script_registry_v1',action:'publish',base:0,id:snapshot.id,revision:1,snapshot});
+   const ctx=await browser.newContext({viewport:{width:390,height:800},reducedMotion:'reduce'}),page=await ctx.newPage(),errors=[],calls=[];
+   page.on('pageerror',e=>errors.push(String(e)));
+   await page.route('**/*',async route=>{
+    const url=route.request().url();
+    if(url.startsWith(origin+'/'))return route.continue();
+    if(url==='https://telegram.org/js/telegram-web-app.js')return route.fulfill({contentType:'application/javascript',body:"window.Telegram={WebApp:{initData:'synthetic',ready(){},expand(){},enableClosingConfirmation(){},disableClosingConfirmation(){}}};"});
+    if(url.startsWith('https://script.google.com/macros/s/')&&route.request().method()==='POST'){
+     const input=route.request().postDataJSON();calls.push(input.action);assert.ok(['home','next','plan','resume','open','script_fact','script_fact_undo','sent'].includes(input.action),'unexpected campaign mutation');
+     const q=api.parse(JSON.stringify(input)),result=api.web({state},'101',q,now,staff,admins,'b'.repeat(64),true,true);delete result.row;
+     return route.fulfill({status:200,contentType:'application/json',headers:{'Access-Control-Allow-Origin':'*'},body:JSON.stringify({protocol,release:'1.2.0-r7',build:'1.2.0-r7.5.7',requestId:input.requestId,...result})});
+    }
+    return route.abort();
+   });
+   await page.goto(origin+'/index.html');await page.locator('#start').waitFor({state:'visible'});await page.waitForFunction(()=>!document.getElementById('start').disabled);
+   await page.locator('#start').click();await page.locator('#card').waitFor({state:'visible'});
+   ck((await page.locator('#help-text').inputValue()).startsWith('Матрица,'),'campaign default text rendered from actual API');
+   ck(await page.locator('#script-box').isVisible()&&await page.locator('#help-box').isVisible(),'campaign uses existing editor');
+   await page.locator('#help-box summary').click();const before=calls.length;
+   await page.locator('#help-goal').selectOption('first');await page.locator('#help-variant').selectOption('1');
+   ck((await page.locator('#help-text').inputValue()).startsWith('Вариант,'),'campaign variant selection');
+   await page.locator('#help-goal').selectOption('__manual');ck(await page.locator('#help-text').inputValue()==='','manual blank not legacy text');
+   await page.locator('#help-text').fill('Свой ответ');ck(await page.locator('#help-text').inputValue()==='Свой ответ'&&calls.length===before,'manual typing no journal request');
+   ck(await page.locator('#script-facts-box').isVisible()&&!await page.locator('#script-fact-purchase').isVisible(),'lifecycle actions collapsed by default');await page.locator('#script-facts-box summary').click();
+   await page.locator('#script-fact-purchase').click();await page.waitForFunction(()=>document.getElementById('status').textContent.includes('Факт сохранён'));
+   ck((await page.locator('#help-text').inputValue())==='Спасибо за приобретение'&&calls.at(-1)==='script_fact','purchase result updates actual post-result text');
+   ck(await page.locator('#script-fact-purchase').isHidden()&&await page.locator('#script-fact-undo').isVisible(),'duplicate hidden and correction accessible');
+   await page.locator('#script-fact-undo').click();await page.waitForFunction(()=>document.getElementById('status').textContent.includes('Факт отменён'));
+   ck((await page.locator('#help-text').inputValue()).startsWith('Матрица,')&&calls.at(-1)==='script_fact_undo','undo returns original campaign stage');
+   await page.locator('#help-box > summary').click();await page.locator('#help-goal').selectOption('first');await page.locator('#help-variant').selectOption('1');
+   const sentBefore=calls.length;
+   await page.locator('#pick-tg').click();
+   await page.locator('#help-text').fill('Edited fixture');
+   await page.locator('#pick-tg').click();
+   ck(calls.length===sentBefore,'selection and editing never write a send');
+   await page.locator('#quick-sent').click();ck(calls.length===sentBefore,'quick outcome is not yet confirmation');
+   await page.locator('#save').click();await page.waitForFunction(()=>document.getElementById('status').textContent.includes('Отправка отмечена'));
+   const attributed=Object.values(state.interactions).find(r=>r.scriptUse);
+   ck(attributed?.scriptUse.kind==='edited'&&attributed.scriptUse.role==='first'&&attributed.scriptUse.variant===1&&attributed.channel==='tg','confirmed send persists chosen edited variant via actual server');
+   ck(!JSON.stringify(attributed).includes('Edited fixture')&&calls.filter(x=>x==='sent').length===1,'one confirmation no message body');
+   ck(!errors.length,'campaign browser errors: '+errors.join(';'));await ctx.close();
+  }
+  // Admin UI: same real adapter for DEMO and opt-in PILOT; no real Google writes.
+  for(const mode of ['DEMO','PILOT']){
+   const matrixSettings={...settings,mode},matrixContacts=mode==='DEMO'?contacts:Array.from({length:6},(_,i)=>['pilot-'+String(i+1).padStart(6,'0'),'Тест Имя '+(i+1),'1202555010'+i,'new','',0,'','Имя','unknown','unknown']);
+   const init=()=>api.init(matrixSettings,matrixContacts,scripts);
+   let state=init(),journal=[],data=[api.scriptHeaders.slice(),api.scriptDraft(state).row],calls=[],errors=[];
+   const cfg={mode,sheetId:'synthetic-book',staff,admins},props={getProperty:k=>({CRM_SCRIPT_MATRIX_WEB_ENABLED:'yes',CRM_SCRIPT_MATRIX_WEB_TARGET_ID:'synthetic-book',...(mode==='DEMO'?{CRM_SCRIPT_PUBLICATION_REHEARSAL:'yes',CRM_WORK_MAINTENANCE:'yes'}:{CRM_PILOT_ENABLED:'yes',CRM_SCRIPT_MATRIX_PILOT_ENABLED:'yes'})}[k]||null)};
+   const hash=x=>crypto.createHash('sha256').update(JSON.stringify(x)).digest('hex'),reload=()=>({state:api.replay(init(),journal)});
+   const sheet={getSheetId:()=>123,appendRow:r=>data.push(JSON.parse(JSON.stringify(r))),getLastRow:()=>data.length,getLastColumn:()=>14,getRange:()=>({getValues:()=>JSON.parse(JSON.stringify(data)),getFormulas:()=>data.map(r=>r.map(()=>''))})},book={getId:()=>cfg.sheetId,getSheetByName:()=>sheet};
+   const ctx=await browser.newContext({viewport:{width:390,height:800},reducedMotion:'reduce'}),page=await ctx.newPage();page.on('pageerror',e=>errors.push(String(e)));
+   await page.route('**/*',async route=>{
+    const url=route.request().url();
+    if(url.startsWith(origin+'/'))return route.continue();
+    if(url==='https://telegram.org/js/telegram-web-app.js')return route.fulfill({contentType:'application/javascript',body:"window.Telegram={WebApp:{initData:'synthetic',ready(){},expand(){},enableClosingConfirmation(){},disableClosingConfirmation(){}}};"});
+    if(url.startsWith('https://script.google.com/macros/s/')&&route.request().method()==='POST'){
+     const input=route.request().postDataJSON(),q=api.parse(JSON.stringify(input));calls.push(input.action);
+     let result;
+     if(input.action.startsWith('script_matrix_')){result=api.scriptMatrixWeb({state,history:{getLastRow:()=>journal.length+1,appendRow:r=>journal.push(JSON.parse(JSON.stringify(r)))}},cfg,props,'101',q,now,hash,()=>book,()=>{},reload);state=reload().state;}
+     else {assert.ok(['home','next','plan','open'].includes(input.action));result=api.web({state},'101',q,now,staff,admins,hash(q.command),true,true,true,true,mode==='PILOT');if(result.row){journal.push(result.row);state=reload().state;delete result.row;}result.snapshot.capabilities.scriptMatrixAdmin=1;}
+     return route.fulfill({status:200,contentType:'application/json',headers:{'Access-Control-Allow-Origin':'*'},body:JSON.stringify({protocol,release:'1.2.0-r7',build:'1.2.0-r7.5.7',requestId:input.requestId,...result})});
+    }
+    return route.abort();
+   });
+   await page.goto(origin+'/index.html');await page.waitForFunction(()=>!document.getElementById('nav-admin').disabled);await page.locator('#nav-admin').click();
+   ck(await page.locator('#script-matrix-box').isVisible()&&await page.locator('#admin-import-jump').isVisible(),'new matrix and legacy editor preserved');
+   await page.locator('#script-matrix-box > summary').click();await page.locator('#script-matrix-load').click();await page.locator('#script-matrix-list').getByRole('button',{name:'Проверить и опубликовать'}).waitFor();
+   ck((await page.locator('#script-matrix-open').getAttribute('href')).endsWith('#gid=123')&&journal.length===0,'direct sheet and read-only list');
+   await page.locator('#script-matrix-list').getByRole('button',{name:'Проверить и опубликовать'}).click();await page.locator('#script-matrix-preview').getByRole('button',{name:'Подтвердить публикацию'}).waitFor();
+   ck((await page.locator('#script-matrix-preview').textContent()).includes('first {name}')&&journal.length===0,'full text preview no write');
+   data[1][2]='updated {name}';await page.locator('#script-matrix-preview').getByRole('button',{name:'Подтвердить публикацию'}).click();await page.waitForFunction(()=>document.getElementById('status').className==='bad');
+   ck(journal.length===0&&await page.locator('#script-matrix-preview').getByRole('button',{name:'Подтвердить публикацию'}).count()===0,'conflict clears old approval');
+   await page.locator('#script-matrix-list').getByRole('button',{name:'Проверить и опубликовать'}).click();await page.locator('#script-matrix-preview').getByRole('button',{name:'Подтвердить публикацию'}).click();await page.waitForFunction(()=>document.getElementById('status').textContent.includes('Кампания опубликована'));
+   ck(journal.length===1&&(await page.locator('#script-matrix-list').textContent()).includes('Активна · версия 1'),'explicit publish and status');
+   await page.locator('#script-matrix-list').getByRole('button',{name:'Остановить кампанию'}).click();await page.locator('#script-matrix-preview').getByRole('button',{name:'Подтвердить остановку'}).click();await page.waitForFunction(()=>document.getElementById('status').textContent.includes('Кампания остановлена'));
+   ck(journal.length===2&&(await page.locator('#script-matrix-list').textContent()).includes('Неактивна'),'explicit archive');
+   await page.locator('#script-matrix-create-box summary').click();await page.locator('#script-matrix-name').fill('Новая кампания');await page.locator('#script-matrix-goal').fill('Отзывы');await page.locator('#script-matrix-create').click();await page.waitForFunction(()=>document.getElementById('status').textContent.includes('Черновик создан'));
+   ck(data.length===3&&data[2][0]==='Новая кампания'&&data[2][2]===''&&journal.length===2&&(await page.locator('#script-matrix-list').textContent()).includes('Новая кампания'),'create draft in same sheet without publish');
+   if(mode==='PILOT'){
+    data[1][2]='Рабочий текст {name}';
+    await page.locator('#script-matrix-load').click();await page.locator('#script-matrix-list').getByRole('button',{name:'Проверить и опубликовать'}).waitFor();
+    await page.locator('#script-matrix-list').getByRole('button',{name:'Проверить и опубликовать'}).click();await page.locator('#script-matrix-preview').getByRole('button',{name:'Подтвердить публикацию'}).click();await page.waitForFunction(()=>document.getElementById('status').textContent.includes('Кампания опубликована'));
+    await page.locator('#nav-home').click();await page.locator('#start').click();await page.locator('#card').waitFor({state:'visible'});
+    ck(await page.locator('#help-text').inputValue()==='Рабочий текст Имя'&&(await page.locator('#message-title').textContent())==='Черновик сообщения','PILOT published Sheets text in real card without implied consent');
+    ck(await page.locator('#help-box').isVisible(),'PILOT existing editor available');
+    ck(!Object.values(state.contacts).some(c=>c.workGrant),'publication did not grant outreach');
+   }
+   ck(!errors.length,'matrix UI errors '+errors.join(';'));await ctx.close();
   }
   console.log(JSON.stringify({browser:'Chromium',passed:n}));
  }finally{if(browser)await browser.close();await new Promise(resolve=>server.close(resolve));}
