@@ -4792,10 +4792,14 @@ function scriptMatrixWebAllowed_(s,cfg,props,actor){
  const mode=cfg.mode===s.mode&&(cfg.mode==='DEMO'&&props.getProperty('CRM_PILOT_ENABLED')!=='yes'||scriptMatrixPilotEnabled_(cfg,props));
  return mode&&cfg.staff.includes(actor)&&cfg.admins.includes(actor)&&!staffPaused_(s,actor)&&!cfg.staffPendingTarget&&props.getProperty('CRM_SCRIPT_MATRIX_WEB_ENABLED')==='yes'&&props.getProperty('CRM_SCRIPT_MATRIX_WEB_TARGET_ID')===cfg.sheetId;
 }
-function scriptMatrixCanApply_(s,cfg,props){
+function scriptMatrixCanApply_(s,cfg,props,operation='publish'){
  const maintenance=props.getProperty('CRM_WORK_MAINTENANCE')==='yes',rehearsal=props.getProperty('CRM_SCRIPT_PUBLICATION_REHEARSAL')==='yes';
  if(s.mode==='DEMO')return maintenance&&rehearsal;
- return scriptMatrixPilotEnabled_(cfg,props)&&!legacySeedHoldCandidates_(s).length&&(!maintenance||rehearsal);
+ if(!scriptMatrixPilotEnabled_(cfg,props)||legacySeedHoldCandidates_(s).length)return false;
+ // The persisted registry sequence consumes the maintenance exception, even
+ // after a lost response, archive, restart or retained rehearsal property.
+ if(!maintenance)return true;
+ return rehearsal&&operation==='publish'&&scriptRegistry_(s).seq===0;
 }
 function scriptMatrixAdminProjection_(book,state,hash){
  const reg=scriptRegistry_(state),sheet=book.getSheetByName(SCRIPT_MATRIX_SHEET_),id=book.getId();
@@ -4824,11 +4828,16 @@ function scriptMatrixWeb_(loaded,cfg,props,actor,req,now,hash,open,flush,reload)
  const digest=hash(w),prior=s.webReceipts[key];
  if(s.seen.has(key)&&(!prior||prior.digest!==digest||prior.action!==w.action||w.action!=='script_matrix_apply'))return {ok:false,code:'CONFLICT'};
  const book=open();require_(book.getId()===cfg.sheetId,'Workbook mismatch');
- const projection=state=>({...scriptMatrixAdminProjection_(book,state,hash),canApply:scriptMatrixCanApply_(state,cfg,props)});
+ const projection=state=>{
+  const result=scriptMatrixAdminProjection_(book,state,hash);
+  const canApply=scriptMatrixCanApply_(state,cfg,props,'publish'),canArchive=scriptMatrixCanApply_(state,cfg,props,'archive'),canCreate=scriptMatrixCanApply_(state,cfg,props,'create');
+  if(state.mode==='PILOT')for(const row of result.rows){row.canPublish=row.canPublish&&canApply;row.canArchive=row.canArchive&&canArchive;}
+  return {...result,canApply,canCreate};
+ };
  if(prior)return {ok:true,replayed:true,scriptMatrix:projection(s),publication:{id:prior.campaignId,action:prior.operation,confirmed:true}};
  if(w.action==='script_matrix_view')return {ok:true,scriptMatrix:projection(s)};
  if(w.action==='script_matrix_create'){
-  if(!scriptMatrixCanApply_(s,cfg,props))return {ok:false,code:'DISABLED'};
+  if(!scriptMatrixCanApply_(s,cfg,props,'create'))return {ok:false,code:'DISABLED',scriptMatrix:projection(s)};
   const created=scriptMatrixStarter_(book,s,actor,req,flush);
   return {...created,scriptMatrix:projection(s)};
  }
@@ -4838,7 +4847,7 @@ function scriptMatrixWeb_(loaded,cfg,props,actor,req,now,hash,open,flush,reload)
   const record=p.event?.snapshot||scriptRegistryVersion_(s,w.campaignId,p.revision);
   return {ok:true,scriptMatrix:projection(s),scriptPreview:{id:p.id,action:p.action,digest:p.digest,changed:p.changed,revision:p.revision,record,previousActive:copy_(p.active)}};
  }
- if(!scriptMatrixCanApply_(s,cfg,props))return {ok:false,code:'DISABLED'};
+ if(!scriptMatrixCanApply_(s,cfg,props,w.operation))return {ok:false,code:'DISABLED',scriptMatrix:projection(s)};
  if(w.approval!==p.digest)return {ok:false,code:'CONFLICT',scriptMatrix:projection(s)};
  if(!p.changed)return {ok:true,scriptMatrix:projection(s),publication:{id:p.id,action:p.action,confirmed:true,changed:false}};
  if(journalCapacity_(loaded.history.getLastRow()).full)return {ok:false,code:'CAPACITY'};

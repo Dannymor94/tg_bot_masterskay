@@ -415,7 +415,7 @@ function createController(send,id,notify,scriptEvidence=()=>null){
   if(action.startsWith('script_matrix_')){
    if(view!=='admin'||!['DEMO','PILOT'].includes(snapshot?.mode)||snapshot?.capabilities?.scriptMatrixAdmin!==1||dirty())return null;
    if(action==='script_matrix_view')return execute({action});
-   if(action==='script_matrix_create'&&scriptMatrix?.valid&&scriptMatrix.canApply&&typeof entry?.name==='string'&&typeof entry?.goal==='string'&&entry.name.trim()&&entry.goal.trim())return execute({action,name:entry.name.trim(),goal:entry.goal.trim()});
+   if(action==='script_matrix_create'&&scriptMatrix?.valid&&scriptMatrix.canApply&&scriptMatrix.canCreate!==false&&typeof entry?.name==='string'&&typeof entry?.goal==='string'&&entry.name.trim()&&entry.goal.trim())return execute({action,name:entry.name.trim(),goal:entry.goal.trim()});
    if(action==='script_matrix_preview'&&scriptMatrix?.valid&&scriptMatrix.rows.some(r=>r.id===entry?.id&&(entry.operation==='publish'&&r.canPublish||entry.operation==='archive'&&r.canArchive)))return execute({action,campaignId:entry.id,operation:entry.operation});
    if(action==='script_matrix_apply'&&scriptMatrix?.canApply&&scriptPreview?.changed&&entry===scriptPreview.digest)return execute({action,campaignId:scriptPreview.id,operation:scriptPreview.action,approval:scriptPreview.digest});
    return null;
@@ -672,8 +672,8 @@ function mount(win){
   box.hidden=!enabled;if(!enabled){box.open=false;get('script-matrix-list').replaceChildren();get('script-matrix-preview').replaceChildren();get('script-matrix-open').removeAttribute?.('href');return;}
   const locked=s.busy||!!s.pending||s.stale||s.dirty||!!s.snapshot?.staffPaused;
   get('script-matrix-load').disabled=locked;
-  get('script-matrix-create-box').hidden=!m?.valid||!m?.canApply;
-  for(const k of ['name','goal','create'])get('script-matrix-'+k).disabled=locked||!m?.valid||!m?.canApply;
+  get('script-matrix-create-box').hidden=!m?.valid||!m?.canApply||m.canCreate===false;
+  for(const k of ['name','goal','create'])get('script-matrix-'+k).disabled=locked||!m?.valid||!m?.canApply||m.canCreate===false;
   get('script-matrix-open').hidden=!m||locked;if(m)get('script-matrix-open').href=m.url;else get('script-matrix-open').removeAttribute?.('href');
   get('script-matrix-state').textContent=!m?'Загрузите кампании из рабочей таблицы.':!m.valid?m.issue:m.rows.length+' кампаний · '+(m.active?'активная версия '+m.active.revision:'нет активной кампании')+(m.canApply?'':' · публикация пока отключена');
   const list=get('script-matrix-list');list.replaceChildren();
