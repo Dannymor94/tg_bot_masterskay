@@ -3779,10 +3779,64 @@ function reportCsv_(r){
    for(const [k,v] of Object.entries(t.byCode))rows.push([kind,k,v.clients,v.denominator??t.knownClients]);
  }
  if(r.followup){for(const [k,v] of Object.entries(r.followup.backlog))rows.push(['followup_backlog',k,v,'']);for(const [k,v] of Object.entries(r.followup.cohort))rows.push(['followup_cohort',k,v,k==='rate'?r.followup.cohort.finalizedDenominator:'']);}
- const escape=v=>{let s=v==null?'':String(v);if(typeof v==='string'&&/^[\s]*[=+\-@\t\r\n]/.test(s))s="'"+s;return '"'+s.replace(/"/g,'""')+'"';};
+ if(r.scriptUse){const p=r.scriptUse;rows.push(['template_meta','basis',p.basis,''],['template_meta','window',p.window,''],['template_meta','unknown_sends',p.unknownSends,p.summary.sends],['template_meta','omitted_groups',p.omittedGroups,'']);for(const g of [p.summary,...p.groups]){const section=g.campaignId?'template_'+[g.campaignId,g.revision,g.channel,g.kind,g.role,g.variant??''].join('_'):'template_total';for(const [k,v] of Object.entries(g))if(typeof v==='number'&&k!=='revision'&&k!=='variant')rows.push([section,k,v,k==='sends'||k==='recipients'?'':g.recipients]);}}
+  const escape=v=>{let s=v==null?'':String(v);if(typeof v==='string'&&/^[\s]*[=+\-@\t\r\n]/.test(s))s="'"+s;return '"'+s.replace(/"/g,'""')+'"';};
  return {schema:1,filename:'crm-report-'+r.period.from+'-'+r.period.to+'.csv',csv:rows.map(row=>row.map(escape).join(',')).join('\r\n'),asOf:r.asOf};
 }
 
+// SCRIPT-07B3A: period-bounded last-text-touch association, not causal conversion.
+// Process all eligible assigned history before applying scope/channel filters so a
+// later unknown or out-of-scope send cannot be skipped to credit an older template.
+function scriptUseReport_(s,filter,asOf){
+ const metrics=['reply','interest','feedback','booking','purchase','attendance','return','referral','goal','refused'];
+ const groups=new Map(),totals={sends:0,recipients:new Set(),...Object.fromEntries(metrics.map(k=>[k,0]))};
+ const events=new Map(),assignments=s.scriptAssignments||{};
+ function add(r,kind){
+  const a=assignments[r.clientId],rev=Number(r.actionKey.split(':').pop());
+  if(!a||rev<a.rev||Date.parse(r.at)<Date.parse(a.at)||Date.parse(r.at)>Date.parse(asOf)||day_(r.at)>filter.to)return;
+  if(kind==='fact'&&(r.campaignId!==a.campaignId||r.revision!==a.revision))return;
+  if(!events.has(r.clientId))events.set(r.clientId,[]);
+  events.get(r.clientId).push({r,kind,rev});
+ }
+ for(const r of Object.values(s.interactions))if(!s.interactionVoids[r.id])add(r,'interaction');
+ for(const r of Object.values(s.scriptFacts||{}))if(!s.scriptFactVoids?.[r.id])add(r,'fact');
+ let unknownSends=0,unassociated=0;
+ for(const [client,rows] of events){
+  const a=assignments[client],campaign=scriptRegistryVersion_(s,a.campaignId,a.revision);
+  if(!campaign)continue;
+  rows.sort((x,y)=>Date.parse(x.r.at)-Date.parse(y.r.at)||x.rev-y.rev);
+  let last=null,ended=false;const seen=new Set();
+  for(const e of rows){
+   const r=e.r,day=day_(r.at),scoped=!filter.actor||r.actor===filter.actor,within=day>=filter.from&&day<=filter.to;
+   if(e.kind==='interaction'&&r.facts.sent){
+    const u=r.scriptUse,kind=u?.kind||'unknown',role=u?.role||'',variant=u?.variant??null;
+    const key=JSON.stringify([a.campaignId,a.revision,r.channel,kind,role,variant]);
+    const included=within&&scoped&&(!filter.campaignKey||r.campaignKey===filter.campaignKey)&&(!filter.channel||r.channel===filter.channel);
+    last={key,included};
+    if(included){
+     if(!groups.has(key))groups.set(key,{campaignId:a.campaignId,revision:a.revision,campaign:campaign.name,channel:r.channel,kind,role,variant,sends:0,recipients:new Set(),...Object.fromEntries(metrics.map(k=>[k,0]))});
+     const g=groups.get(key);g.sends++;g.recipients.add(client);totals.sends++;totals.recipients.add(client);if(kind==='unknown')unknownSends++;
+    }
+    continue;
+   }
+   const kinds=e.kind==='fact'?[r.kind]:scriptFactKinds_(r);
+   const stop=kinds.includes('optout')||kinds.includes('invalid')||kinds.includes('refused')||e.kind==='interaction'&&r.facts.closed;
+   if(!ended&&!stop&&(kinds.includes(campaign.criterion)||campaign.criterion==='manual'&&kinds.includes('manual_success'))){kinds.push('goal');ended=true;}
+   if(stop)ended=true;
+   for(const k of kinds){
+    if(!metrics.includes(k)||seen.has(k))continue;
+    seen.add(k);
+    if(!within||!scoped)continue;
+    if(!last?.included){if(!filter.channel&&!filter.campaignKey)unassociated++;continue;}
+    const g=groups.get(last.key);g[k]++;totals[k]++;
+   }
+   if(stop)last=null;
+  }
+ }
+ const finalize=g=>({...g,recipients:g.recipients.size,rates:Object.fromEntries(metrics.map(k=>[k,g.recipients.size?g[k]/g.recipients.size:null]))});
+ const all=[...groups.values()].sort((x,y)=>y.sends-x.sends||x.campaignId.localeCompare(y.campaignId)||x.revision-y.revision||x.channel.localeCompare(y.channel)||x.kind.localeCompare(y.kind)||x.role.localeCompare(y.role)||(x.variant??-1)-(y.variant??-1));
+ return {schema:1,basis:'staff_reported_last_text_touch',window:'same_period_first_milestone',summary:finalize(totals),unknownSends,unassociatedMilestones:filter.channel||filter.campaignKey?null:unassociated,groups:all.slice(0,100).map(finalize),omittedGroups:Math.max(0,all.length-100)};
+}
 function reportRead_(s,a,w,now,staff,admins,enabled){
  if(!staff.includes(a))return {ok:false,code:'AUTH'};
  if(!reportQuery_(w))return {ok:false,code:'REQUEST'};
@@ -3816,7 +3870,7 @@ function reportRead_(s,a,w,now,staff,admins,enabled){
  // Team total includes historical actors; breakdown is explicitly current authorized staff.
  const members=w.scope==='team'?(w.employee?[w.employee]:options.employees).map(actor=>({actor,summary:reportSummary_(analyticsPeriod_(s,{...filter,actor}))})): [];
  return {ok:true,report:{schema:1,scope:w.scope,periodKey:w.period,period:{from,to,timezone:'Europe/Moscow'},asOf:now,
-   summary,comparison,trend,filters:{campaignKey:w.campaignKey||'',channel:w.channel||'',employee:w.employee||''},funnel:cohortReport_(s,filter,now),insights:reportInsights_(s,filter,period),followup:follow?{backlog:follow.backlog,cohort:follow.cohort,reschedules:follow.reschedules,quality:follow.quality}:null,members}};
+   summary,comparison,trend,filters:{campaignKey:w.campaignKey||'',channel:w.channel||'',employee:w.employee||''},funnel:cohortReport_(s,filter,now),insights:reportInsights_(s,filter,period),...(s.mode==='DEMO'?{scriptUse:scriptUseReport_(s,filter,now)}:{}),followup:follow?{backlog:follow.backlog,cohort:follow.cohort,reschedules:follow.reschedules,quality:follow.quality}:null,members}};
 }
 
 function webPlan_(loaded,a,request,now,staff,admins,digest,analyticsEnabled=false,creditEnabled=false,permissionEvidenceEnabled=false,contactLookupEnabled=false){
