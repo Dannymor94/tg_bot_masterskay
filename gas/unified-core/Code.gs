@@ -4508,7 +4508,7 @@ function scriptCardProjection_(s,c,now,allowText){
   if(status==='success'){if(f.sent)role='manual';continue;}
   if(status==='refused'||status==='closed_unspecified')continue;
   if(kinds.includes('refused')){status='refused';role='manual';due='';dueAt='';continue;}
-  if(kinds.includes(campaign.criterion)){status='success';achievedAt=r.at;role=campaign.roles.after_result.length?'after_result':'manual';due='';dueAt='';continue;}
+  if(kinds.includes(campaign.criterion)||campaign.criterion==='manual'&&kinds.includes('manual_success')){status='success';achievedAt=r.at;role=campaign.roles.after_result.length?'after_result':'manual';due='';dueAt='';continue;}
   if(f.sent||f.missedCall){attempts++;totalAttempts++;lastAttempt=f.sent?'message':'call';if(f.sent)lastSent=r.at;role='wait';noAutoRetry=!r.nextDue;dueAt=r.nextDue||due_(r.at,campaign.delay);due=day_(dueAt);}
   if(f.reply||f.interest||f.feedback||f.bookingReported||f.referral||f.objection||f.notNow){attempts=0;due='';dueAt='';role=f.interest&&campaign.roles.interest.length?'interest':'manual';}
   if(f.deferred&&role==='wait'&&r.nextDue&&attempts<campaign.cap){dueAt=r.nextDue;due=day_(dueAt);}
@@ -4544,8 +4544,9 @@ function scriptCardMessages_(s,c,card,now){
  const groups=roles.filter(k=>campaign.roles[k].length).map(k=>({key:k,label:SCRIPT_ROLE_LABELS_[k],texts:campaign.roles[k].map(t=>scriptRender_(t,c.firstName))}));
  const recommended=editor?p.suggestion:null;
  const facts=Object.values(s.scriptFacts||{}).filter(r=>r.clientId===c.id&&!s.scriptFactVoids?.[r.id]);
- const last=facts.at(-1),correctable=last&&scriptFactUndoMake_(s,c,c.owner,last.id,now);
- card.campaignPreview={...p,suggestion:recommended,editorAllowed:editor,manualFacts:facts.slice(-10).reverse().map(r=>({id:r.id,kind:r.kind,at:r.at,source:'staff_reported'})),canRecordFact:true,correctableFact:correctable?last.id:null};
+ const last=facts.at(-1),correctable=last&&scriptFactUndoMake_(s,c,c.owner,last.id,now),open=['open','exhausted'].includes(p.status);
+ const allowedFacts=SCRIPT_EXPLICIT_FACTS_.filter(k=>(k!=='manual_success'||open&&campaign.criterion==='manual')&&(k!=='refused'||open)&&!facts.some(r=>r.kind===k&&day_(r.at)===day_(now)));
+ card.campaignPreview={...p,suggestion:recommended,editorAllowed:editor,manualFacts:facts.slice(-10).reverse().map(r=>({id:r.id,kind:r.kind,at:r.at,source:'staff_reported'})),canRecordFact:true,allowedFacts,correctableFact:correctable?last.id:null};
  // The matrix is the only template source for assigned cards; manual fallback
  // is deliberately blank, never a hidden legacy template.
  card.script=recommended?.text||'';

@@ -399,7 +399,7 @@ async function main(){
   // Actual DEMO campaign allocation and matrix-backed editor on the existing card.
   {
    const state=api.init(settings,contacts,scripts),row=api.scriptDraft(state).row;
-   row[2]='Матрица, {name}!\n---\nВариант, {name}!';row[5]='Предложение, {name}!';
+   row[2]='Матрица, {name}!\n---\nВариант, {name}!';row[5]='Предложение, {name}!';row[7]='purchase';row[6]='Спасибо за приобретение';
    const snapshot=api.scriptPublish(row,0,1);
    api.scriptRegistry(state,{type:'script_registry_v1',action:'publish',base:0,id:snapshot.id,revision:1,snapshot});
    const ctx=await browser.newContext({viewport:{width:390,height:800},reducedMotion:'reduce'}),page=await ctx.newPage(),errors=[],calls=[];
@@ -409,7 +409,7 @@ async function main(){
     if(url.startsWith(origin+'/'))return route.continue();
     if(url==='https://telegram.org/js/telegram-web-app.js')return route.fulfill({contentType:'application/javascript',body:"window.Telegram={WebApp:{initData:'synthetic',ready(){},expand(){},enableClosingConfirmation(){},disableClosingConfirmation(){}}};"});
     if(url.startsWith('https://script.google.com/macros/s/')&&route.request().method()==='POST'){
-     const input=route.request().postDataJSON();calls.push(input.action);assert.ok(['home','next','plan','resume','open'].includes(input.action),'unexpected campaign mutation');
+     const input=route.request().postDataJSON();calls.push(input.action);assert.ok(['home','next','plan','resume','open','script_fact','script_fact_undo'].includes(input.action),'unexpected campaign mutation');
      const q=api.parse(JSON.stringify(input)),result=api.web({state},'101',q,now,staff,admins,'b'.repeat(64),true,true);delete result.row;
      return route.fulfill({status:200,contentType:'application/json',headers:{'Access-Control-Allow-Origin':'*'},body:JSON.stringify({protocol,release:'1.2.0-r7',build:'1.2.0-r7.5.6',requestId:input.requestId,...result})});
     }
@@ -424,6 +424,12 @@ async function main(){
    ck((await page.locator('#help-text').inputValue()).startsWith('Вариант,'),'campaign variant selection');
    await page.locator('#help-goal').selectOption('__manual');ck(await page.locator('#help-text').inputValue()==='','manual blank not legacy text');
    await page.locator('#help-text').fill('Свой ответ');ck(await page.locator('#help-text').inputValue()==='Свой ответ'&&calls.length===before,'manual typing no journal request');
+   ck(await page.locator('#script-facts-box').isVisible()&&!await page.locator('#script-fact-purchase').isVisible(),'lifecycle actions collapsed by default');await page.locator('#script-facts-box summary').click();
+   await page.locator('#script-fact-purchase').click();await page.waitForFunction(()=>document.getElementById('status').textContent.includes('Факт сохранён'));
+   ck((await page.locator('#help-text').inputValue())==='Спасибо за приобретение'&&calls.at(-1)==='script_fact','purchase result updates actual post-result text');
+   ck(await page.locator('#script-fact-purchase').isHidden()&&await page.locator('#script-fact-undo').isVisible(),'duplicate hidden and correction accessible');
+   await page.locator('#script-fact-undo').click();await page.waitForFunction(()=>document.getElementById('status').textContent.includes('Факт отменён'));
+   ck((await page.locator('#help-text').inputValue()).startsWith('Матрица,')&&calls.at(-1)==='script_fact_undo','undo returns original campaign stage');
    ck(!errors.length,'campaign browser errors: '+errors.join(';'));await ctx.close();
   }
   console.log(JSON.stringify({browser:'Chromium',passed:n}));
