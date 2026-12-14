@@ -648,10 +648,10 @@ function mount(win){
  }
  function renderScriptMatrix(s){
   const enabled=s.snapshot?.mode==='DEMO'&&s.snapshot?.capabilities?.scriptMatrixAdmin===1,box=get('script-matrix-box'),m=s.scriptMatrix,p=s.scriptPreview;
-  box.hidden=!enabled;if(!enabled){box.open=false;get('script-matrix-list').replaceChildren();get('script-matrix-preview').replaceChildren();get('script-matrix-open').removeAttribute('href');return;}
+  box.hidden=!enabled;if(!enabled){box.open=false;get('script-matrix-list').replaceChildren();get('script-matrix-preview').replaceChildren();get('script-matrix-open').removeAttribute?.('href');return;}
   const locked=s.busy||!!s.pending||s.stale||s.dirty||!!s.snapshot?.workMaintenance||!!s.snapshot?.staffPaused;
   get('script-matrix-load').disabled=locked;
-  get('script-matrix-open').hidden=!m||locked;if(m)get('script-matrix-open').href=m.url;else get('script-matrix-open').removeAttribute('href');
+  get('script-matrix-open').hidden=!m||locked;if(m)get('script-matrix-open').href=m.url;else get('script-matrix-open').removeAttribute?.('href');
   get('script-matrix-state').textContent=!m?'Загрузите кампании из рабочей таблицы.':!m.valid?m.issue:m.rows.length+' кампаний · '+(m.active?'активная версия '+m.active.revision:'нет активной кампании')+(m.canApply?'':' · публикация пока отключена');
   const list=get('script-matrix-list');list.replaceChildren();
   const line=(host,text,tag='p')=>{const el=doc.createElement(tag);el.textContent=text;host.append(el);return el;};
