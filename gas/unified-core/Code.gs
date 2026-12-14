@@ -271,6 +271,7 @@ const AN_ACTIONS_=['sent','multi','skip','closed','invalid','optout',...AN_OUTCO
 const AN_CHANNELS_=['wa','tg','max','call','other','unknown'];
 function analyticsEnabled_(){return PropertiesService.getScriptProperties().getProperty('CRM_ANALYTICS_V1_ENABLED')==='yes';}
 function analyticsCheckRow_(s,ops,key,actor,receipt){
+  scriptAssignmentRowCheck_(ops,key,actor,receipt);
   followCheckRow_(s,ops,actor,receipt);
   for(const op of ops.filter(o=>o.type==='legacy_seed_hold_v1'))require_(ops.length===1&&key==='h:'+op.id+':'+op.rev&&actor==='editor:legacy_hold'&&!receipt,'Legacy hold provenance mismatch');
   for(const op of ops.filter(o=>['contact_profile_v1','contact_profile_v2','contact_profile_v3'].includes(o.type)))require_(ops.length===1&&key.startsWith('m:')&&actor==='tg:'+op.actor&&receipt?.actor===op.actor&&receipt.action==='contact_edit','Profile provenance mismatch');
@@ -1066,6 +1067,8 @@ function apply_(s,op) {
     if(s.profileChanges?.[op.id])for(const k of ['name','fullName','firstName','phone','contactAddresses'])delete patch[k];
     if(Object.prototype.hasOwnProperty.call(patch,'owner')&&patch.owner!==s.contacts[op.id].owner&&s.contacts[op.id].workGrant)s.contacts[op.id].workGrant=null;
     Object.assign(s.contacts[op.id],patch);
+  }else if(op.type==='script_assignment_v1'){
+    scriptAssignmentApply_(s,op);
   }else if(op.type==='legacy_seed_hold_v1'){
     const c=s.contacts[op.id];require_(Object.keys(op).sort().join('|')==='at|id|rev|type'&&s.mode==='PILOT'&&c&&c.eligible===true&&!c.testArchived&&!['closed','invalid','optout'].includes(c.status)&&!c.permissionEvidence&&op.rev===c.rev+1&&analyticsTime_(op.at),'Invalid legacy seed hold');
     c.eligible=false;c.workGrant=null;c.rev=op.rev;
@@ -1927,7 +1930,11 @@ function plan_(s,event,now,staff,admins){
   function emit(op){apply_(s,op);ops.push(op);}
   function pending(value){emit({type:'pending',actor:a,value});}
   function clear(){if(s.pending[a])pending(null);}
-  function patch(c,changes){emit({type:'contact',id:c.id,patch:Object.assign({},changes,{rev:c.rev+1})});}
+  function patch(c,changes){
+    const fresh=s.mode==='DEMO'&&event.analyticsEnabled===true&&!c.owner&&c.status==='new'&&changes.owner===a&&['queued','claimed'].includes(changes.status)&&!s.scriptAssignments?.[c.id]&&scriptRegistry_(s).active;
+    emit({type:'contact',id:c.id,patch:Object.assign({},changes,{rev:c.rev+1})});
+    if(fresh)emit({type:'script_assignment_v1',id:c.id,actor:a,rev:c.rev,at:now,campaignId:fresh.id,revision:fresh.revision});
+  }
   let actionKey='',analyticsIntent=null;
   function activity(c,kind,note){
     const record={id:c.id,actor:a,kind,day:d,at:now,version:c.version};
@@ -3574,6 +3581,7 @@ function webSnapshot_(s,a,now,cardId,historyOffset=0,evidenceEnabled=false){
      ...(s.mode==='PILOT'?{contactProfile:crmProfile_(own),canEditContact:crmProfileEditable_(s,own,a),profileHistory:(s.profileChanges?.[own.id]||[]).slice(-10).reverse()}:{}),
      history:history.rows,historyPage:{schema:1,offset:history.offset,pageSize:history.pageSize,total:history.total,hasNext:history.hasNext},...(crmDraftPreviewAllowed_(s,own,a,d)?{draftScript:templateFor_(s,own).text,draftHelp:helpProjection_(s,own,task)}:{})};
  }
+ if(card&&s.mode==='DEMO'&&s.scriptAssignments?.[own.id])card.campaignPreview=scriptCardProjection_(s,own,now,!!card.script);
  const u=s.undo[a],uc=u&&s.contacts[u.id];
  return {mode:s.mode||'DEMO',day:d,goal:s.cfg.goal,defaultMessenger:s.cfg.defaultMessenger||'wa',paused:s.cfg.paused,capabilities:{catalog:1,cardHistory:1},
    progress:{count:touched_(s,a,d).size,quota:p?p.quota:s.cfg.quota,basis:creditQuality_(s,a,d).basis,legacyActivityRows:creditQuality_(s,a,d).legacyActivityRows,planCreated:!!p,
@@ -4424,4 +4432,65 @@ function applyCRMScriptPublication(){
   props.deleteProperty('CRM_SCRIPT_PUBLICATION_APPROVAL');
   console.log(JSON.stringify(result));return result;
  });
+}
+
+// SCRIPT-05/06 increment A: real allocation + replay, read-only shadow projection.
+// DEMO only. Existing operational scheduling, script and permission guards stay authoritative.
+function scriptAssignmentRowCheck_(ops,key,actor,receipt){
+ const assignments=ops.filter(o=>o.type==='script_assignment_v1');
+ for(const op of assignments){
+  const at=ops.indexOf(op),prev=ops[at-1];
+  require_(actor==='tg:'+op.actor&&(key.startsWith('u:')&&!receipt||key.startsWith('m:')&&receipt?.actor===op.actor)&&prev?.type==='contact'&&prev.id===op.id&&prev.patch.owner===op.actor&&prev.patch.rev===op.rev&&['queued','claimed'].includes(prev.patch.status)&&assignments.filter(x=>x.id===op.id).length===1,'Invalid campaign assignment provenance');
+ }
+}
+function scriptAssignmentApply_(s,op){
+ const c=s.contacts[op.id],active=scriptRegistry_(s).active;
+ require_(s.mode==='DEMO'&&Object.keys(op).sort().join('|')==='actor|at|campaignId|id|rev|revision|type'&&c&&c.owner===op.actor&&c.rev===op.rev&&Number.isSafeInteger(op.rev)&&op.rev>=1&&['queued','claimed'].includes(c.status)&&c.phase==='first'&&analyticsTime_(op.at)&&active?.id===op.campaignId&&active.revision===op.revision&&scriptRegistryVersion_(s,op.campaignId,op.revision)&&!s.scriptAssignments?.[op.id],'Invalid campaign assignment');
+ if(!s.scriptAssignments)s.scriptAssignments=Object.create(null);
+ s.scriptAssignments[op.id]={campaignId:op.campaignId,revision:op.revision,at:op.at,rev:op.rev};
+}
+function scriptConfirmedRows_(s,c,now){
+ return Object.values(s.interactions).filter(r=>r.clientId===c.id&&!s.interactionVoids[r.id]&&Date.parse(r.at)<=Date.parse(now)).sort((a,b)=>a.at.localeCompare(b.at)||Number(a.actionKey.split(':').pop())-Number(b.actionKey.split(':').pop()));
+}
+function scriptFactKinds_(r){
+ const f=r.facts,ks=[];
+ if(f.sent)ks.push('sent');
+ if(f.reply)ks.push('reply');
+ if(f.interest)ks.push('interest');
+ if(f.feedback)ks.push('feedback');
+ if(f.bookingReported)ks.push('booking');
+ if(f.referral)ks.push('referral');
+ if(f.optout)ks.push('optout');
+ if(f.invalid)ks.push('invalid');
+ return ks;
+}
+function scriptCardProjection_(s,c,now,allowText){
+ const a=s.scriptAssignments?.[c.id];if(!a)return null;
+ const campaign=scriptRegistryVersion_(s,a.campaignId,a.revision);
+ require_(campaign,'Missing assigned campaign snapshot');
+ const rows=scriptConfirmedRows_(s,c,now),all=rows.reduce((life,r)=>scriptFactKinds_(r).reduce((out,kind)=>scriptLifecycle_(out,{kind,at:r.at}),life),{});
+ // Assignment is pinned by contact revision and time. Old facts inform lifecycle,
+ // but do not count as a new campaign result. Void events remove corrected facts.
+ const assigned=rows.filter(r=>Date.parse(r.at)>=Date.parse(a.at)&&Number(r.actionKey.split(':').pop())>=a.rev);
+ let attempts=0,totalAttempts=0,lastSent='',role='first',status='open',due='',achievedAt='';
+ for(const r of assigned){
+  const f=r.facts,kinds=scriptFactKinds_(r);
+  if(f.optout||f.invalid){status='blocked';role='manual';due='';break;}
+  if(status==='success'){if(f.sent)role='manual';continue;}
+  if(kinds.includes(campaign.criterion)){status='success';achievedAt=r.at;role=campaign.roles.after_result.length?'after_result':'manual';due='';continue;}
+  if(f.sent){attempts++;totalAttempts++;lastSent=r.at;role='wait';due=addDaysScript_(day_(r.at),campaign.delay);}
+  if(f.reply||f.interest||f.feedback||f.bookingReported||f.referral||f.objection||f.notNow){attempts=0;due='';role=f.interest&&campaign.roles.interest.length?'interest':'manual';}
+  if(f.missedCall||f.deferred){role='manual';due='';}
+  // Legacy closed is ambiguous, not a confirmed refusal or purchase.
+  if(f.closed){status='closed_unspecified';role='manual';due='';}
+ }
+ if(status==='open'&&role==='wait'&&day_(now)>=due){
+  if(attempts>=campaign.cap||!campaign.roles.no_reply.length){status='exhausted';role='manual';due='';}
+  else role='no_reply';
+ }
+ if(c.status==='optout'||c.status==='invalid'||c.testArchived){status='blocked';role='manual';due='';}
+ // The existing schedule/closure model has not yet been replaced; never expose
+ // a send suggestion for a closed card or missing communication permission.
+ const suggestion=allowText&&['claimed','ready'].includes(c.status)&&SCRIPT_ROLES_.includes(role)?scriptSuggest_(campaign,role,c.firstName):null;
+ return {advisory:true,campaignId:a.campaignId,revision:a.revision,name:campaign.name,goal:campaign.goal,criterion:campaign.criterion,status,role,attempts,totalAttempts,lastSent,due,achievedAt,lifecycle:all,suggestion};
 }
