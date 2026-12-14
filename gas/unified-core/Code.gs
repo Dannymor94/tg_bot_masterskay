@@ -270,7 +270,7 @@ const AN_OUTCOMES_=['talked','reply','call_missed','interest','feedback','object
 const AN_ACTIONS_=['sent','multi','skip','closed','invalid','optout',...AN_OUTCOMES_];
 const AN_CHANNELS_=['wa','tg','max','call','other','unknown'];
 function analyticsEnabled_(){return PropertiesService.getScriptProperties().getProperty('CRM_ANALYTICS_V1_ENABLED')==='yes';}
-function analyticsCheckRow_(s,ops,key,actor,receipt){
+function analyticsCheckRow_(s,ops,key,actor,receipt,replaying=false){
   scriptAssignmentRowCheck_(ops,key,actor,receipt);
   scriptFactRowCheck_(ops,key,actor,receipt);
   followCheckRow_(s,ops,actor,receipt);
@@ -288,6 +288,10 @@ function analyticsCheckRow_(s,ops,key,actor,receipt){
     require_(actor==='tg:'+r.actor&&r.source===(key.startsWith('m:')?'miniapp':'chat')&&
       (r.source!=='miniapp'||receipt&&receipt.action===(r.action==='multi'?'outcome':r.action))&&
       tagged.some(o=>o.record.actionKey===r.actionKey),'Interaction row provenance mismatch');
+     if(r.scriptUse!==undefined){
+       require_(key.startsWith('m:')&&receipt?.actor===r.actor&&receipt.channel===r.channel&&r.action==='sent','Script use receipt mismatch');
+       if(replaying){const c=s.contacts[r.clientId];require_(c&&c.rev===Number(r.actionKey.split(':').pop())&&scriptUseAllowed_(s,c,r.actor,r.at,r.scriptUse),'Script use replay provenance mismatch');}
+     }
   }
   for(const o of tagged)require_(interactions.filter(r=>r.actionKey===o.record.actionKey).length===1,'Missing or duplicate interaction in row');
   for(const o of ops.filter(o=>o.type==='undo_activity'&&s.interactions['i:'+o.key])){
@@ -626,7 +630,7 @@ function analyticsMake_(s,event,before,after,action,selected,records,now,key){
   return {schema:2,id:'i:'+key,actionKey:key,actor:event.actor,clientId:before.id,at:now,day:day_(now),
     source:event.kind==='web'?'miniapp':'chat',verification:'manual',campaignKey:campaign.key,
     campaignLabel:campaign.label,configVersion:v,scriptPhase:before.phase,channel,action,selected:flags,
-    facts:analyticsFacts_(action,flags),note:records.find(r=>r.kind==='note')?.note||'',
+    facts:analyticsFacts_(action,flags),...(action==='sent'&&event.kind==='web'&&event.web.scriptUse?{scriptUse:copy_(event.web.scriptUse)}:{}),note:records.find(r=>r.kind==='note')?.note||'',
     reasons:event.kind==='web'&&action==='multi'?(event.web.reasons||[]):[],needs:event.kind==='web'&&action==='multi'?(event.web.needs||[]):[],
     taxonomyVersion:event.kind==='web'&&action==='multi'&&event.web.dictionaryVersion?3:2,...(event.kind==='web'&&action==='multi'&&event.web.dictionaryVersion?{dictionaryVersion:event.web.dictionaryVersion}:{}),nextDue:after.due||'',statusAfter:after.status};
 }
@@ -667,7 +671,10 @@ function analyticsApply_(s,op){
     require_(r.source==='chat'?(r.channel===(f.missedCall?'call':'unknown')):
       e.filter(x=>x.kind!=='note').every(x=>x.actualChannel===r.channel||(!x.actualChannel&&r.channel==='unknown')),
       'Interaction channel evidence mismatch');
-    s.interactions[r.id]=copy_(r);
+    const use=r.scriptUse;
+     require_(use===undefined||r.schema===2&&r.source==='miniapp'&&r.action==='sent'&&r.channel!=='call'&&scriptUsePinned_(s,c,use),'Invalid script use metadata');
+     require_(e.every(x=>JSON.stringify(x.analyticsIntent.scriptUse)===JSON.stringify(use)),'Script use evidence mismatch');
+     s.interactions[r.id]=copy_(r);
   }else if(op.type==='interaction_void_v1'){
     const r=s.interactions[op.id];
     require_(r&&r.actor===op.actor&&r.actionKey===op.key&&!s.interactionVoids[op.id]&&analyticsTime_(op.at)&&
@@ -1209,7 +1216,7 @@ function replayCRMJournal_(state,journal,indexed=true){
       require_(receipt&&receipt.actor===parts[1]&&receipt.id===parts[2]&&/^[a-f0-9]{64}$/.test(receipt.digest)&&typeof receipt.action==='string','Invalid web receipt');
       state.webReceipts[key]=receipt;
     }
-    analyticsCheckRow_(state,payload.ops,key,String(r[2]),payload.receipt);
+    analyticsCheckRow_(state,payload.ops,key,String(r[2]),payload.receipt,true);
     payload.ops.forEach(op=>apply_(state,op));state.seen.add(key);
   });
  }finally{REPLAY_ACTIVITY_INDEX_.delete(state);}
@@ -2109,7 +2116,7 @@ function plan_(s,event,now,staff,admins){
     const before=copy_(c),start=ops.length;
     actionKey=a+':'+c.id+':'+c.rev;
     if(event.analyticsEnabled===true&&AN_ACTIONS_.includes(k))analyticsIntent={action:k,source:event.kind==='web'?'miniapp':'chat',phase:before.phase,selected:k==='multi'?AN_OUTCOMES_.filter(x=>draft.selected.includes(x)):[],taxonomyVersion:event.kind==='web'&&k==='multi'&&event.web.dictionaryVersion?3:2,...(event.kind==='web'&&k==='multi'&&event.web.dictionaryVersion?{dictionaryVersion:event.web.dictionaryVersion}:{}),
-      reasons:event.kind==='web'&&k==='multi'?(event.web.reasons||[]):[],needs:event.kind==='web'&&k==='multi'?(event.web.needs||[]):[]};
+      reasons:event.kind==='web'&&k==='multi'?(event.web.reasons||[]):[],needs:event.kind==='web'&&k==='multi'?(event.web.needs||[]):[],...(k==='sent'&&event.kind==='web'&&event.web.scriptUse?{scriptUse:copy_(event.web.scriptUse)}:{})};
     let result=actionCore(c,k,draft);
     const count=ops.slice(start).filter(op=>op.type==='activity'&&op.record.actionKey===actionKey).length;
     if(count&&analyticsIntent){
@@ -3416,7 +3423,7 @@ function webParse_(raw){
  const fields={home:[],next:[],plan:[],evidence_search:['query'],evidence_view:['contactId','rev'],evidence_verify:['contactId','rev','basis','channels','purpose','evidence','expiresDay'],evidence_revoke:['contactId','rev'],staff_view:[],staff_availability:['target','operation','expected'],staff_access:['target','operation','expected'],staff_transfer:['target','recipient','expected'],admin_config:['version','field','value'],script_matrix_view:[],script_matrix_create:['name','goal'],script_matrix_preview:['campaignId','operation'],script_matrix_apply:['campaignId','operation','approval'],extra:['count'],report:['scope','period'],report_export:['scope','period'],catalog:['query','scope','stage','offset'],history:['contactId','rev','offset'],take:['contactId','rev'],open:['contactId','rev'],resume:['contactId','rev'],schedule:['contactId','rev','dueDay','goal'],note:['contactId','rev','note'],contact_edit:['contactId','rev','profile'],contact_check:['contactId','rev','channel'],contact_lookup:['contactId','rev','channel'],evidence_use:['contactId','rev','channel'],grant_permission:['contactId','rev','channel','basis','purpose','evidence'],revoke_permission:['contactId','rev'],archive_test:['contactId','rev','confirm'],optout:['contactId','rev'],invalid:['contactId','rev'],sent:['contactId','rev','channel'],skip:['contactId','rev'],
    outcome:['contactId','rev','selected','note','stay','channel'],script_fact:['contactId','rev','fact'],script_fact_undo:['contactId','rev','factId'],undo:['undoKey']};
  if(typeof v.action!=='string'||!Object.prototype.hasOwnProperty.call(fields,v.action))return null;
- const extras=(v.action==='evidence_verify'?['script']:v.action==='evidence_search'?['filter','offset']:v.action==='catalog'?['pageSize','generation']:v.action==='outcome'?['reasons','needs','dictionaryVersion','nextDueDay','nextGoal']:v.action==='sent'?['note','nextDueDay','nextGoal']:['report','report_export'].includes(v.action)?['from','to','campaignKey','channel','employee']:[]).filter(k=>Object.prototype.hasOwnProperty.call(v,k));
+ const extras=(v.action==='evidence_verify'?['script']:v.action==='evidence_search'?['filter','offset']:v.action==='catalog'?['pageSize','generation']:v.action==='outcome'?['reasons','needs','dictionaryVersion','nextDueDay','nextGoal']:v.action==='sent'?['note','nextDueDay','nextGoal','scriptUse']:['report','report_export'].includes(v.action)?['from','to','campaignKey','channel','employee']:[]).filter(k=>Object.prototype.hasOwnProperty.call(v,k));
  const hasRelease=Object.prototype.hasOwnProperty.call(v,'release');
  if(hasRelease&&v.release!==CRM_RELEASE_)return null;
  const hasBuild=Object.prototype.hasOwnProperty.call(v,'clientBuild');if(hasBuild&&(typeof v.clientBuild!=='string'||!/^r7\.(?:4|5)\.\d+$/.test(v.clientBuild)))return null;
@@ -3430,7 +3437,8 @@ function webParse_(raw){
  if(v.action==='script_fact_undo'&&(typeof v.factId!=='string'||!v.factId.startsWith('sf:')||!actionKeyValid_(v.factId.slice(3))))return null;
  if(['sent','outcome'].includes(v.action)&&(typeof v.channel!=='string'||!Object.prototype.hasOwnProperty.call(CHANNELS,v.channel)))return null;
  if(v.action==='sent'&&(v.channel==='call'||extras.includes('note')&&(typeof v.note!=='string'||v.note.length>240)))return null;
- const custom=extras.includes('nextDueDay')||extras.includes('nextGoal');
+ if(extras.includes('scriptUse')&&!scriptUseShape_(v.scriptUse))return null;
+  const custom=extras.includes('nextDueDay')||extras.includes('nextGoal');
  if(custom&&(!followDay_(v.nextDueDay)||!followGoal_(v.nextGoal)))return null;
  if(v.action==='catalog'&&!catalogQuery_(v))return null;
  if(v.action==='extra'&&![1,5,10].includes(v.count))return null;
@@ -3467,6 +3475,7 @@ function webParse_(raw){
  if(v.action==='outcome'){if(v.dictionaryVersion)command.dictionaryVersion=v.dictionaryVersion;if(v.reasons?.length)command.reasons=v.dictionaryVersion?v.reasons.slice().sort():analyticsOrderedTags_(v.reasons,AN_REASONS_);if(v.needs?.length)command.needs=v.dictionaryVersion?v.needs.slice().sort():analyticsOrderedTags_(v.needs,AN_NEEDS_);}
  if(v.action==='contact_edit')command.profile=crmProfileNormalize_(v.profile);
  if(v.action==='sent'&&v.note)command.note=v.note;
+  if(extras.includes('scriptUse')){const u=v.scriptUse;command.scriptUse={campaignId:u.campaignId,revision:u.revision,kind:u.kind,...(u.kind==='manual'?{}:{role:u.role,variant:u.variant})};}
  if(v.action==='evidence_verify'&&extras.includes('script'))command.script=v.script;
  if(custom){command.nextDueDay=v.nextDueDay;command.nextGoal=v.nextGoal;}
  if(['catalog','report','report_export','evidence_search'].includes(v.action))extras.forEach(k=>command[k]=v[k]);
@@ -3823,6 +3832,11 @@ function webPlan_(loaded,a,request,now,staff,admins,digest,analyticsEnabled=fals
    const c=r.cardId&&s.contacts[r.cardId],active=mine_(s,a).find(x=>x.status==='claimed');
    const retained=c&&c.owner===a&&c.rev===r.cardRev&&(!active||active.id===c.id)?c.id:null;
    return {ok:true,replayed:true,receipt:r,snapshot:snap(retained)};
+ }
+ if(w.scriptUse!==undefined){
+   if(s.mode!=='DEMO'||analyticsEnabled!==true)return {ok:false,code:'DISABLED'};
+   const c=s.contacts[w.contactId];if(!c||c.owner!==a||c.rev!==w.rev)return {ok:false,code:'STALE'};
+   if(w.action!=='sent'||w.channel==='call'||!scriptUseAllowed_(s,c,a,now,w.scriptUse))return {ok:false,code:'REQUEST'};
  }
  if(['script_fact','script_fact_undo'].includes(w.action)){
   if(s.mode!=='DEMO'||!analyticsEnabled)return {ok:false,code:'DISABLED'};
@@ -4544,6 +4558,24 @@ function scriptCardProjection_(s,c,now,allowText){
 
 // SCRIPT-05 increment B: the same approved DEMO card editor consumes the pinned
 // campaign. No new send action, no permission widening, no legacy library mixing.
+// SCRIPT-07B1: bounded staff-reported draft attribution. No message bodies or delivery claim.
+function scriptUseShape_(u){
+ if(!u||typeof u!=='object'||Array.isArray(u)||typeof u.campaignId!=='string'||!/^sc-[a-z0-9-]{1,60}$/.test(u.campaignId)||!Number.isSafeInteger(u.revision)||u.revision<1)return false;
+ const keys=Object.keys(u).sort().join('|');
+ return u.kind==='manual'?keys==='campaignId|kind|revision':['template','edited'].includes(u.kind)&&keys==='campaignId|kind|revision|role|variant'&&SCRIPT_ROLES_.includes(u.role)&&Number.isSafeInteger(u.variant)&&u.variant>=0&&u.variant<5;
+}
+function scriptUsePinned_(s,c,u){
+ if(s.mode!=='DEMO'||!scriptUseShape_(u))return false;
+ const a=s.scriptAssignments?.[c.id];if(!a||a.campaignId!==u.campaignId||a.revision!==u.revision)return false;
+ const v=scriptRegistryVersion_(s,a.campaignId,a.revision);
+ return !!v&&(u.kind==='manual'||u.variant<v.roles[u.role].length);
+}
+function scriptEditorRoles_(p){return p.manualOverride?[]:p.role==='interest'?['interest','offer']:p.role==='manual'?['offer']:SCRIPT_ROLES_.includes(p.role)?[p.role]:[];}
+function scriptUseAllowed_(s,c,actor,now,u){
+ if(c.owner!==actor||c.testArchived||c.eligible===false||c.permissionEvidence||!['claimed','ready'].includes(c.status)||s.cfg.paused&&c.phase==='first'||!scriptUsePinned_(s,c,u)||!scriptQueueAllowed_(s,c,now))return false;
+ const p=scriptCardProjection_(s,c,now,false),editor=p.manualOverride||p.status==='open'&&p.role!=='wait'||p.status==='success'&&p.role==='after_result';
+ return editor&&(u.kind==='manual'||scriptEditorRoles_(p).includes(u.role));
+}
 const SCRIPT_ROLE_LABELS_=Object.freeze({first:'Первое касание',no_reply:'Нет ответа',interest:'Есть интерес',offer:'Предложение',after_result:'После результата'});
 function scriptCardMessages_(s,c,card,now){
  const allowed=card.canSend===true&&card.canContact===true&&!c.testArchived&&!c.permissionEvidence;
@@ -4553,7 +4585,7 @@ function scriptCardMessages_(s,c,card,now){
  const available=scriptQueueAllowed_(s,c,now);
  const editor=allowed&&available&&(p.manualOverride||p.status==='open'&&p.role!=='wait'||p.status==='success'&&p.role==='after_result');
  if(!available){card.canSend=false;card.canContact=false;card.canResume=false;}
- const roles=editor?(p.manualOverride?[]:p.role==='interest'?['interest','offer']:p.role==='manual'?['offer']:SCRIPT_ROLES_.includes(p.role)?[p.role]:[]):[];
+ const roles=editor?scriptEditorRoles_(p):[];
  const groups=roles.filter(k=>campaign.roles[k].length).map(k=>({key:k,label:SCRIPT_ROLE_LABELS_[k],texts:campaign.roles[k].map(t=>scriptRender_(t,c.firstName))}));
  const recommended=editor?p.suggestion:null;
  const facts=Object.values(s.scriptFacts||{}).filter(r=>r.clientId===c.id&&!s.scriptFactVoids?.[r.id]);
