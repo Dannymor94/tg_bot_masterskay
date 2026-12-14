@@ -19,7 +19,7 @@ function go(action,fields={}){
 }
 let card=go('next').snapshot.card,id=card.id;
 ck(card.campaignPreview.advisory&&card.campaignPreview.revision===1&&card.campaignPreview.role==='first','real next allocates pinned campaign');
-ck(card.campaignPreview.suggestion.text.includes('first'),'first suggestion');ck(card.script===card.campaignPreview.suggestion.text,'legacy script still authoritative');
+ck(card.campaignPreview.suggestion.text.includes('first'),'first suggestion');ck(card.script===card.campaignPreview.suggestion.text&&card.campaignPreview.editorAllowed,'campaign supplies actual DEMO editor');
 ck(journal.some(r=>JSON.parse(r[6]).ops.some(o=>o.type==='script_assignment_v1')),'assignment in same business journal');
 const second=row.slice();second[12]=1;second[2]='Changed {name}';publish(second,1,1);
 card=go('open',{contactId:id,rev:s.contacts[id].rev}).snapshot.card;
@@ -30,10 +30,12 @@ ck(!p.lifecycle.purchase,'sent not purchase');
 let replay=api.replay(init(),journal);ck(JSON.stringify(replay.scriptAssignments)===JSON.stringify(s.scriptAssignments),'assignment replay');
 ck(JSON.stringify(api.projection(replay,replay.contacts[id],now,true))===JSON.stringify(p),'facts replay');
 let u=s.undo['101'];go('undo',{undoKey:u.key});p=api.projection(s,s.contacts[id],now,true);ck(p.totalAttempts===0&&p.role==='first','undo removes confirmed attempt');
-go('outcome',{contactId:id,rev:s.contacts[id].rev,selected:['interest'],note:'',stay:true,channel:'tg'});
+let shown=go('outcome',{contactId:id,rev:s.contacts[id].rev,selected:['interest'],note:'',stay:true,channel:'tg'}).snapshot.card;
+ck(shown.script.includes('Interest')&&shown.help.groups.map(x=>x.key).join(',')==='interest,offer'&&shown.campaignPreview.editorAllowed,'interest and optional offer use single matrix');
 p=api.projection(s,s.contacts[id],now,true);ck(p.role==='interest'&&p.totalAttempts===0&&p.lifecycle.interest,'interest not synthetic send');
 ck(api.projection(s,s.contacts[id],now,false).suggestion===null,'no unauthorized suggestion');
-go('outcome',{contactId:id,rev:s.contacts[id].rev,selected:['feedback'],note:'',stay:true,channel:'tg'});
+shown=go('outcome',{contactId:id,rev:s.contacts[id].rev,selected:['feedback'],note:'',stay:true,channel:'tg'}).snapshot.card;
+ck(shown.script==='Thanks'&&shown.help.groups.map(x=>x.key).join(',')==='after_result','after result template');
 p=api.projection(s,s.contacts[id],now,true);ck(p.status==='success'&&p.role==='after_result'&&p.lifecycle.feedback,'feedback criterion');
 ck(!p.lifecycle.purchase,'no inferred purchase');
 replay=api.replay(init(),journal);ck(JSON.stringify(api.projection(replay,replay.contacts[id],now,true))===JSON.stringify(p),'success replay');

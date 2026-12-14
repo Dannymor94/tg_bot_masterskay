@@ -3581,7 +3581,7 @@ function webSnapshot_(s,a,now,cardId,historyOffset=0,evidenceEnabled=false){
      ...(s.mode==='PILOT'?{contactProfile:crmProfile_(own),canEditContact:crmProfileEditable_(s,own,a),profileHistory:(s.profileChanges?.[own.id]||[]).slice(-10).reverse()}:{}),
      history:history.rows,historyPage:{schema:1,offset:history.offset,pageSize:history.pageSize,total:history.total,hasNext:history.hasNext},...(crmDraftPreviewAllowed_(s,own,a,d)?{draftScript:templateFor_(s,own).text,draftHelp:helpProjection_(s,own,task)}:{})};
  }
- if(card&&s.mode==='DEMO'&&s.scriptAssignments?.[own.id])card.campaignPreview=scriptCardProjection_(s,own,now,!!card.script);
+ if(card&&s.mode==='DEMO'&&s.scriptAssignments?.[own.id])scriptCardMessages_(s,own,card,now);
  const u=s.undo[a],uc=u&&s.contacts[u.id];
  return {mode:s.mode||'DEMO',day:d,goal:s.cfg.goal,defaultMessenger:s.cfg.defaultMessenger||'wa',paused:s.cfg.paused,capabilities:{catalog:1,cardHistory:1},
    progress:{count:touched_(s,a,d).size,quota:p?p.quota:s.cfg.quota,basis:creditQuality_(s,a,d).basis,legacyActivityRows:creditQuality_(s,a,d).legacyActivityRows,planCreated:!!p,
@@ -3867,7 +3867,7 @@ function maintenanceProjection_(result,maintenance){
  if(!result.snapshot)return result;
  const snap=result.snapshot;snap.workMaintenance=maintenance;if(!maintenance)return result;
  snap.undoKey=null;snap.capabilities.extraClients=0;
- if(snap.card){for(const k of ['canEditContact','canNote','canSchedule','canExclude','canRecord','canRecordSent','canSend','canContact','canResume','canGrantPermission','canRevokePermission','canArchiveTest','canVerifyEvidence','canUseEvidence'])snap.card[k]=false;snap.card.script='';delete snap.card.help;delete snap.card.lookupChannels;delete snap.card.draftScript;delete snap.card.draftHelp;}
+ if(snap.card){for(const k of ['canEditContact','canNote','canSchedule','canExclude','canRecord','canRecordSent','canSend','canContact','canResume','canGrantPermission','canRevokePermission','canArchiveTest','canVerifyEvidence','canUseEvidence'])snap.card[k]=false;snap.card.script='';delete snap.card.help;delete snap.card.lookupChannels;delete snap.card.draftScript;delete snap.card.draftHelp;delete snap.card.campaignPreview;}
  if(result.catalog)for(const r of result.catalog.rows)r.canTake=false;
  return result;
 }
@@ -4493,4 +4493,25 @@ function scriptCardProjection_(s,c,now,allowText){
  // a send suggestion for a closed card or missing communication permission.
  const suggestion=allowText&&['claimed','ready'].includes(c.status)&&SCRIPT_ROLES_.includes(role)?scriptSuggest_(campaign,role,c.firstName):null;
  return {advisory:true,campaignId:a.campaignId,revision:a.revision,name:campaign.name,goal:campaign.goal,criterion:campaign.criterion,status,role,attempts,totalAttempts,lastSent,due,achievedAt,lifecycle:all,suggestion};
+}
+
+// SCRIPT-05 increment B: the same approved DEMO card editor consumes the pinned
+// campaign. No new send action, no permission widening, no legacy library mixing.
+const SCRIPT_ROLE_LABELS_=Object.freeze({first:'Первое касание',no_reply:'Нет ответа',interest:'Есть интерес',offer:'Предложение',after_result:'После результата'});
+function scriptCardMessages_(s,c,card,now){
+ const allowed=card.canSend===true&&card.canContact===true&&!c.testArchived&&!c.permissionEvidence;
+ const p=scriptCardProjection_(s,c,now,allowed),campaign=scriptRegistryVersion_(s,p.campaignId,p.revision);
+ // Existing operational guards remain authoritative. Do not offer a fresh draft
+ // while awaiting an answer, after retry exhaustion, or when blocked.
+ const editor=allowed&&(p.status==='open'&&p.role!=='wait'||p.status==='success'&&p.role==='after_result');
+ const roles=editor?(p.role==='interest'?['interest','offer']:p.role==='manual'?['offer']:SCRIPT_ROLES_.includes(p.role)?[p.role]:[]):[];
+ const groups=roles.filter(k=>campaign.roles[k].length).map(k=>({key:k,label:SCRIPT_ROLE_LABELS_[k],texts:campaign.roles[k].map(t=>scriptRender_(t,c.firstName))}));
+ const recommended=editor?p.suggestion:null;
+ card.campaignPreview={...p,suggestion:recommended,editorAllowed:editor};
+ // The matrix is the only template source for assigned cards; manual fallback
+ // is deliberately blank, never a hidden legacy template.
+ card.script=recommended?.text||'';
+ delete card.help;delete card.draftScript;delete card.draftHelp;
+ if(editor)card.help={version:campaign.revision,goal:recommended?.role||'',groups};
+ return card;
 }

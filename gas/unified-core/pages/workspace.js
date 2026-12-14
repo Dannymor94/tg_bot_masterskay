@@ -10,8 +10,10 @@ const AUTO_PREFS_KEY='masterskaya-auto-v2',AUTO_DEFAULTS=Object.freeze({prefill:
 function autoPreferences(raw){return Object.fromEntries(Object.entries(AUTO_DEFAULTS).map(([k,v])=>[k,typeof raw?.[k]==='boolean'?raw[k]:v]));}
 function readAutoPreferences(storage){try{const current=storage.getItem(AUTO_PREFS_KEY);if(current)return autoPreferences(JSON.parse(current));const old=JSON.parse(storage.getItem('masterskaya-auto-v1')||'null'),next=autoPreferences({...old,fastConfirm:true});try{storage.setItem(AUTO_PREFS_KEY,JSON.stringify(next));}catch(_){}return next;}catch(_){return autoPreferences(null);}}
 function cardMessageModel(card){
- const approved=!!(card?.script||card?.help?.groups?.length),draft=!approved&&!!(card?.draftScript||card?.draftHelp?.groups?.length);
- return {text:approved?card.script||'':draft?card.draftScript||'':'',help:approved?card.help:draft?card.draftHelp:null,draftOnly:draft};
+ const manual=card?.campaignPreview?.editorAllowed===true&&card.canSend===true&&card.canContact===true;
+ const approved=!!(card?.script||card?.help?.groups?.length||manual),draft=!approved&&!!(card?.draftScript||card?.draftHelp?.groups?.length);
+ const model={text:approved?card.script||'':draft?card.draftScript||'':'',help:approved?card.help:draft?card.draftHelp:null,draftOnly:draft};
+ return manual?{...model,manual:true,campaign:card.campaignPreview}:model;
 }
 function composeTarget(s,k,message,prefill=true){
  if(cardMessageModel(s?.snapshot?.card).draftOnly)return null;
@@ -536,7 +538,7 @@ function mount(win){
   get('prep-actions').hidden=!prep;get('prep-basis').textContent='Проверить основание '+channels[preferredMessenger(snap)];get('prep-basis').hidden=!prep||!card?.canGrantPermission&&!card?.canVerifyEvidence;get('prep-basis').disabled=disabled||s.dirty;get('prep-skip').hidden=!card?.canRecord||card?.status==='waiting';get('prep-skip').disabled=disabled||s.dirty;get('prep-info').hidden=lookupAvailable(snap,preferredMessenger(snap));get('prep-info').textContent=prep?'Пока недоступно для исходящего обращения.':'';
   get('schedule-open').hidden=!card?.canSchedule||snap?.capabilities?.scheduling!==1;get('schedule-open').disabled=disabled||s.dirty;get('schedule-open').textContent=card?.nextDueDay?'Изменить срок / цель':card?.communicationUnverified?'Назначить задачу':'Назначить следующее общение';
   if(card){
-   get('card-next').textContent=card.nextDueDay?[card.nextGoal||'Следующее общение',card.nextDueDay.split('-').reverse().join('.')].join(' · '):'';get('card-note').textContent=card.lastNote||'';get('card-visit').textContent=visitLabel(card);get('card-context').hidden=!card.nextDueDay&&!card.lastNote&&!visitLabel(card);get('script-version').textContent=card.scriptVersion?'Версия '+card.scriptVersion:'';
+   get('card-next').textContent=card.nextDueDay?[card.nextGoal||'Следующее общение',card.nextDueDay.split('-').reverse().join('.')].join(' · '):'';get('card-note').textContent=card.lastNote||'';get('card-visit').textContent=visitLabel(card);get('card-context').hidden=!card.nextDueDay&&!card.lastNote&&!visitLabel(card);get('script-version').textContent=card.campaignPreview?card.campaignPreview.name+' · версия '+card.campaignPreview.revision:card.scriptVersion?'Версия '+card.scriptVersion:'';
    get('name').textContent=card.name;get('phone').textContent=card.phone||'';get('stage').textContent=card.stage;get('script').textContent=card.script;get('outcome-name').textContent=card.name;
    get('resume').hidden=!card.canResume||card.canSend;get('resume').disabled=disabled||s.dirty;get('card-actions').hidden=!card.canRecord;get('outcome').disabled=disabled||!!s.schedule||!!s.workNote||!!s.policyDraft||!!s.contactDraft;get('skip').hidden=card.status==='waiting'||(prep&&card.canRecord);get('skip').disabled=disabled||s.dirty;get('outcome').textContent=outcomeDirty(s.draft)?'Продолжить отметку':'Другой результат';
    get('next').hidden=card.status==='claimed';get('next').disabled=disabled||s.dirty||!!snap?.workMaintenance||!!snap?.staffPaused||internalLimit(snap);
@@ -575,23 +577,23 @@ function mount(win){
  function syncClosing(s){try{if(s.pending||s.dirty||helpEdited)tg?.enableClosingConfirmation?.();else tg?.disableClosingConfirmation?.();}catch(_){}}
  function renderHelp(s){
   const card=s.snapshot?.card,model=cardMessageModel(card),h=model.help,groups=h?.groups||[],disabled=s.busy||!!s.pending||s.stale;
-  const key=card&&(model.text||groups.length)?JSON.stringify([card.id,model.draftOnly,model.text,h?.version||0,card.scriptVersion||0,groups,card.evidenceSummary?.purpose||'']):'';
+  const key=card&&(model.text||groups.length||model.manual)?JSON.stringify([card.id,model.draftOnly,model.text,h?.version||0,card.scriptVersion||0,groups,card.evidenceSummary?.purpose||'',model.campaign?.campaignId||'',model.campaign?.revision||0,model.campaign?.role||'']):'';
   get('message-title').textContent=model.draftOnly?'Черновик сообщения':'Сообщение';get('script-usage').textContent=model.draftOnly?'Для подготовки. Отправляйте только при действительном основании.':'Текст можно изменить. Отправка вручную.';
   get('script-box').hidden=!key;get('help-box').hidden=!key||!groups.length;
   if(!key){helpKey='';helpGroup='';helpIndex=0;helpText='';helpEdited=false;helpCardId='';get('help-change').textContent='';get('help-text').value='';get('copy-script').disabled=true;return;}
-  if(key!==helpKey){const replaced=helpEdited&&helpCardId===card.id;helpKey=key;helpCardId=card.id;helpEdited=false;helpGroup=model.text?'':helpChoice(h,'')?.key||'';helpIndex=0;helpText=model.text||helpChoice(h,helpGroup)?.texts[0]||'';get('help-box').open=false;get('help-change').textContent=replaced?'Сценарий или основание изменились. Проверьте обновлённый текст перед отправкой.':'';}
-  const group=helpGroup?helpChoice(h,helpGroup):null;
+  if(key!==helpKey){const replaced=helpEdited&&helpCardId===card.id;helpKey=key;helpCardId=card.id;helpEdited=false;helpGroup=model.text||model.manual?'':helpChoice(h,'')?.key||'';helpIndex=0;helpText=model.manual?model.text:model.text||helpChoice(h,helpGroup)?.texts[0]||'';get('help-box').open=false;get('help-change').textContent=replaced?'Сценарий или основание изменились. Проверьте обновлённый текст перед отправкой.':'';}
+  const group=helpGroup&&helpGroup!=='__manual'?helpChoice(h,helpGroup):null;
   const fill=(id,rows,selected)=>{const el=get(id);el.replaceChildren();for(const [v,label] of rows){const o=doc.createElement('option');o.value=String(v);o.textContent=label;el.append(o);}el.value=String(selected);el.disabled=disabled;};
-  fill('help-goal',[...(model.text?[['','Текущий сценарий']]:[]),...groups.map(g=>[g.key,g.label])],helpGroup);
+  fill('help-goal',[...(model.text||model.manual?[['',model.text?'Текущий сценарий':'Свой текст']]:[]),...groups.map(g=>[g.key,g.label]),...(model.manual&&model.text?[['__manual','Свой текст']]:[])],helpGroup);
   fill('help-variant',group?group.texts.map((_,i)=>[i,'Вариант '+(i+1)]):[[0,'Рекомендуемый текст']],helpIndex);
   get('help-variant').disabled=disabled||!group||group.texts.length<2;
   if(get('help-text').value!==helpText)get('help-text').value=helpText;
   get('help-text').disabled=disabled;get('copy-script').disabled=disabled||!helpText.trim();
-  get('help-recommended').textContent=helpGoals[h?.goal]?'Цель карточки: '+helpGoals[h.goal]:'';
+  get('help-recommended').textContent=model.campaign?'Цель: '+model.campaign.goal:helpGoals[h?.goal]?'Цель карточки: '+helpGoals[h.goal]:'';
  }
  function chooseHelp(reset){
   const s=c.read();if(s.busy||s.pending||s.stale)return;const card=s.snapshot?.card,model=cardMessageModel(card),h=model.help,k=get('help-goal').value;
-  if(!k&&model.text){helpGroup='';helpIndex=0;helpText=model.text;helpEdited=false;get('help-change').textContent='';renderHelp(s);syncClosing(s);return;}
+  if(k==='__manual'&&model.manual||!k&&(model.text||model.manual)){helpGroup=k;helpIndex=0;helpText=k==='__manual'?'':model.text;helpEdited=false;get('help-change').textContent='';renderHelp(s);syncClosing(s);return;}
   const g=helpChoice(h,k);if(!g)return;helpGroup=g.key;helpIndex=reset?0:Number(get('help-variant').value);if(!Number.isInteger(helpIndex)||helpIndex<0||helpIndex>=g.texts.length)helpIndex=0;
   helpText=g.texts[helpIndex];helpEdited=false;get('help-change').textContent='';renderHelp(s);syncClosing(s);
  }
