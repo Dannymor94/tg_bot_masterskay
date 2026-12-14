@@ -5,8 +5,9 @@ let n=0;const ck=(x,m)=>{assert.ok(x,m);n++};
 const settings={mode:'DEMO',storage:'event_log_v1',daily_goal:'1',follow_days:'3',campaign:'Original',goal:'Feedback'},scripts=['first','reply','follow','referral','clarify'].map(k=>[k,1,k+' {name}']);
 const contacts=Array.from({length:8},(_,i)=>['demo-0'+(i+1),'Fixture '+(i+1),'','new','',0,'']);
 const s=api.init(settings,contacts,scripts),row=api.draft(s).row;row[7]='purchase';const v=api.publish(row,0,1);api.reg(s,{type:'script_registry_v1',action:'publish',base:0,id:v.id,revision:1,snapshot:v});
-const row2=row.slice();row2[0]='New revision';const v2=api.publish(row2,1,1);api.reg(s,{type:'script_registry_v1',action:'publish',base:1,id:v2.id,revision:2,snapshot:v2});
+const row2=row.slice();row2[0]='New revision';row2[12]=1;const v2=api.publish(row2,1,1);api.reg(s,{type:'script_registry_v1',action:'publish',base:1,id:v2.id,revision:2,snapshot:v2});
 const at=d=>'2026-12-'+String(d).padStart(2,'0')+'T12:00:00Z',actor='101',other='102';
+s.scriptAssignments=s.scriptAssignments||{};
 for(let i=1;i<=7;i++)s.scriptAssignments['demo-0'+i]={campaignId:v.id,revision:i===7?2:1,at:at(9),rev:1};
 function interaction(i,rev,d,action,selected=[],channel='tg',kind='template',role='first',a=actor){
  const clientId='demo-0'+i,actionKey=a+':'+clientId+':'+rev,id='i:'+actionKey;
