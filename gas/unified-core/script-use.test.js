@@ -56,4 +56,13 @@ ck(run(parse('undo',{undoKey:Object.values(s.interactions).at(-1).actionKey})).o
 ck(run(parse('sent',fields())).ok,'legacy transport remains valid');
 ck(Object.values(s.interactions).at(-1).scriptUse===undefined,'legacy unknown is not attributed');
 ck(JSON.stringify(api.replay(init(),journal).interactions)===JSON.stringify(s.interactions),'all interactions replay');
+const report=run(parse('report',{scope:'mine',period:'today'}));
+ck(report.ok&&!report.row&&report.report.scriptUse.summary.sends===1&&report.report.scriptUse.unknownSends===1,'actual report excludes corrected template sends');
+ck(report.report.scriptUse.groups.length===1&&report.report.scriptUse.groups[0].kind==='unknown','unknown remains separate in live adapter');
+ck(run(parse('report',{scope:'team',period:'today'}),'102').code==='FORBIDDEN','team attribution report admin gate');
+const personal=run(parse('report',{scope:'mine',period:'today'}),'102');
+ck(personal.ok&&personal.report.scriptUse.summary.sends===0,'other staff personal report excludes customer');
+const csv=run(parse('report_export',{scope:'team',period:'today'}));
+ck(csv.ok&&csv.reportExport.csv.includes('template_total')&&csv.reportExport.csv.includes('staff_reported_last_text_touch')&&!csv.reportExport.csv.includes(id),'aggregate CSV has no recipient identity');
+ck(run(parse('report_export',{scope:'mine',period:'today'}),'102').code==='FORBIDDEN','export admin gate');
 console.log(JSON.stringify({passed:n}));
