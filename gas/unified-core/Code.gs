@@ -4591,7 +4591,7 @@ function scriptCardMessages_(s,c,card,now){
  const facts=Object.values(s.scriptFacts||{}).filter(r=>r.clientId===c.id&&!s.scriptFactVoids?.[r.id]);
  const last=facts.at(-1),correctable=last&&scriptFactUndoMake_(s,c,c.owner,last.id,now),open=['open','exhausted'].includes(p.status);
  const allowedFacts=SCRIPT_EXPLICIT_FACTS_.filter(k=>(k!=='manual_success'||open&&campaign.criterion==='manual')&&(k!=='refused'||open)&&!facts.some(r=>r.kind===k&&day_(r.at)===day_(now)));
- card.campaignPreview={...p,suggestion:recommended,editorAllowed:editor,manualFacts:facts.slice(-10).reverse().map(r=>({id:r.id,kind:r.kind,at:r.at,source:'staff_reported'})),canRecordFact:true,allowedFacts,correctableFact:correctable?last.id:null};
+ card.campaignPreview={...p,suggestion:recommended,editorAllowed:editor,scriptUseEnabled:editor,manualFacts:facts.slice(-10).reverse().map(r=>({id:r.id,kind:r.kind,at:r.at,source:'staff_reported'})),canRecordFact:true,allowedFacts,correctableFact:correctable?last.id:null};
  // The matrix is the only template source for assigned cards; manual fallback
  // is deliberately blank, never a hidden legacy template.
  card.script=recommended?.text||'';
