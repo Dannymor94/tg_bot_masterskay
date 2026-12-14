@@ -11,7 +11,7 @@ const AUTO_PREFS_KEY='masterskaya-auto-v2',AUTO_DEFAULTS=Object.freeze({prefill:
 function autoPreferences(raw){return Object.fromEntries(Object.entries(AUTO_DEFAULTS).map(([k,v])=>[k,typeof raw?.[k]==='boolean'?raw[k]:v]));}
 function readAutoPreferences(storage){try{const current=storage.getItem(AUTO_PREFS_KEY);if(current)return autoPreferences(JSON.parse(current));const old=JSON.parse(storage.getItem('masterskaya-auto-v1')||'null'),next=autoPreferences({...old,fastConfirm:true});try{storage.setItem(AUTO_PREFS_KEY,JSON.stringify(next));}catch(_){}return next;}catch(_){return autoPreferences(null);}}
 function cardMessageModel(card){
- const manual=card?.campaignPreview?.editorAllowed===true&&card.canSend===true&&card.canContact===true;
+ const manual=card?.campaignPreview?.editorAllowed===true&&(card.canSend===true||card.campaignPreview.pilotTextOnly===true)&&card.canContact===true;
  const approved=!!(card?.script||card?.help?.groups?.length||manual),draft=!approved&&!!(card?.draftScript||card?.draftHelp?.groups?.length);
  const model={text:approved?card.script||'':draft?card.draftScript||'':'',help:approved?card.help:draft?card.draftHelp:null,draftOnly:draft};
  return manual?{...model,manual:true,campaign:card.campaignPreview}:model;
@@ -411,9 +411,9 @@ function createController(send,id,notify,scriptEvidence=()=>null){
  function act(action,entry){
   const c=snapshot?.card;
   if(snapshot?.staffPaused&&!['home','catalog','open','history','report','report_export','staff_view','staff_availability'].includes(action))return null;
-  if(snapshot?.workMaintenance&&!['home','catalog','open','history','report','report_export','evidence_search','evidence_view'].includes(action))return null;
+  if(snapshot?.workMaintenance&&!['home','catalog','open','history','report','report_export','evidence_search','evidence_view'].includes(action)&&!(action.startsWith('script_matrix_')&&snapshot?.capabilities?.scriptMatrixAdmin===1))return null;
   if(action.startsWith('script_matrix_')){
-   if(view!=='admin'||snapshot?.mode!=='DEMO'||snapshot?.capabilities?.scriptMatrixAdmin!==1||dirty())return null;
+   if(view!=='admin'||!['DEMO','PILOT'].includes(snapshot?.mode)||snapshot?.capabilities?.scriptMatrixAdmin!==1||dirty())return null;
    if(action==='script_matrix_view')return execute({action});
    if(action==='script_matrix_create'&&scriptMatrix?.valid&&scriptMatrix.canApply&&typeof entry?.name==='string'&&typeof entry?.goal==='string'&&entry.name.trim()&&entry.goal.trim())return execute({action,name:entry.name.trim(),goal:entry.goal.trim()});
    if(action==='script_matrix_preview'&&scriptMatrix?.valid&&scriptMatrix.rows.some(r=>r.id===entry?.id&&(entry.operation==='publish'&&r.canPublish||entry.operation==='archive'&&r.canArchive)))return execute({action,campaignId:entry.id,operation:entry.operation});
@@ -668,9 +668,9 @@ function mount(win){
   get('admin-evidence-cancel').disabled=locked||!d;get('admin-evidence-revoke').hidden=!e;get('admin-evidence-revoke').disabled=locked||maintenance||!!d;
  }
  function renderScriptMatrix(s){
-  const enabled=s.snapshot?.mode==='DEMO'&&s.snapshot?.capabilities?.scriptMatrixAdmin===1,box=get('script-matrix-box'),m=s.scriptMatrix,p=s.scriptPreview;
+  const enabled=['DEMO','PILOT'].includes(s.snapshot?.mode)&&s.snapshot?.capabilities?.scriptMatrixAdmin===1,box=get('script-matrix-box'),m=s.scriptMatrix,p=s.scriptPreview;
   box.hidden=!enabled;if(!enabled){box.open=false;get('script-matrix-list').replaceChildren();get('script-matrix-preview').replaceChildren();get('script-matrix-open').removeAttribute?.('href');return;}
-  const locked=s.busy||!!s.pending||s.stale||s.dirty||!!s.snapshot?.workMaintenance||!!s.snapshot?.staffPaused;
+  const locked=s.busy||!!s.pending||s.stale||s.dirty||!!s.snapshot?.staffPaused;
   get('script-matrix-load').disabled=locked;
   get('script-matrix-create-box').hidden=!m?.valid||!m?.canApply;
   for(const k of ['name','goal','create'])get('script-matrix-'+k).disabled=locked||!m?.valid||!m?.canApply;
@@ -689,12 +689,12 @@ function mount(win){
   const host=get('script-matrix-preview');host.replaceChildren();
   if(p){
    line(host,p.action==='archive'?'Проверка остановки':'Проверка публикации · версия '+p.revision,'strong');
-   if(p.record){line(host,p.record.name);line(host,'Цель: '+p.record.goal);line(host,'Критерий: '+({feedback:'Отзыв',booking:'Запись',purchase:'Приобретение',return:'Возвращение',referral:'Рекомендация',manual:'Ручная отметка'}[p.record.criterion]||p.record.criterion));line(host,'Интервал: '+p.record.delay+' дн. · лимит попыток: '+p.record.cap);
+   if(p.record){line(host,p.record.name);line(host,'Цель: '+p.record.goal);line(host,'Критерий: '+({feedback:'Отзыв',booking:'Запись',purchase:'Приобретение',return:'Возвращение',referral:'Рекомендация',manual:'Ручная отметка'}[p.record.criterion]||p.record.criterion));line(host,s.snapshot.mode==='PILOT'?'В рабочем режиме сроки и результаты остаются по текущим правилам CRM.':'Интервал: '+p.record.delay+' дн. · лимит попыток: '+p.record.cap);
     if(p.action==='publish')for(const [k,label] of [['first','Первое касание'],['no_reply','Нет ответа'],['interest','Есть интерес'],['offer','Предложение'],['after_result','После результата']]){
      line(host,label,'strong');for(const text of p.record.roles?.[k]||[]){const e=line(host,text);e.style.whiteSpace='pre-wrap';}if(!p.record.roles?.[k]?.length)line(host,'Нет шаблона');
     }
    }
-   line(host,p.action==='archive'?'Новые клиенты не назначаются. Уже назначенные сохраняют версию.':'Применяется только к новым назначениям; уже назначенные сохраняют версию.');
+   line(host,s.snapshot.mode==='PILOT'?(p.action==='archive'?'После обновления карточки вернётся прежний текст.':'После обновления карточки используется опубликованный текст. Текущий черновик не отправляется автоматически.'):(p.action==='archive'?'Новые клиенты не назначаются. Уже назначенные сохраняют версию.':'Применяется только к новым назначениям; уже назначенные сохраняют версию.'));
    button(host,p.action==='archive'?'Подтвердить остановку':'Подтвердить публикацию',()=>handle(c.act('script_matrix_apply',p.digest)),locked||!m?.canApply||!p.changed);
    button(host,'Отмена / обновить',()=>handle(c.act('script_matrix_view')));
   }
