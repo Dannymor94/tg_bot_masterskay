@@ -4712,7 +4712,7 @@ function scriptMatrixWeb_(loaded,cfg,props,actor,req,now,hash,open,flush,reload)
  if(w.action==='script_matrix_create'){
   if(props.getProperty('CRM_SCRIPT_PUBLICATION_REHEARSAL')!=='yes'||props.getProperty('CRM_WORK_MAINTENANCE')!=='yes')return {ok:false,code:'DISABLED'};
   const created=scriptMatrixStarter_(book,s,actor,req,flush);
-  return created.ok?{...created,scriptMatrix:projection(s)}:{...created,scriptMatrix:projection(s)};
+  return {...created,scriptMatrix:projection(s)};
  }
  if(!['script_matrix_preview','script_matrix_apply'].includes(w.action))return {ok:false,code:'REQUEST'};
  let p;try{p=scriptRegistryPreview_(book,s,w.campaignId,w.operation,hash);}catch(_){return {ok:false,code:'REQUEST',scriptMatrix:projection(s)};}
@@ -4745,7 +4745,7 @@ function scriptMatrixStarter_(book,state,actor,req,flush){
   if(JSON.stringify(current)!==JSON.stringify(row))return {ok:false,code:'CONFLICT'};
   return {ok:true,replayed:true,createdDraft:{id}};
  }
- if(matrix.rows.length>=100||scriptRegistry_(state).latest[id])return {ok:false,code:'CAPACITY'};
+ if(matrix.rows.length>=100||sheet.getLastRow()>=101||scriptRegistry_(state).latest[id])return {ok:false,code:'CAPACITY'};
  scriptMatrixValidate_([...matrix.rows,row]);
  // Append only: never target a preexisting row or clear user data. Human edits
  // are not locked by GAS; exact readback detects collisions/partial failure.

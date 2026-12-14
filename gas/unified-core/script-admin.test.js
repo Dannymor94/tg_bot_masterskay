@@ -41,4 +41,5 @@ ck(go('script_matrix_create',starter,'101',starterReq).replayed&&data.length===b
 data.at(-1)[2]='Edited';ck(go('script_matrix_create',starter,'101',starterReq).code==='CONFLICT'&&data.at(-1)[2]==='Edited','do not overwrite human edit');
 ck(go('script_matrix_create',{name:'Another',goal:'Goal'},'202').code==='FORBIDDEN','staff cannot create');
 const invalid=api.parse(JSON.stringify({protocol:'crm-demo-v1',initData:'fixture',requestId:'e'.repeat(32),action:'script_matrix_create',name:'=1',goal:'Goal'}));ck(!invalid,'formula name rejected');
+const saved=clone(data);while(data.length<100)data.push(Array(14).fill(''));const tail=data[2].slice();tail[11]='sc-tail';data.push(tail);ck(go('script_matrix_create',{name:'Cap',goal:'Goal'}).code==='CAPACITY'&&data.length===101,'physical row limit with blank holes');data=saved;
 console.log(JSON.stringify({passed:n}));
