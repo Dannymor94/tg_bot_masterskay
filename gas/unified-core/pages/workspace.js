@@ -16,7 +16,25 @@ function cardMessageModel(card){
  const model={text:approved?card.script||'':draft?card.draftScript||'':'',help:approved?card.help:draft?card.draftHelp:null,draftOnly:draft};
  return manual?{...model,manual:true,campaign:card.campaignPreview}:model;
 }
-function composeTarget(s,k,message,prefill=true){
+// DEMO-only draft evidence: explicit card channel selection simulates handoff.
+ // No text is retained in the token or transmitted to analytics.
+ function captureScriptUse(s,group,index,text){
+  const snap=s?.snapshot,c=snap?.card,p=c?.campaignPreview;
+  if(snap?.mode!=='DEMO'||s.view!=='card'||s.busy||s.pending||s.stale||s.dirty||snap.workMaintenance||snap.staffPaused||!p?.scriptUseEnabled||!p.editorAllowed||!c.canSend||!c.canContact||!['wa','tg','max'].includes(s.channel)||typeof text!=='string'||!text.trim())return null;
+  if(typeof p.campaignId!=='string'||!/^sc-[a-z0-9-]{1,60}$/.test(p.campaignId)||!Number.isSafeInteger(p.revision)||p.revision<1)return null;
+  let use={campaignId:p.campaignId,revision:p.revision,kind:'manual'};
+  if(group!=='__manual'){
+   const v=group?{role:group,variant:index}:p.suggestion;
+   if(v){const g=c.help?.groups?.find(g=>g.key===v.role);if(!g||!Number.isSafeInteger(v.variant)||v.variant<0||typeof g.texts[v.variant]!=='string')return null;use={...use,kind:g.texts[v.variant]===text?'template':'edited',role:v.role,variant:v.variant};}
+   else if(group||c.script)return null;
+  }
+  return {id:c.id,rev:c.rev,day:snap.day,channel:s.channel,use};
+ }
+ function scriptUseCurrent(s,token){
+  const snap=s?.snapshot,c=snap?.card,p=c?.campaignPreview;
+  return !!(token&&snap?.mode==='DEMO'&&['card','outcomes'].includes(s.view)&&!s.stale&&!snap.workMaintenance&&!snap.staffPaused&&p?.scriptUseEnabled&&p.editorAllowed&&c.canSend&&c.canContact&&c.id===token.id&&c.rev===token.rev&&snap.day===token.day&&s.channel===token.channel&&p.campaignId===token.use.campaignId&&p.revision===token.use.revision);
+ }
+ function composeTarget(s,k,message,prefill=true){
  if(cardMessageModel(s?.snapshot?.card).draftOnly)return null;
  return prefillTarget(contactDestination(s,k),k,message,prefill);
 }
@@ -264,7 +282,7 @@ function actionBlock(s,action){
 }
 
 function validScriptMatrix(m){return !!(m?.schema===1&&typeof m.exists==='boolean'&&typeof m.valid==='boolean'&&typeof m.canApply==='boolean'&&Number.isSafeInteger(m.seq)&&Number.isSafeInteger(m.sourceVersion)&&typeof m.url==='string'&&/^https:\/\/docs\.google\.com\/spreadsheets\/d\/[A-Za-z0-9_-]+\/edit(?:#gid=\d+)?$/.test(m.url)&&Array.isArray(m.rows)&&m.rows.length<=10000&&m.rows.every(x=>typeof x.id==='string'&&/^sc-[a-z0-9-]{1,60}$/.test(x.id)&&typeof x.name==='string'&&typeof x.goal==='string'&&Number.isSafeInteger(x.revision)&&['active','inactive','draft'].includes(x.status)&&typeof x.canPublish==='boolean'&&typeof x.canArchive==='boolean')); }
-function createController(send,id,notify){
+function createController(send,id,notify,scriptEvidence=()=>null){
  let snapshot=null,catalog=null,periodReport=null,staffManagement=null,scriptMatrix=null,scriptPreview=null,evidenceAdmin=null,evidenceDraft=null,pending=null,busy=false,view='home',draft=blankDraft(),schedule=null,adminDraft=null,workNote=null,policyDraft=null,contactDraft=null,stale=false,channel='',origin='home';
  const dirty=()=>!!(contactDraft||evidenceDraft||policyDraft||workNote||adminDraft||schedule||draft.selected.length||draft.reasons.length||draft.needs.length||draft.note||draft.stay||draft.dueMode!=='auto');
  const read=()=>({snapshot,catalog,periodReport,staffManagement,scriptMatrix,scriptPreview,evidenceAdmin,evidenceDraft,pending,busy,view,draft,schedule,adminDraft,workNote,policyDraft,contactDraft,stale,channel,origin,dirty:dirty()});
@@ -473,12 +491,12 @@ function createController(send,id,notify){
   if(!c||!c.canRecord)return null;
   if(action==='outcome'&&draft.selected.length&&channel){
    const custom=customOutcomeDue(read());if(custom===false)return null;
-   if(sentOnly(draft)){if(actionBlock(read(),'outcome')||draft.reasons.length||draft.needs.length)return null;return execute({action:'sent',contactId:c.id,rev:c.rev,channel,...(atomicOutcome(read())&&draft.note?{note:draft.note}:{}),...(custom||{})});}
+   if(sentOnly(draft)){if(actionBlock(read(),'outcome')||draft.reasons.length||draft.needs.length)return null;const token=scriptEvidence();return execute({action:'sent',contactId:c.id,rev:c.rev,channel,...(atomicOutcome(read())&&draft.note?{note:draft.note}:{}),...(custom||{}),...(scriptUseCurrent(read(),token)?{scriptUse:token.use}:{})});}
    const model=tagModel(snapshot);
    if(!model.valid||['reasons','needs'].some(k=>draft[k].some(v=>!model.rows.some(x=>x.kind===k&&x.code===v))))return null;
    return execute({action,contactId:c.id,rev:c.rev,selected:[...draft.selected],note:draft.note,stay:typeof entry==='boolean'?entry&&canStay(read()):draft.stay&&canStay(read()),channel,...(model.version?{dictionaryVersion:model.version}:{}),...(draft.reasons.length?{reasons:[...draft.reasons]}:{}),...(draft.needs.length?{needs:[...draft.needs]}:{}),...(custom||{})});
   }
-  if(action==='sent'&&(c.canRecordSent===true||c.canSend!==false)&&channel&&channel!=='call')return execute({action,contactId:c.id,rev:c.rev,channel});
+  if(action==='sent'&&(c.canRecordSent===true||c.canSend!==false)&&channel&&channel!=='call'){const token=scriptEvidence();return execute({action,contactId:c.id,rev:c.rev,channel,...(scriptUseCurrent(read(),token)?{scriptUse:token.use}:{})});}
   if(action==='skip'&&c.status!=='waiting')return execute({action,contactId:c.id,rev:c.rev});
   return null;
  }
@@ -487,7 +505,7 @@ function createController(send,id,notify){
 function mount(win){
  const doc=win.document,get=x=>doc.getElementById(x),tg=win.Telegram?.WebApp,initData=tg?.initData||'';
  let session='',sessionExpires=0;
- const status=get('status'),toast=get('action-toast'),buttons=[],tagButtons=[];let toastTimer=null,lastSynced=0,helpKey='',helpGroup='',helpIndex=0,helpText='',helpEdited=false,helpCardId='',launchBusy=false,preparedCompose=null,lastLookup=null;
+ const status=get('status'),toast=get('action-toast'),buttons=[],tagButtons=[];let toastTimer=null,lastSynced=0,helpKey='',helpGroup='',helpIndex=0,helpText='',helpEdited=false,helpCardId='',launchBusy=false,preparedCompose=null,lastLookup=null,scriptUseToken=null;
  let theme='system',query='',filter='all',lastView=null,lastCardId=null,dayLimit=10,dayKey='',scrollPositions={home:0,clients:0};try{theme=themePref(win.localStorage);}catch(_){}
  function showTheme(){doc.documentElement.dataset.theme=theme;get('theme').value=theme;}
  showTheme();get('theme').addEventListener('change',()=>{const v=get('theme').value;if(!themes.includes(v))return;theme=v;try{win.localStorage.setItem('masterskaya-theme-v1',theme);}catch(_){}showTheme();});
@@ -514,7 +532,8 @@ function mount(win){
   const switched=lastView!==s.view;if(switched){if(lastView==='card'&&['admin','preferences'].includes(s.view)&&status.className==='good'){status.textContent='';status.className='';toast.hidden=true;if(toastTimer)clearTimeout(toastTimer);}if(lastView==='clients')cancelCatalogTimer();if(lastView==='home'||lastView==='clients')scrollPositions[lastView]=win.scrollY||0;lastView=s.view;}
   const snap=s.snapshot,card=snap?.card,disabled=s.busy||!!s.pending||s.stale;
   const changedClient=s.view==='card'&&lastCardId!==card?.id;if(s.view==='card')lastCardId=card?.id||null;
-  if(lastLookup&&(s.view!=='card'||card?.id!==lastLookup.id||card?.rev!==lastLookup.rev||snap?.day!==lastLookup.day||s.stale||snap?.workMaintenance||snap?.staffPaused))lastLookup=null;
+  if(scriptUseToken&&!scriptUseCurrent(s,scriptUseToken))scriptUseToken=null;
+   if(lastLookup&&(s.view!=='card'||card?.id!==lastLookup.id||card?.rev!==lastLookup.rev||snap?.day!==lastLookup.day||s.stale||snap?.workMaintenance||snap?.staffPaused))lastLookup=null;
   if(changedClient||switched&&s.view==='card'){get('card-settings').open=!!(s.policyDraft||s.contactDraft||s.workNote);get('policy-box').open=!!s.policyDraft&&!card?.canVerifyEvidence;get('evidence-box').open=!!s.policyDraft&&!!card?.canVerifyEvidence;get('standalone-note').open=!!s.workNote;}
   get('card-settings').hidden=!card;get('card-channels').hidden=false;
   // Reparent the existing local controls; keep listeners and preferences intact.
@@ -613,8 +632,8 @@ function mount(win){
   const key=card&&(model.text||groups.length||model.manual)?JSON.stringify([card.id,model.draftOnly,model.text,h?.version||0,card.scriptVersion||0,groups,card.evidenceSummary?.purpose||'',model.campaign?.campaignId||'',model.campaign?.revision||0,model.campaign?.role||'']):'';
   get('message-title').textContent=model.draftOnly?'Черновик сообщения':'Сообщение';get('script-usage').textContent=model.draftOnly?'Для подготовки. Отправляйте только при действительном основании.':'Текст можно изменить. Отправка вручную.';
   get('script-box').hidden=!key;get('help-box').hidden=!key||!groups.length;
-  if(!key){helpKey='';helpGroup='';helpIndex=0;helpText='';helpEdited=false;helpCardId='';get('help-change').textContent='';get('help-text').value='';get('copy-script').disabled=true;return;}
-  if(key!==helpKey){const replaced=helpEdited&&helpCardId===card.id;helpKey=key;helpCardId=card.id;helpEdited=false;helpGroup=model.text||model.manual?'':helpChoice(h,'')?.key||'';helpIndex=0;helpText=model.manual?model.text:model.text||helpChoice(h,helpGroup)?.texts[0]||'';get('help-box').open=false;get('help-change').textContent=replaced?'Сценарий или основание изменились. Проверьте обновлённый текст перед отправкой.':'';}
+  if(!key){scriptUseToken=null;helpKey='';helpGroup='';helpIndex=0;helpText='';helpEdited=false;helpCardId='';get('help-change').textContent='';get('help-text').value='';get('copy-script').disabled=true;return;}
+  if(key!==helpKey){scriptUseToken=null;const replaced=helpEdited&&helpCardId===card.id;helpKey=key;helpCardId=card.id;helpEdited=false;helpGroup=model.text||model.manual?'':helpChoice(h,'')?.key||'';helpIndex=0;helpText=model.manual?model.text:model.text||helpChoice(h,helpGroup)?.texts[0]||'';get('help-box').open=false;get('help-change').textContent=replaced?'Сценарий или основание изменились. Проверьте обновлённый текст перед отправкой.':'';}
   const group=helpGroup&&helpGroup!=='__manual'?helpChoice(h,helpGroup):null;
   const fill=(id,rows,selected)=>{const el=get(id);el.replaceChildren();for(const [v,label] of rows){const o=doc.createElement('option');o.value=String(v);o.textContent=label;el.append(o);}el.value=String(selected);el.disabled=disabled;};
   fill('help-goal',[...(model.text||model.manual?[['',model.text?'Текущий сценарий':'Свой текст']]:[]),...groups.map(g=>[g.key,g.label]),...(model.manual&&model.text?[['__manual','Свой текст']]:[])],helpGroup);
@@ -625,7 +644,7 @@ function mount(win){
   get('help-recommended').textContent=model.campaign?'Цель: '+model.campaign.goal:helpGoals[h?.goal]?'Цель карточки: '+helpGoals[h.goal]:'';
  }
  function chooseHelp(reset){
-  const s=c.read();if(s.busy||s.pending||s.stale)return;const card=s.snapshot?.card,model=cardMessageModel(card),h=model.help,k=get('help-goal').value;
+  const s=c.read();if(s.busy||s.pending||s.stale)return;scriptUseToken=null;const card=s.snapshot?.card,model=cardMessageModel(card),h=model.help,k=get('help-goal').value;
   if(k==='__manual'&&model.manual||!k&&(model.text||model.manual)){helpGroup=k;helpIndex=0;helpText=k==='__manual'?'':model.text;helpEdited=false;get('help-change').textContent='';renderHelp(s);syncClosing(s);return;}
   const g=helpChoice(h,k);if(!g)return;helpGroup=g.key;helpIndex=reset?0:Number(get('help-variant').value);if(!Number.isInteger(helpIndex)||helpIndex<0||helpIndex>=g.texts.length)helpIndex=0;
   helpText=g.texts[helpIndex];helpEdited=false;get('help-change').textContent='';renderHelp(s);syncClosing(s);
@@ -1014,7 +1033,7 @@ function mount(win){
    for(const x of rows){const b=doc.createElement('button');b.type='button';b.textContent=x.label;b.addEventListener('click',()=>c.tag(x.kind,x.code));tagButtons.push([x.kind,x.code,b]);get(targets[x.group]).append(b);}
  }
  get('report-scope').value='mine';get('report-period').value='month';for(const k of ['report-campaign','report-channel','report-employee'])get(k).value='';
- c=createController(send,id,render);
+ c=createController(send,id,render,()=>scriptUseToken);
  get('admin-field').value='goal';get('admin-field').addEventListener('change',()=>renderAdmin(c.read()));get('admin-value').addEventListener('input',()=>c.editAdmin(get('admin-field').value,get('admin-value').value));get('admin-messenger-value').addEventListener('change',()=>c.editAdmin('defaultMessenger',get('admin-messenger-value').value));get('admin-save').addEventListener('click',()=>handle(c.act('admin_config')));get('admin-cancel').addEventListener('click',()=>c.cancelAdmin());get('nav-admin').addEventListener('click',()=>c.navigate(c.read().snapshot?.capabilities?.adminSettings===1?'admin':'preferences'));
  get('script-matrix-load').addEventListener('click',()=>handle(c.act('script_matrix_view')));
  get('script-matrix-create').addEventListener('click',()=>{const name=get('script-matrix-name').value.trim(),goal=get('script-matrix-goal').value.trim();if(!name||!goal){notice('Укажите название и цель кампании.','bad',true);return;}handle(c.act('script_matrix_create',{name,goal}));});
@@ -1032,7 +1051,7 @@ function mount(win){
   notice(adminCommand(c.read().snapshot.admin,c.read().adminDraft)?'Тексты загружены. Нажмите «Сохранить настройки».':'Эти тексты уже сохранены.','good',true);
  }catch(e){notice(e instanceof Error?e.message:'Не удалось загрузить TXT.','bad',true);}finally{el.value='';}});
 
- get('help-goal').addEventListener('change',()=>chooseHelp(true));get('help-variant').addEventListener('change',()=>chooseHelp(false));get('help-text').addEventListener('input',()=>{helpText=get('help-text').value;helpEdited=true;get('help-change').textContent='';get('copy-script').disabled=!helpText.trim();const s=c.read();renderPrimaryMessenger(s);syncClosing(s);});let helpCopyTimer;get('copy-script').addEventListener('click',async()=>{const s=c.read(),key=helpKey;if(s.view!=='card'||s.busy||s.pending||s.stale||!key||!helpText.trim())return;try{await win.navigator.clipboard.writeText(helpText);if(helpKey!==key)return;const b=get('copy-script');b.textContent='✓ Скопировано';b.dataset.copied='yes';if(helpCopyTimer)clearTimeout(helpCopyTimer);helpCopyTimer=setTimeout(()=>{b.textContent='Копировать текст';delete b.dataset.copied;},1800);notice('Текст скопирован','good',true);}catch(_){if(helpKey===key)notice('Копирование недоступно. Выделите текст вручную.','bad',true);}});
+ get('help-goal').addEventListener('change',()=>chooseHelp(true));get('help-variant').addEventListener('change',()=>chooseHelp(false));get('help-text').addEventListener('input',()=>{scriptUseToken=null;helpText=get('help-text').value;helpEdited=true;get('help-change').textContent='';get('copy-script').disabled=!helpText.trim();const s=c.read();renderPrimaryMessenger(s);syncClosing(s);});let helpCopyTimer;get('copy-script').addEventListener('click',async()=>{const s=c.read(),key=helpKey;if(s.view!=='card'||s.busy||s.pending||s.stale||!key||!helpText.trim())return;try{await win.navigator.clipboard.writeText(helpText);if(helpKey!==key)return;const b=get('copy-script');b.textContent='✓ Скопировано';b.dataset.copied='yes';if(helpCopyTimer)clearTimeout(helpCopyTimer);helpCopyTimer=setTimeout(()=>{b.textContent='Копировать текст';delete b.dataset.copied;},1800);notice('Текст скопирован','good',true);}catch(_){if(helpKey===key)notice('Копирование недоступно. Выделите текст вручную.','bad',true);}});
 
  for(const k of ['optout','invalid'])get('exclude-'+k).addEventListener('click',()=>{const s=c.read(),card=s.snapshot?.card;if(!card?.canExclude||s.dirty||s.busy||s.pending||s.stale)return;const msg=k==='optout'?'Исключить клиента из дальнейшего общения?':'Отметить номер как неверный и исключить из общения?';const done=ok=>{const current=c.read();if(ok&&current.view==='card'&&current.snapshot?.card?.id===card.id&&current.snapshot.card.rev===card.rev)handle(c.act(k));};if(typeof tg?.showConfirm==='function')tg.showConfirm(msg,done);else if(typeof win.confirm==='function')done(win.confirm(msg));});
  get('schedule-open').addEventListener('click',()=>c.beginSchedule());get('schedule-date').addEventListener('change',()=>c.editSchedule('dueDay',get('schedule-date').value));get('schedule-goal').addEventListener('change',()=>c.editSchedule('goal',get('schedule-goal').value));for(const n of [0,1,3,7,30])get('schedule-d'+n).addEventListener('click',()=>c.editSchedule('dueDay',addDay(c.read().snapshot.day,n)));get('schedule-save').addEventListener('click',()=>handle(c.act('schedule')));get('schedule-cancel').addEventListener('click',()=>c.cancelSchedule());
@@ -1121,6 +1140,7 @@ function mount(win){
      }
      lastLookup=null;if(!c.setChannel(k)){if(before.draft.selected.includes('call_missed')||sentOnly(before.draft))notice('Сначала вернитесь к итогу и снимите несовместимый результат. Канал не изменён.','bad',true);return;}
      effect(d=>d.selection());const s=c.read(),target=contactDestination(s,k);
+      if(s.snapshot?.mode==='DEMO')scriptUseToken=captureScriptUse(s,helpGroup,helpIndex,helpText);
      if(k==='max'&&!target&&s.snapshot?.mode==='PILOT'&&!s.dirty&&channelPermitted(s.snapshot,k)&&/^\+[1-9]\d{7,14}$/.test(profileTarget(s.snapshot.card,k))){const phone=profileTarget(s.snapshot.card,k),id=s.snapshot.card.id;try{const copied=win.navigator.clipboard.writeText(phone);Promise.resolve(copied).then(()=>{if(c.read().snapshot?.card?.id===id)notice('MAX · номер скопирован. Найдите контакт в приложении MAX.','good',true);},()=>{if(c.read().snapshot?.card?.id===id)notice('MAX · скопируйте номер вручную.','bad',true);});return;}catch(_){notice('MAX · скопируйте номер вручную.','bad',true);return;}}
      if(!target){notice('Канал выбран: '+channels[k]+(s.snapshot?.mode==='DEMO'?' · демо, без перехода':k==='max'?' · скопируйте номер для поиска в MAX':k==='other'?'':s.snapshot?.card?.canSend?' · используйте номер вручную':' · для новой отправки возьмите диалог в работу'),'good',true);return;}
      try{
@@ -1163,5 +1183,5 @@ function mount(win){
  if(initData)handle(c.act('home')).then(()=>{const target=launchSection(win.location?.hash),s=c.read();if(!s.snapshot||s.stale||s.pending)return;if(target==='admin'&&s.snapshot.capabilities?.adminSettings===1)c.navigate('admin');else if(target==='due'){c.navigate('clients');get('catalog-scope').value='mine';get('catalog-stage').value='due';loadCatalog();}else if(target==='report'){c.navigate('report');if(s.snapshot.capabilities?.reports===1)loadReport();}});else notice('Откройте CRM через кнопку Telegram.','bad');
  return c;
 }
-return {release,uiRelease,uiRevision,lookupDraftTarget,transportResponse,internalLimit,grantDraftIssue,importTemplateText,autoPreferences,readAutoPreferences,cardMessageModel,composeTarget,readyCompose,profileTarget,preferredMessenger,quickUsername,channelAvailable,channelPermitted,lookupAvailable,contactLookupDestination,lookupResultChannel,contactPanelVisible,contactModeText,visitLabel,canContact,contactDestination,recentSentChannel,dashboardModel,helpParse,helpChoice,launchSection,adminCommand,workFinished,sessionNotice,safeRefresh,actionBlock,reportFields,reportMatches,toggle,createController,mount,fontSize,nextFont,themePref,visibleClients,navModel,tagModel,tabFor,dayRows,daySections,continueTarget,addDay,scheduleValid};
+return {release,uiRelease,uiRevision,lookupDraftTarget,transportResponse,internalLimit,grantDraftIssue,importTemplateText,autoPreferences,readAutoPreferences,cardMessageModel,captureScriptUse,scriptUseCurrent,composeTarget,readyCompose,profileTarget,preferredMessenger,quickUsername,channelAvailable,channelPermitted,lookupAvailable,contactLookupDestination,lookupResultChannel,contactPanelVisible,contactModeText,visitLabel,canContact,contactDestination,recentSentChannel,dashboardModel,helpParse,helpChoice,launchSection,adminCommand,workFinished,sessionNotice,safeRefresh,actionBlock,reportFields,reportMatches,toggle,createController,mount,fontSize,nextFont,themePref,visibleClients,navModel,tagModel,tabFor,dayRows,daySections,continueTarget,addDay,scheduleValid};
 });
