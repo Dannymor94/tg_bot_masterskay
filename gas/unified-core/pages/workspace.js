@@ -335,6 +335,7 @@ function createController(send,id,notify){
    if(operation.action.startsWith('script_matrix_')){
     if(!validScriptMatrix(r.scriptMatrix))throw Error('matrix projection');
     if(operation.action==='script_matrix_preview'&&(!r.scriptPreview||r.scriptPreview.id!==operation.campaignId||r.scriptPreview.action!==operation.operation||!/^[a-f0-9]{64}$/.test(r.scriptPreview.digest)||!Number.isSafeInteger(r.scriptPreview.revision)))throw Error('matrix preview');
+    if(operation.action==='script_matrix_create'&&(!r.createdDraft||typeof r.createdDraft.id!=='string'||!r.scriptMatrix.rows.some(x=>x.id===r.createdDraft.id)))throw Error('matrix draft receipt');
     if(operation.action==='script_matrix_apply'&&(!r.publication?.confirmed||r.publication.id!==operation.campaignId||r.publication.action!==operation.operation))throw Error('matrix publication');
     scriptMatrix=r.scriptMatrix;scriptPreview=operation.action==='script_matrix_preview'?r.scriptPreview:null;pending=null;view='admin';return r;
    }
@@ -396,6 +397,7 @@ function createController(send,id,notify){
   if(action.startsWith('script_matrix_')){
    if(view!=='admin'||snapshot?.mode!=='DEMO'||snapshot?.capabilities?.scriptMatrixAdmin!==1||dirty())return null;
    if(action==='script_matrix_view')return execute({action});
+   if(action==='script_matrix_create'&&scriptMatrix?.valid&&scriptMatrix.canApply&&typeof entry?.name==='string'&&typeof entry?.goal==='string'&&entry.name.trim()&&entry.goal.trim())return execute({action,name:entry.name.trim(),goal:entry.goal.trim()});
    if(action==='script_matrix_preview'&&scriptMatrix?.valid&&scriptMatrix.rows.some(r=>r.id===entry?.id&&(entry.operation==='publish'&&r.canPublish||entry.operation==='archive'&&r.canArchive)))return execute({action,campaignId:entry.id,operation:entry.operation});
    if(action==='script_matrix_apply'&&scriptMatrix?.canApply&&scriptPreview?.changed&&entry===scriptPreview.digest)return execute({action,campaignId:scriptPreview.id,operation:scriptPreview.action,approval:scriptPreview.digest});
    return null;
@@ -651,6 +653,8 @@ function mount(win){
   box.hidden=!enabled;if(!enabled){box.open=false;get('script-matrix-list').replaceChildren();get('script-matrix-preview').replaceChildren();get('script-matrix-open').removeAttribute?.('href');return;}
   const locked=s.busy||!!s.pending||s.stale||s.dirty||!!s.snapshot?.workMaintenance||!!s.snapshot?.staffPaused;
   get('script-matrix-load').disabled=locked;
+  get('script-matrix-create-box').hidden=!m?.valid||!m?.canApply;
+  for(const k of ['name','goal','create'])get('script-matrix-'+k).disabled=locked||!m?.valid||!m?.canApply;
   get('script-matrix-open').hidden=!m||locked;if(m)get('script-matrix-open').href=m.url;else get('script-matrix-open').removeAttribute?.('href');
   get('script-matrix-state').textContent=!m?'Загрузите кампании из рабочей таблицы.':!m.valid?m.issue:m.rows.length+' кампаний · '+(m.active?'активная версия '+m.active.revision:'нет активной кампании')+(m.canApply?'':' · публикация пока отключена');
   const list=get('script-matrix-list');list.replaceChildren();
@@ -975,7 +979,7 @@ function mount(win){
    if(r.reportExport){const x=r.reportExport;get('report-export-text').value=x.csv;get('report-export-text').hidden=false;try{const url=win.URL.createObjectURL(new win.Blob(['\uFEFF',x.csv],{type:'text/csv;charset=utf-8'}));const a=doc.createElement('a');a.href=url;a.download=x.filename;a.click();setTimeout(()=>win.URL.revokeObjectURL(url),1000);}catch(_){}notice('CSV подготовлен. Если файл не скачался, скопируйте текст.','good',true);return;}
    if(r.permissionSearch||r.permission&&operation==='evidence_view'){notice('Данные основания загружены','good',true);return;}
    if(r.permission){notice('Основание сохранено. Обновляем данные CRM.','good',true);await handle(c.act('home'));if(r.returnAdmin)c.navigate('admin');return;}
-   if(r.scriptMatrix){notice(r.publication?r.replayed?'Публикация ранее подтверждена':r.publication.action==='archive'?'Кампания остановлена':'Кампания опубликована':r.scriptPreview?'Проверьте тексты и подтвердите':'Кампании загружены','good',true);return;}
+   if(r.scriptMatrix){if(r.createdDraft){get('script-matrix-name').value='';get('script-matrix-goal').value='';notice('Черновик создан. Откройте таблицу и заполните тексты.','good',true);return;}notice(r.publication?r.replayed?'Публикация ранее подтверждена':r.publication.action==='archive'?'Кампания остановлена':'Кампания опубликована':r.scriptPreview?'Проверьте тексты и подтвердите':'Кампании загружены','good',true);return;}
    if(r.staffManagement){notice(operation==='staff_view'?'Список сотрудников обновлён':'Изменения сохранены','good',true);return;}
    if(r.report){notice('Аналитика обновлена','good',true);return;}
    if(r.catalog&&!r.catalog.reset){notice('Список обновлён · показано '+(c.read().catalog?.rows.length||0),'good',true);return;}
@@ -1013,6 +1017,7 @@ function mount(win){
  c=createController(send,id,render);
  get('admin-field').value='goal';get('admin-field').addEventListener('change',()=>renderAdmin(c.read()));get('admin-value').addEventListener('input',()=>c.editAdmin(get('admin-field').value,get('admin-value').value));get('admin-messenger-value').addEventListener('change',()=>c.editAdmin('defaultMessenger',get('admin-messenger-value').value));get('admin-save').addEventListener('click',()=>handle(c.act('admin_config')));get('admin-cancel').addEventListener('click',()=>c.cancelAdmin());get('nav-admin').addEventListener('click',()=>c.navigate(c.read().snapshot?.capabilities?.adminSettings===1?'admin':'preferences'));
  get('script-matrix-load').addEventListener('click',()=>handle(c.act('script_matrix_view')));
+ get('script-matrix-create').addEventListener('click',()=>{const name=get('script-matrix-name').value.trim(),goal=get('script-matrix-goal').value.trim();if(!name||!goal){notice('Укажите название и цель кампании.','bad',true);return;}handle(c.act('script_matrix_create',{name,goal}));});
  get('script-matrix-open').addEventListener('click',e=>{const s=c.read();if(s.view!=='admin'||s.dirty||s.busy||s.pending||s.stale||!validScriptMatrix(s.scriptMatrix)){e.preventDefault();return;}if(typeof tg?.openLink==='function'){e.preventDefault();tg.openLink(s.scriptMatrix.url);}});
  get('admin-import-jump').addEventListener('click',()=>{const s=c.read();if(s.view!=='admin'||s.dirty||s.busy||s.pending||s.stale||s.snapshot?.workMaintenance)return;if(!helpField(get('admin-field').value))get('admin-field').value='help_first';get('campaign-settings').open=true;renderAdmin(s);get('admin-import').focus();});
  get('admin-import').addEventListener('change',async()=>{const el=get('admin-import'),file=el.files?.[0],s=c.read(),field=get('admin-field').value,version=s.snapshot?.admin?.version,draft=s.adminDraft;if(!file)return;try{

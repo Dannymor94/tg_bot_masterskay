@@ -3413,7 +3413,7 @@ function webParse_(raw){
  if(!v||typeof v!=='object'||Array.isArray(v)||v.protocol!==WEB_PROTOCOL_||
    typeof v.initData!=='string'||!v.initData||v.initData.length>8192||
    typeof v.requestId!=='string'||!/^[a-f0-9]{32}$/.test(v.requestId))return null;
- const fields={home:[],next:[],plan:[],evidence_search:['query'],evidence_view:['contactId','rev'],evidence_verify:['contactId','rev','basis','channels','purpose','evidence','expiresDay'],evidence_revoke:['contactId','rev'],staff_view:[],staff_availability:['target','operation','expected'],staff_access:['target','operation','expected'],staff_transfer:['target','recipient','expected'],admin_config:['version','field','value'],script_matrix_view:[],script_matrix_preview:['campaignId','operation'],script_matrix_apply:['campaignId','operation','approval'],extra:['count'],report:['scope','period'],report_export:['scope','period'],catalog:['query','scope','stage','offset'],history:['contactId','rev','offset'],take:['contactId','rev'],open:['contactId','rev'],resume:['contactId','rev'],schedule:['contactId','rev','dueDay','goal'],note:['contactId','rev','note'],contact_edit:['contactId','rev','profile'],contact_check:['contactId','rev','channel'],contact_lookup:['contactId','rev','channel'],evidence_use:['contactId','rev','channel'],grant_permission:['contactId','rev','channel','basis','purpose','evidence'],revoke_permission:['contactId','rev'],archive_test:['contactId','rev','confirm'],optout:['contactId','rev'],invalid:['contactId','rev'],sent:['contactId','rev','channel'],skip:['contactId','rev'],
+ const fields={home:[],next:[],plan:[],evidence_search:['query'],evidence_view:['contactId','rev'],evidence_verify:['contactId','rev','basis','channels','purpose','evidence','expiresDay'],evidence_revoke:['contactId','rev'],staff_view:[],staff_availability:['target','operation','expected'],staff_access:['target','operation','expected'],staff_transfer:['target','recipient','expected'],admin_config:['version','field','value'],script_matrix_view:[],script_matrix_create:['name','goal'],script_matrix_preview:['campaignId','operation'],script_matrix_apply:['campaignId','operation','approval'],extra:['count'],report:['scope','period'],report_export:['scope','period'],catalog:['query','scope','stage','offset'],history:['contactId','rev','offset'],take:['contactId','rev'],open:['contactId','rev'],resume:['contactId','rev'],schedule:['contactId','rev','dueDay','goal'],note:['contactId','rev','note'],contact_edit:['contactId','rev','profile'],contact_check:['contactId','rev','channel'],contact_lookup:['contactId','rev','channel'],evidence_use:['contactId','rev','channel'],grant_permission:['contactId','rev','channel','basis','purpose','evidence'],revoke_permission:['contactId','rev'],archive_test:['contactId','rev','confirm'],optout:['contactId','rev'],invalid:['contactId','rev'],sent:['contactId','rev','channel'],skip:['contactId','rev'],
    outcome:['contactId','rev','selected','note','stay','channel'],script_fact:['contactId','rev','fact'],script_fact_undo:['contactId','rev','factId'],undo:['undoKey']};
  if(typeof v.action!=='string'||!Object.prototype.hasOwnProperty.call(fields,v.action))return null;
  const extras=(v.action==='evidence_verify'?['script']:v.action==='evidence_search'?['filter','offset']:v.action==='catalog'?['pageSize','generation']:v.action==='outcome'?['reasons','needs','dictionaryVersion','nextDueDay','nextGoal']:v.action==='sent'?['note','nextDueDay','nextGoal']:['report','report_export'].includes(v.action)?['from','to','campaignKey','channel','employee']:[]).filter(k=>Object.prototype.hasOwnProperty.call(v,k));
@@ -3440,6 +3440,7 @@ function webParse_(raw){
    if(v.action==='staff_availability'&&!['pause','resume'].includes(v.operation)||v.action==='staff_access'&&!['add','remove'].includes(v.operation)||v.action==='staff_transfer'&&(!valid(v.recipient)||v.recipient===v.target))return null;
  }
  if(v.action==='admin_config'&&!adminEdit_(v))return null;
+ if(v.action==='script_matrix_create'&&!scriptStarterFields_(v.name,v.goal))return null;
  if(['script_matrix_preview','script_matrix_apply'].includes(v.action)&&(typeof v.campaignId!=='string'||!/^sc-[a-z0-9-]{1,60}$/.test(v.campaignId)||!['publish','archive'].includes(v.operation)||v.action==='script_matrix_apply'&&(typeof v.approval!=='string'||!/^[a-f0-9]{64}$/.test(v.approval))))return null;
  if(['report','report_export'].includes(v.action)&&!reportQuery_(v))return null;
  if(v.action==='history'&&(!Number.isSafeInteger(v.offset)||v.offset<0||v.offset>200000||v.offset%20!==0))return null;
@@ -4674,7 +4675,7 @@ function scriptFactRowCheck_(ops,key,actor,receipt){
 
 // SCRIPT-07A: one editable matrix in Sheets; Mini App reads, previews and
 // publishes the exact inspected snapshot. No web write to draft cells.
-const SCRIPT_MATRIX_ACTIONS_=Object.freeze(['script_matrix_view','script_matrix_preview','script_matrix_apply']);
+const SCRIPT_MATRIX_ACTIONS_=Object.freeze(['script_matrix_view','script_matrix_create','script_matrix_preview','script_matrix_apply']);
 function scriptMatrixWebAllowed_(s,cfg,props,actor){
  return cfg.mode==='DEMO'&&s.mode==='DEMO'&&cfg.staff.includes(actor)&&cfg.admins.includes(actor)&&!staffPaused_(s,actor)&&props.getProperty('CRM_PILOT_ENABLED')!=='yes'&&props.getProperty('CRM_SCRIPT_MATRIX_WEB_ENABLED')==='yes'&&props.getProperty('CRM_SCRIPT_MATRIX_WEB_TARGET_ID')===cfg.sheetId;
 }
@@ -4708,6 +4709,11 @@ function scriptMatrixWeb_(loaded,cfg,props,actor,req,now,hash,open,flush,reload)
  const projection=state=>({...scriptMatrixAdminProjection_(book,state,hash),canApply:props.getProperty('CRM_SCRIPT_PUBLICATION_REHEARSAL')==='yes'&&props.getProperty('CRM_WORK_MAINTENANCE')==='yes'});
  if(prior)return {ok:true,replayed:true,scriptMatrix:projection(s),publication:{id:prior.campaignId,action:prior.operation,confirmed:true}};
  if(w.action==='script_matrix_view')return {ok:true,scriptMatrix:projection(s)};
+ if(w.action==='script_matrix_create'){
+  if(props.getProperty('CRM_SCRIPT_PUBLICATION_REHEARSAL')!=='yes'||props.getProperty('CRM_WORK_MAINTENANCE')!=='yes')return {ok:false,code:'DISABLED'};
+  const created=scriptMatrixStarter_(book,s,actor,req,flush);
+  return created.ok?{...created,scriptMatrix:projection(s)}:{...created,scriptMatrix:projection(s)};
+ }
  if(!['script_matrix_preview','script_matrix_apply'].includes(w.action))return {ok:false,code:'REQUEST'};
  let p;try{p=scriptRegistryPreview_(book,s,w.campaignId,w.operation,hash);}catch(_){return {ok:false,code:'REQUEST',scriptMatrix:projection(s)};}
  if(w.action==='script_matrix_preview'){
@@ -4722,4 +4728,29 @@ function scriptMatrixWeb_(loaded,cfg,props,actor,req,now,hash,open,flush,reload)
  const result=scriptRegistryCommit_(book,loaded,w.campaignId,w.operation,w.approval,now,hash,flush,reload,receipt);
  const current=reload().state;
  return {ok:true,scriptMatrix:projection(current),publication:{id:p.id,action:p.action,confirmed:true,changed:result.changed,revision:result.revision}};
+}
+
+function scriptStarterFields_(name,goal){
+ try{return typeof name==='string'&&typeof goal==='string'&&name===scriptText_(name,80)&&goal===scriptText_(goal,240)&&!!name&&!!goal&&!name.startsWith('=')&&!goal.startsWith('=')&&!/[\r\n]/.test(name);}catch(_){return false;}
+}
+function scriptMatrixStarter_(book,state,actor,req,flush){
+ const w=req.command,id='sc-'+actor+'-'+req.requestId;
+ require_(scriptStarterFields_(w.name,w.goal)&&/^[1-9]\d{0,15}$/.test(actor)&&/^[a-f0-9]{32}$/.test(req.requestId),'Invalid starter');
+ const sheet=book.getSheetByName(SCRIPT_MATRIX_SHEET_);
+ let matrix;try{matrix=scriptMatrixRead_(sheet);}catch(_){return {ok:false,code:'REQUEST'};}
+ const row=[w.name,w.goal,'','','','','','manual',state.cfg.followDays,2,'draft',id,0,state.cfg.version];
+ const prior=matrix.records.find(x=>x.id===id);
+ if(prior){
+  const current=matrix.rows.find(r=>r[11]===id);
+  if(JSON.stringify(current)!==JSON.stringify(row))return {ok:false,code:'CONFLICT'};
+  return {ok:true,replayed:true,createdDraft:{id}};
+ }
+ if(matrix.rows.length>=100||scriptRegistry_(state).latest[id])return {ok:false,code:'CAPACITY'};
+ scriptMatrixValidate_([...matrix.rows,row]);
+ // Append only: never target a preexisting row or clear user data. Human edits
+ // are not locked by GAS; exact readback detects collisions/partial failure.
+ sheet.appendRow(row);flush();
+ const checked=scriptMatrixRead_(sheet),found=checked.rows.filter(r=>r[11]===id);
+ require_(found.length===1&&JSON.stringify(found[0])===JSON.stringify(row),'Starter readback failed; inspect table before retry');
+ return {ok:true,createdDraft:{id}};
 }

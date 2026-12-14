@@ -438,7 +438,7 @@ async function main(){
    let state=api.init(settings,contacts,scripts),journal=[],data=[api.scriptHeaders.slice(),api.scriptDraft(state).row],calls=[],errors=[];
    const cfg={mode:'DEMO',sheetId:'synthetic-book',staff,admins},props={getProperty:k=>({CRM_SCRIPT_MATRIX_WEB_ENABLED:'yes',CRM_SCRIPT_MATRIX_WEB_TARGET_ID:'synthetic-book',CRM_SCRIPT_PUBLICATION_REHEARSAL:'yes',CRM_WORK_MAINTENANCE:'yes'}[k]||null)};
    const hash=x=>crypto.createHash('sha256').update(JSON.stringify(x)).digest('hex'),reload=()=>({state:api.replay(api.init(settings,contacts,scripts),journal)});
-   const sheet={getSheetId:()=>123,getLastRow:()=>data.length,getLastColumn:()=>14,getRange:()=>({getValues:()=>JSON.parse(JSON.stringify(data)),getFormulas:()=>data.map(r=>r.map(()=>''))})},book={getId:()=>cfg.sheetId,getSheetByName:()=>sheet};
+   const sheet={getSheetId:()=>123,appendRow:r=>data.push(JSON.parse(JSON.stringify(r))),getLastRow:()=>data.length,getLastColumn:()=>14,getRange:()=>({getValues:()=>JSON.parse(JSON.stringify(data)),getFormulas:()=>data.map(r=>r.map(()=>''))})},book={getId:()=>cfg.sheetId,getSheetByName:()=>sheet};
    const ctx=await browser.newContext({viewport:{width:390,height:800},reducedMotion:'reduce'}),page=await ctx.newPage();page.on('pageerror',e=>errors.push(String(e)));
    await page.route('**/*',async route=>{
     const url=route.request().url();
@@ -465,6 +465,8 @@ async function main(){
    ck(journal.length===1&&(await page.locator('#script-matrix-list').textContent()).includes('Активна · версия 1'),'explicit publish and status');
    await page.locator('#script-matrix-list').getByRole('button',{name:'Остановить кампанию'}).click();await page.locator('#script-matrix-preview').getByRole('button',{name:'Подтвердить остановку'}).click();await page.waitForFunction(()=>document.getElementById('status').textContent.includes('Кампания остановлена'));
    ck(journal.length===2&&(await page.locator('#script-matrix-list').textContent()).includes('Неактивна'),'explicit archive');
+   await page.locator('#script-matrix-create-box summary').click();await page.locator('#script-matrix-name').fill('Новая кампания');await page.locator('#script-matrix-goal').fill('Отзывы');await page.locator('#script-matrix-create').click();await page.waitForFunction(()=>document.getElementById('status').textContent.includes('Черновик создан'));
+   ck(data.length===3&&data[2][0]==='Новая кампания'&&data[2][2]===''&&journal.length===2&&(await page.locator('#script-matrix-list').textContent()).includes('Новая кампания'),'create draft in same sheet without publish');
    ck(!errors.length,'matrix UI errors '+errors.join(';'));await ctx.close();
   }
   console.log(JSON.stringify({browser:'Chromium',passed:n}));
