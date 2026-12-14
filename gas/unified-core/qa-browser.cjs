@@ -410,7 +410,7 @@ async function main(){
     if(url.startsWith(origin+'/'))return route.continue();
     if(url==='https://telegram.org/js/telegram-web-app.js')return route.fulfill({contentType:'application/javascript',body:"window.Telegram={WebApp:{initData:'synthetic',ready(){},expand(){},enableClosingConfirmation(){},disableClosingConfirmation(){}}};"});
     if(url.startsWith('https://script.google.com/macros/s/')&&route.request().method()==='POST'){
-     const input=route.request().postDataJSON();calls.push(input.action);assert.ok(['home','next','plan','resume','open','script_fact','script_fact_undo'].includes(input.action),'unexpected campaign mutation');
+     const input=route.request().postDataJSON();calls.push(input.action);assert.ok(['home','next','plan','resume','open','script_fact','script_fact_undo','sent'].includes(input.action),'unexpected campaign mutation');
      const q=api.parse(JSON.stringify(input)),result=api.web({state},'101',q,now,staff,admins,'b'.repeat(64),true,true);delete result.row;
      return route.fulfill({status:200,contentType:'application/json',headers:{'Access-Control-Allow-Origin':'*'},body:JSON.stringify({protocol,release:'1.2.0-r7',build:'1.2.0-r7.5.6',requestId:input.requestId,...result})});
     }
@@ -431,6 +431,17 @@ async function main(){
    ck(await page.locator('#script-fact-purchase').isHidden()&&await page.locator('#script-fact-undo').isVisible(),'duplicate hidden and correction accessible');
    await page.locator('#script-fact-undo').click();await page.waitForFunction(()=>document.getElementById('status').textContent.includes('Факт отменён'));
    ck((await page.locator('#help-text').inputValue()).startsWith('Матрица,')&&calls.at(-1)==='script_fact_undo','undo returns original campaign stage');
+   await page.locator('#help-box > summary').click();await page.locator('#help-goal').selectOption('first');await page.locator('#help-variant').selectOption('1');
+   const sentBefore=calls.length;
+   await page.locator('#pick-tg').click();
+   await page.locator('#help-text').fill('Edited fixture');
+   await page.locator('#pick-tg').click();
+   ck(calls.length===sentBefore,'selection and editing never write a send');
+   await page.locator('#quick-sent').click();ck(calls.length===sentBefore,'quick outcome is not yet confirmation');
+   await page.locator('#save').click();await page.waitForFunction(()=>document.getElementById('status').textContent.includes('Отправка отмечена'));
+   const attributed=Object.values(state.interactions).find(r=>r.scriptUse);
+   ck(attributed?.scriptUse.kind==='edited'&&attributed.scriptUse.role==='first'&&attributed.scriptUse.variant===1&&attributed.channel==='tg','confirmed send persists chosen edited variant via actual server');
+   ck(!JSON.stringify(attributed).includes('Edited fixture')&&calls.filter(x=>x==='sent').length===1,'one confirmation no message body');
    ck(!errors.length,'campaign browser errors: '+errors.join(';'));await ctx.close();
   }
   // Admin UI: real adapter, mocked workbook and replay, no real Google writes.
