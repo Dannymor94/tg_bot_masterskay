@@ -1,6 +1,6 @@
 const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
 const src=fs.readFileSync(path.join(__dirname,'Code.gs'),'utf8');
-const api=new Function(src+'\nreturn {init:initial_,matrix:scriptMatrixValidate_,draft:scriptMigrationDraft_,publish:scriptPublishCandidate_,suggest:scriptSuggest_,progress:scriptProgress_,start:scriptNewProgress_,life:scriptLifecycle_,headers:SCRIPT_MATRIX_HEADERS_};')();
+const api=new Function(src+'\nreturn {init:initial_,matrix:scriptMatrixValidate_,draft:scriptMigrationDraft_,publish:scriptPublishCandidate_,suggest:scriptSuggest_,progress:scriptProgress_,start:scriptNewProgress_,life:scriptLifecycle_,headers:SCRIPT_MATRIX_HEADERS_,read:scriptMatrixRead_,create:scriptMatrixCreateDraft_};')();
 let n=0;const ck=(x,m)=>{assert.ok(x,m);n++},fail=(f,m)=>{assert.throws(f,undefined,m);n++};
 const s=api.init({mode:'DEMO',storage:'event_log_v1',daily_goal:'10',follow_days:'3',campaign:'Обратная связь',goal:'Узнать потребности'},[],['first','reply','follow','referral','clarify'].map(k=>[k,1,k+' {name}']));
 const before=JSON.stringify(s.cfg),d=api.draft(s);
@@ -16,10 +16,22 @@ ck(api.suggest(p,'first','A$&').text==='first A$&','literal name');ck(api.sugges
 const t=(kind,day,more={})=>({kind,at:'2026-12-'+day+'T12:00:00Z',...more}),step=(v,k,day,more)=>api.progress(p,v,t(k,day,more));
 let x=api.start(p);ck(x.next==='first'&&x.attempts===0,'new');
 fail(()=>step(x,'no_reply_due','14'),'no attempt');x=step(x,'sent','14');ck(x.next==='wait'&&x.due==='2026-12-17','due');
-fail(()=>step(x,'no_reply_due','16'),'early');x=step(x,'no_reply_due','17');ck(x.next==='no_reply','follow');x=step(x,'sent','17');x=step(x,'no_reply_due','20');ck(x.status==='exhausted','bounded attempts');
-x=step(api.start(p),'interest','14');ck(x.next==='interest','interest');x=step(x,'booking','15');ck(x.status==='open','booking not purchase');x=step(x,'purchase','16');ck(x.status==='success'&&x.next==='after_result','purchase success');x=step(x,'sent','16');ck(x.status==='success'&&x.next==='none','after result stays success');
+fail(()=>step(x,'no_reply_due','16'),'early');fail(()=>step(x,'sent','15'),'duplicate or premature send');x=step(x,'no_reply_due','17');ck(x.next==='no_reply','follow');x=step(x,'sent','17');x=step(x,'no_reply_due','20');ck(x.status==='exhausted','bounded attempts');
+x=step(api.start(p),'interest','14');ck(x.next==='interest','interest');x=step(x,'booking','15');ck(x.status==='open','booking not purchase');x=step(x,'purchase','16');ck(x.status==='success'&&x.next==='after_result','purchase success');x=step(x,'sent','16');ck(x.status==='success'&&x.next==='none','after result stays success');fail(()=>step(x,'sent','17'),'no duplicate post-result task');
 x=step(api.start(p),'later','14',{due:'2026-12-19'});ck(x.due==='2026-12-19'&&x.next==='manual','agreed date');fail(()=>step(x,'reply','13'),'chronology');
 x=step(api.start(p),'refused','14');ck(x.status==='refused','campaign refusal');x=step(x,'optout','15');ck(x.status==='blocked','global stop');fail(()=>step(x,'sent','16'),'blocked');
 const life=api.life({},t('booking','14'));ck(life.booking&&!life.purchase,'independent lifecycle');ck(!api.life({},t('sent','14')).purchase,'sending not purchase');ck(api.life(life,t('purchase','15')).purchase,'confirmed purchase');
 const missing=row.slice();missing[3]='';let q=api.publish(missing,0,1),y=api.progress(q,api.start(q),t('sent','14'));y=api.progress(q,y,t('no_reply_due','17'));ck(y.status==='exhausted','empty follow no automatic retry');
+// Mocked exact workbook adapter; no actual Google calls.
+let data=[],created=0,formula=false,corrupt=false;
+const range={setValues:r=>{data=JSON.parse(JSON.stringify(r));if(corrupt)data[1][0]='changed';return range;},getValues:()=>data,getFormulas:()=>data.map(r=>r.map(()=>formula?'=1':'')),setFontWeight:()=>range,setWrap:()=>range,setVerticalAlignment:()=>range};
+const sheet={getLastRow:()=>data.length,getLastColumn:()=>14,getRange:()=>range,setFrozenRows:()=>{},setFrozenColumns:()=>{},setColumnWidths:()=>{}};
+const book={getSheetByName:()=>created?sheet:null,insertSheet:()=>{created++;return sheet;}};
+global.SpreadsheetApp={flush:()=>{}};
+const unsafe=JSON.parse(JSON.stringify(d));unsafe.row[2]='=HYPERLINK("https://example.com","x")';fail(()=>api.create(book,unsafe),'formula-like text rejected before create');ck(created===0,'no unsafe creation');
+ck(api.create(book,d).status==='draft'&&created===1,'only draft created');ck(api.read(sheet).records[0].sourceVersion===1,'readback');fail(()=>api.create(book,d),'never overwrite');
+formula=true;fail(()=>api.read(sheet),'formula cells rejected');formula=false;
+data[0][0]='Wrong';fail(()=>api.read(sheet),'header mismatch');data[0][0]=api.headers[0];
+created=0;corrupt=true;fail(()=>api.create(book,d),'readback corruption fails closed');ck(created===1,'partial creation retained for review');
+delete global.SpreadsheetApp;
 console.log(JSON.stringify({passed:n}));

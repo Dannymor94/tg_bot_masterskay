@@ -4217,11 +4217,11 @@ function scriptProgress_(campaign,progress,event){
  if(kind==='optout'||kind==='invalid'){p.status='blocked';p.due='';p.next='none';return p;}
  require_(p.status!=='blocked','Blocked contact');
  // Post-result communication is a distinct optional task, not a renewed conversion.
- if(p.status==='success'){require_(kind==='sent'||['reply','attendance','feedback','referral'].includes(kind),'Closed campaign');p.next='none';p.due='';return p;}
+ if(p.status==='success'){require_(p.next==='after_result'&&kind==='sent'||['reply','attendance','feedback','referral'].includes(kind),'Closed campaign');if(kind==='sent')p.next='none';p.due='';return p;}
  require_(p.status==='open','Closed campaign');
  if(kind==='refused'){p.status='refused';p.due='';p.next='none';return p;}
  if(kind==='sent'){
-  require_(p.attempts<campaign.cap,'Attempt limit reached');
+  require_(p.attempts<campaign.cap&&p.next!=='wait'&&(!p.due||day>=p.due),'Attempt not due or limit reached');
   p.attempts++;p.totalAttempts++;p.due=addDaysScript_(day,campaign.delay);p.next='wait';return p;
  }
  if(kind==='no_reply_due'){
@@ -4257,7 +4257,53 @@ function previewCRMScriptMatrix(){
  try{
   const loaded=loadCRM_(cfg),book=SpreadsheetApp.openById(cfg.sheetId),draft=scriptMigrationDraft_(loaded.state);
   const existing=book.getSheetByName(SCRIPT_MATRIX_SHEET_);
-  const result={readOnly:true,mode:cfg.mode,sourceVersion:loaded.state.cfg.version,legacyTemplates:Object.keys(draft.inventory.templates).length,legacyHelpGroups:draft.helpGroups.length,unmappedKeys:draft.unmapped,matrixExists:!!existing,clientCount:Object.keys(loaded.state.contacts).length};
+  const result={readOnly:true,mode:cfg.mode,sourceVersion:loaded.state.cfg.version,legacyTemplates:Object.keys(draft.inventory.templates).length,legacyHelpGroups:draft.helpGroups.length,unmappedKeys:draft.unmapped,matrixExists:!!existing,clientCount:Object.keys(loaded.state.contacts).length,previewDigest:scriptMigrationDigest_(cfg,draft)};
+  console.log(JSON.stringify(result));return result;
+ }finally{lock.releaseLock();}
+}
+
+// Exact workbook and source-bound preview; no client or script text leaves GAS.
+function scriptMigrationDigest_(cfg,draft){return webDigest_({schema:1,book:cfg.sheetId,row:draft.row,inventory:draft.inventory});}
+function scriptMatrixRead_(sheet){
+ require_(sheet&&sheet.getLastRow()>=1&&sheet.getLastRow()<=101&&sheet.getLastColumn()===SCRIPT_MATRIX_HEADERS_.length,'Invalid matrix dimensions');
+ const range=sheet.getRange(1,1,sheet.getLastRow(),SCRIPT_MATRIX_HEADERS_.length),rows=range.getValues();
+ require_(range.getFormulas().every(r=>r.every(v=>v==='')),'Formulas not allowed in script matrix');
+ require_(JSON.stringify(rows[0])===JSON.stringify(SCRIPT_MATRIX_HEADERS_),'Invalid matrix header');
+ const body=rows.slice(1).filter(r=>r.some(v=>v!==''));
+ return {rows:body,records:scriptMatrixValidate_(body)};
+}
+function scriptMatrixCreateDraft_(book,draft){
+ require_(!book.getSheetByName(SCRIPT_MATRIX_SHEET_),'Matrix already exists; no overwrite');
+ scriptMatrixValidate_([draft.row]);
+ const rows=[SCRIPT_MATRIX_HEADERS_.slice(),draft.row.slice()];
+ // setValues interprets "=" as a formula; refuse such input before creating a tab.
+ require_(rows.every(r=>r.every(v=>typeof v!=='string'||!v.trimStart().startsWith('='))),'Formula-like input requires manual review');
+ const sheet=book.insertSheet(SCRIPT_MATRIX_SHEET_);
+ sheet.getRange(1,1,2,SCRIPT_MATRIX_HEADERS_.length).setValues(rows);
+ SpreadsheetApp.flush();
+ const checked=scriptMatrixRead_(sheet);
+ require_(JSON.stringify(checked.rows)===JSON.stringify([draft.row]),'Matrix readback mismatch');
+ sheet.setFrozenRows(1);sheet.setFrozenColumns(2);
+ sheet.getRange(1,1,1,7).setFontWeight('bold');
+ sheet.getRange(2,3,1,5).setWrap(true).setVerticalAlignment('top');
+ sheet.setColumnWidths(1,2,200);sheet.setColumnWidths(3,5,320);
+ // H–N remain visible until the owner reviews technical publication parameters.
+ return checked.records[0];
+}
+// Editor-only, explicit staged deployment gate. Existing clients, seed and history
+// are untouched; no publication, new tab is DRAFT. Partial creation is never auto-deleted.
+function initializeCRMScriptMatrix(){
+ const props=PropertiesService.getScriptProperties(),lock=LockService.getScriptLock();
+ require_(lock.tryLock(5000),'CRM busy');
+ try{
+  const cfg=config_();
+  require_(props.getProperty('CRM_WORK_MAINTENANCE')==='yes','Maintenance required');
+  require_(props.getProperty('CRM_SCRIPT_MATRIX_TARGET_ID')===cfg.sheetId,'Explicit target workbook required');
+  const draft=scriptMigrationDraft_(loadCRM_(cfg).state);
+  require_(props.getProperty('CRM_SCRIPT_MATRIX_PREVIEW_DIGEST')===scriptMigrationDigest_(cfg,draft),'Preview changed or not approved');
+  const book=SpreadsheetApp.openById(cfg.sheetId),record=scriptMatrixCreateDraft_(book,draft);
+  props.deleteProperty('CRM_SCRIPT_MATRIX_PREVIEW_DIGEST');props.deleteProperty('CRM_SCRIPT_MATRIX_TARGET_ID');
+  const result={created:true,mode:cfg.mode,status:record.status,sourceVersion:record.sourceVersion,legacyRetained:true,unmappedKeys:draft.unmapped,helpGroups:draft.helpGroups.length};
   console.log(JSON.stringify(result));return result;
  }finally{lock.releaseLock();}
 }

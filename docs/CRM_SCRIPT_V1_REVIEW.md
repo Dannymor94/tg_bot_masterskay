@@ -14,3 +14,7 @@ Live read 2026-12-14: candidate PILOT workbook has 5 seed script rows and initia
 
 ## Acceptance
 Synthetic test suite checks draft, preservation, validation, version, literal names, no-reply timing/cap, manual fallback, booking vs purchase, post-success, refusal/optout and lifecycle facts. Existing suites must pass. No production deployment until integration and migration/UAT.
+
+## Review follow-up: guarded same-workbook initialization
+
+Added scriptMatrixRead_ and scriptMatrixCreateDraft_, with strict headers, bounds, no formulas, no overwrite, formula-like input rejection before creation, exact value readback. Editor-only initializeCRMScriptMatrix requires maintenance, exact staged target ID matching config_(), and matching preview digest from previewCRMScriptMatrix; creates only a draft. No activation or history edits. A partial failure is left for review, not deleted automatically. Existing raw seed rows and config history remain unchanged. Review fixes: repeated premature sent events rejected while waiting; only one post-result send permitted by this pure transition model. The adapter is tested against a mocked workbook. No live init executed, because GAS-selected target ID is not independently confirmed and code is not deployed. Remaining: real journal publication, conflict compare-and-publish, UI and action integration, UAT.
