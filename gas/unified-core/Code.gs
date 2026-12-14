@@ -1191,8 +1191,9 @@ function replayCRMJournal_(state,journal,indexed=true){
  try{
   journal.forEach(r=>{
     const key=String(r[0]),payload=JSON.parse(String(r[6]));
-    require_(/^(u:[0-9]+|m:[1-9]\d{0,15}:[a-f0-9]{32}|d:[1-9]\d{0,8}|h:pilot-\d{6}:[1-9]\d*)$/.test(key)&&!state.seen.has(key)&&Array.isArray(payload.ops),'Invalid event');
+    require_(/^(u:[0-9]+|m:[1-9]\d{0,15}:[a-f0-9]{32}|d:[1-9]\d{0,8}|h:pilot-\d{6}:[1-9]\d*|s:[1-9]\d{0,8})$/.test(key)&&!state.seen.has(key)&&Array.isArray(payload.ops),'Invalid event');
     if(key.startsWith('d:')){require_(analyticsTime_(String(r[1]))&&r[3]===''&&r[4]==='dynamic_config'&&Number(r[5])===state.cfg.version&&r[7]==='OK','Invalid configuration row metadata');dynJournalApply_(state,key,String(r[2]),payload);state.seen.add(key);return;}
+    if(key.startsWith('s:')){scriptJournalApply_(state,r,payload);state.seen.add(key);return;}
     if(key.startsWith('h:'))require_(payload.ops.length===1&&payload.ops[0].type==='legacy_seed_hold_v1'&&Object.keys(payload).join('|')==='ops'&&r[3]===payload.ops[0].id&&String(r[1])===payload.ops[0].at&&r[4]==='legacy_seed_hold'&&Number(r[5])===state.cfg.version&&r[7]==='OK','Invalid legacy hold metadata');
     if(key.startsWith('m:')){
       const parts=key.split(':'),receipt=payload.receipt;
@@ -4306,4 +4307,121 @@ function initializeCRMScriptMatrix(){
   const result={created:true,mode:cfg.mode,status:record.status,sourceVersion:record.sourceVersion,legacyRetained:true,unmappedKeys:draft.unmapped,helpGroups:draft.helpGroups.length};
   console.log(JSON.stringify(result));return result;
  }finally{lock.releaseLock();}
+}
+
+// SCRIPT-03/04: immutable campaign registry, independent of legacy cfg versions.
+// Only the explicit owner/editor DEMO gate can append these events in this increment.
+function scriptRegistry_(state){return state.scriptRegistry||{seq:0,active:null,latest:{},versions:{}};}
+function scriptSnapshot_(record){
+ require_(record&&record.roles&&SCRIPT_ROLES_.every(k=>Array.isArray(record.roles[k])),'Invalid campaign snapshot');
+ const row=[record.name,record.goal,...SCRIPT_ROLES_.map(k=>record.roles[k].join('\n---\n')),record.criterion,record.delay,record.cap,record.status,record.id,record.revision,record.sourceVersion];
+ const normalized=scriptMatrixValidate_([row])[0];
+ require_(normalized.status==='active'&&JSON.stringify(normalized)===JSON.stringify(record),'Noncanonical published snapshot');
+ return normalized;
+}
+function scriptRegistryVersion_(state,id,revision){
+ const r=scriptRegistry_(state),v=r.versions[id]?.[revision];
+ return v?copy_(v):null;
+}
+function scriptRegistryApply_(state,event){
+ const reg=scriptRegistry_(state);
+ require_(event&&Object.keys(event).sort().join('|')==='action|base|id|revision|snapshot|type'&&event.type==='script_registry_v1'&&event.base===reg.seq&&Number.isSafeInteger(event.base)&&event.base>=0&&event.base<999999999,'Invalid registry event');
+ require_(typeof event.id==='string'&&/^sc-[a-z0-9-]{1,60}$/.test(event.id)&&Number.isSafeInteger(event.revision)&&event.revision>=1,'Invalid registry identity');
+ if(event.action==='publish'){
+  const snapshot=scriptSnapshot_(event.snapshot);
+  require_(snapshot.id===event.id&&snapshot.revision===event.revision&&snapshot.revision===(reg.latest[event.id]||0)+1&&snapshot.sourceVersion===state.cfg.version,'Invalid publication revision');
+  if(!reg.versions[event.id])reg.versions[event.id]={};
+  require_(!reg.versions[event.id][event.revision],'Duplicate snapshot');
+  reg.versions[event.id][event.revision]=copy_(snapshot);
+  reg.latest[event.id]=event.revision;reg.active={id:event.id,revision:event.revision};
+ }else{
+  require_(event.action==='archive'&&event.snapshot===null&&reg.active?.id===event.id&&reg.active.revision===event.revision,'Invalid archive transition');
+  reg.active=null;
+ }
+ reg.seq++;state.scriptRegistry=reg;return reg;
+}
+function scriptJournalApply_(state,row,payload){
+ const key=String(row[0]),reg=scriptRegistry_(state);
+ require_(key==='s:'+(reg.seq+1)&&analyticsTime_(String(row[1]))&&row[2]==='owner:script'&&row[3]===''&&row[4]==='script_registry'&&Number(row[5])===state.cfg.version&&row[7]==='OK','Invalid script journal provenance');
+ require_(payload&&Object.keys(payload).join('|')==='ops'&&Array.isArray(payload.ops)&&payload.ops.length===1,'Invalid script journal payload');
+ scriptRegistryApply_(state,payload.ops[0]);
+}
+function scriptContent_(x){return {id:x.id,sourceVersion:x.sourceVersion,name:x.name,goal:x.goal,roles:x.roles,criterion:x.criterion,delay:x.delay,cap:x.cap};}
+function scriptRegistryPreview_(book,state,id,action,hash){
+ require_(typeof id==='string'&&/^sc-[a-z0-9-]{1,60}$/.test(id)&&['publish','archive'].includes(action),'Select campaign and action');
+ const reg=scriptRegistry_(state),matrix=scriptMatrixRead_(book.getSheetByName(SCRIPT_MATRIX_SHEET_));
+ const draft=matrix.records.find(x=>x.id===id),latest=reg.latest[id]||0;
+ let event=null;
+ if(action==='publish'){
+  require_(draft&&draft.status==='draft'&&(draft.revision===0||draft.revision===latest)&&draft.sourceVersion===state.cfg.version,'Invalid or stale draft baseline');
+  require_(draft.roles.first.length>0,'First contact required');
+  const current=reg.active?.id===id?reg.versions[id][reg.active.revision]:null;
+  if(!current||JSON.stringify(scriptContent_(current))!==JSON.stringify(scriptContent_(draft))){
+   const snapshot=scriptSnapshot_({...draft,revision:latest+1,status:'active'});
+   event={type:'script_registry_v1',action:'publish',base:reg.seq,id,revision:snapshot.revision,snapshot};
+  }
+ }else{
+  require_(reg.active?.id===id,'Only the active campaign may be archived');
+  event={type:'script_registry_v1',action:'archive',base:reg.seq,id,revision:reg.active.revision,snapshot:null};
+ }
+ // Digest binds all draft cells, current legacy revision, active selection and registry seq.
+ // A direct Sheets edit after final read remains an unpublished draft, not an overwrite.
+ const digest=hash({schema:1,bookId:book.getId(),sourceVersion:state.cfg.version,seq:reg.seq,active:reg.active,id,action,rows:matrix.rows,event});
+ require_(typeof digest==='string'&&/^[a-f0-9]{64}$/.test(digest),'Invalid publication digest');
+ return {changed:!!event,digest,base:reg.seq,active:copy_(reg.active),id,action,revision:event?.revision||latest,event};
+}
+function scriptRegistryPrepare_(book,loaded,id,action,approvedDigest,now,hash){
+ const preview=scriptRegistryPreview_(book,loaded.state,id,action,hash);
+ require_(approvedDigest===preview.digest,'Draft or published state changed after preview');
+ if(!preview.changed)return {changed:false,revision:preview.revision};
+ require_(analyticsTime_(now)&&!journalCapacity_(loaded.history.getLastRow()).full,'Journal full or invalid time');
+ const key='s:'+(preview.base+1),payload={ops:[preview.event]},body=JSON.stringify(payload);
+ require_(!loaded.state.seen.has(key)&&body.length<45000,'Invalid or oversized publication event');
+ // Verify on detached state before the only append. Never mutate the loaded state in preview.
+ const trial={cfg:loaded.state.cfg,scriptRegistry:copy_(scriptRegistry_(loaded.state))};
+ const row=[key,now,'owner:script','','script_registry',loaded.state.cfg.version,body,'OK'];
+ scriptJournalApply_(trial,row,payload);
+ return {changed:true,revision:preview.revision,row,expectedActive:copy_(trial.scriptRegistry.active)};
+}
+function scriptRegistryCommit_(book,loaded,id,action,approvedDigest,now,hash,flush,reload){
+ const p=scriptRegistryPrepare_(book,loaded,id,action,approvedDigest,now,hash);
+ if(!p.changed)return p;
+ // If values changed since preparation, do not append. Later direct Sheet edits are new drafts.
+ const check=scriptRegistryPreview_(book,loaded.state,id,action,hash);
+ require_(check.digest===approvedDigest,'Draft changed before append');
+ loaded.history.appendRow(p.row);flush();
+ const readback=reload().state,actual=scriptRegistry_(readback),event=JSON.parse(p.row[6]).ops[0];
+ require_(readback.seen.has(p.row[0])&&actual.seq===event.base+1&&JSON.stringify(actual.active)===JSON.stringify(p.expectedActive),'Publication readback failed; inspect journal before retry');
+ if(event.action==='publish')require_(JSON.stringify(scriptRegistryVersion_(readback,id,event.revision))===JSON.stringify(event.snapshot),'Snapshot readback failed; inspect journal before retry');
+ return {changed:true,revision:p.revision,seq:actual.seq,active:copy_(actual.active)};
+}
+// Owner-only editor rehearsal. Production gate deliberately closed until the
+// runtime recognizes the registry, tasks and new release build.
+function scriptRegistryEditor_(fn){
+ const props=PropertiesService.getScriptProperties(),lock=LockService.getScriptLock();
+ require_(lock.tryLock(5000),'CRM busy');
+ try{
+  const cfg=config_();
+  require_(cfg.mode==='DEMO'&&props.getProperty('CRM_PILOT_ENABLED')!=='yes','Script registry publication is DEMO only');
+  require_(props.getProperty('CRM_SCRIPT_MATRIX_TARGET_ID')===cfg.sheetId,'Explicit target workbook required');
+  require_(props.getProperty('CRM_WORK_MAINTENANCE')==='yes','Maintenance required');
+  return fn(cfg,props,loadCRM_(cfg),SpreadsheetApp.openById(cfg.sheetId));
+ }finally{lock.releaseLock();}
+}
+function previewCRMScriptPublication(){
+ return scriptRegistryEditor_((cfg,props,loaded,book)=>{
+  const id=props.getProperty('CRM_SCRIPT_CAMPAIGN_ID'),action=props.getProperty('CRM_SCRIPT_PUBLICATION_ACTION')||'publish';
+  props.deleteProperty('CRM_SCRIPT_PUBLICATION_APPROVAL');
+  const p=scriptRegistryPreview_(book,loaded.state,id,action,webDigest_);
+  const {event,...safe}=p;console.log(JSON.stringify(safe));return safe;
+ });
+}
+function applyCRMScriptPublication(){
+ return scriptRegistryEditor_((cfg,props,loaded,book)=>{
+  require_(props.getProperty('CRM_SCRIPT_PUBLICATION_REHEARSAL')==='yes','Explicit rehearsal gate required');
+  const id=props.getProperty('CRM_SCRIPT_CAMPAIGN_ID'),action=props.getProperty('CRM_SCRIPT_PUBLICATION_ACTION')||'publish',digest=props.getProperty('CRM_SCRIPT_PUBLICATION_APPROVAL');
+  const result=scriptRegistryCommit_(book,loaded,id,action,digest,new Date().toISOString(),webDigest_,()=>SpreadsheetApp.flush(),()=>loadCRM_(cfg));
+  props.deleteProperty('CRM_SCRIPT_PUBLICATION_APPROVAL');
+  console.log(JSON.stringify(result));return result;
+ });
 }

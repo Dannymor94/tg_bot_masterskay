@@ -1,0 +1,37 @@
+const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict'),crypto=require('node:crypto');
+const src=fs.readFileSync(path.join(__dirname,'Code.gs'),'utf8');
+const api=new Function(src+'\nreturn {init:initial_,draft:scriptMigrationDraft_,headers:SCRIPT_MATRIX_HEADERS_,preview:scriptRegistryPreview_,prepare:scriptRegistryPrepare_,commit:scriptRegistryCommit_,replay:replayCRMJournal_,registry:scriptRegistry_,version:scriptRegistryVersion_,suggest:scriptSuggest_};')();
+let n=0;const ck=(x,m)=>{assert.ok(x,m);n++},fail=(f,m)=>{assert.throws(f,undefined,m);n++};
+const settings={mode:'DEMO',storage:'event_log_v1',daily_goal:'10',follow_days:'3',campaign:'Original',goal:'Feedback'},scripts=['first','reply','follow','referral','clarify'].map(k=>[k,1,k+' {name}']);
+const init=()=>api.init(settings,[],scripts),now='2026-12-14T12:00:00Z',hash=x=>crypto.createHash('sha256').update(JSON.stringify(x)).digest('hex'),clone=x=>JSON.parse(JSON.stringify(x));
+let s=init(),r=api.draft(s).row;const id=r[11];let data=[api.headers.slice(),r.slice()],journal=[],reads=0,mutateAt=0,full=false,formula=false,failReload=false;
+const sheet={getLastRow:()=>data.length,getLastColumn:()=>14,getRange:()=>({getValues:()=>{reads++;if(reads===mutateAt)data[1][2]='concurrent edit';return clone(data);},getFormulas:()=>data.map(row=>row.map(()=>formula?'=1':''))})};
+const book={getId:()=> 'synthetic-book',getSheetByName:()=>sheet};
+const loaded=()=>({state:s,history:{getLastRow:()=>full?10001:journal.length+1,appendRow:r=>journal.push(clone(r))}});
+const replay=()=>api.replay(init(),journal),reload=()=>({state:failReload?init():replay()}),preview=(action='publish',key=id)=>api.preview(book,s,key,action,hash);
+const commit=(p)=>api.commit(book,loaded(),p.id,p.action,p.digest,now,hash,()=>{},reload);
+let p=preview();ck(p.changed&&p.revision===1&&api.registry(s).seq===0,'preview read only');
+ck(journal.length===0,'no write in preview');
+data[1][1]='changed';fail(()=>commit(p),'stale draft rejected');ck(journal.length===0,'no stale write');
+data[1][1]=r[1];p=preview();full=true;fail(()=>commit(p),'full journal');full=false;
+formula=true;fail(()=>preview(),'formula rejected');formula=false;
+p=preview();mutateAt=reads+2;fail(()=>commit(p),'change between reads');ck(journal.length===0,'no race write');mutateAt=0;data[1][2]=r[2];
+p=preview();const first=commit(p);ck(first.changed&&first.seq===1&&journal.length===1,'single immutable publication');
+s=replay();ck(api.registry(s).active.id===id&&api.version(s,id,1).roles.first[0]===r[2],'replay version');
+ck(JSON.stringify(s.cfg)===JSON.stringify(init().cfg),'legacy config unchanged');fail(()=>commit(p),'approval cannot replay as write');
+p=preview();ck(!p.changed&&!commit(p).changed&&journal.length===1,'unchanged no append');
+data[1][2]='new {name}';p=preview();ck(p.revision===2,'next revision from journal');commit(p);s=replay();
+ck(api.version(s,id,1).roles.first[0]===r[2]&&api.version(s,id,2).roles.first[0]==='new {name}','old versions retained');
+ck(api.suggest(api.version(s,id,1),'first','Client').text==='first Client','old assignment pinned');
+const detached=api.version(s,id,1);detached.roles.first[0]='tamper';ck(api.version(s,id,1).roles.first[0]===r[2],'detached read');
+let next=r.slice();next[11]='sc-other';next[0]='Second';data.push(next);p=preview('publish','sc-other');commit(p);s=replay();
+ck(api.registry(s).active.id==='sc-other'&&api.version(s,id,2).revision===2,'one active, former snapshots retained');
+fail(()=>preview('archive',id),'cannot archive inactive');
+p=preview('archive','sc-other');commit(p);s=replay();ck(api.registry(s).active===null&&api.version(s,'sc-other',1),'archive keeps history');
+const old=clone(journal);journal.push(clone(journal[0]));fail(()=>replay(),'duplicate event rejected');journal=old;
+for(const mutate of [r=>r[2]='tg:101',r=>r[5]=99,r=>r[0]='s:99',r=>{let p=JSON.parse(r[6]);p.ops[0].snapshot.roles.first=[];r[6]=JSON.stringify(p);},r=>{let p=JSON.parse(r[6]);p.ops[0].base=7;r[6]=JSON.stringify(p);}]){
+ const bad=clone(journal);mutate(bad[0]);fail(()=>api.replay(init(),bad),'tampered event rejected');
+}
+data[1][13]=2;fail(()=>preview('publish',id),'legacy baseline mismatch');data[1][13]=1;
+p=preview('publish',id);failReload=true;fail(()=>commit(p),'readback failure reported');failReload=false;ck(journal.length===5,'append happened once despite readback loss');s=replay();ck(api.registry(s).active.id===id,'recover by replay');fail(()=>commit(p),'no blind retry');
+console.log(JSON.stringify({passed:n}));
