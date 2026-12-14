@@ -2,7 +2,7 @@
 const fs=require('node:fs'),path=require('node:path'),http=require('node:http'),assert=require('node:assert/strict');
 const {chromium}=require('playwright');
 const src=fs.readFileSync(path.join(__dirname,'Code.gs'),'utf8');
-const api=new Function(src+'\nreturn {init:initial_,parse:webParse_,web:webPlan_,seed:dynConfigSeed_,tables:dynConfigTables_,draft:dynDraft_,applyConfig:dynJournalApply_};')();
+const api=new Function(src+'\nreturn {init:initial_,parse:webParse_,web:webPlan_,seed:dynConfigSeed_,tables:dynConfigTables_,draft:dynDraft_,applyConfig:dynJournalApply_,scriptDraft:scriptMigrationDraft_,scriptPublish:scriptPublishCandidate_,scriptRegistry:scriptRegistryApply_};')();
 const settings={mode:'DEMO',storage:'event_log_v1',daily_goal:'2',follow_days:'3',campaign:'Test campaign',goal:'Feedback'};
 const contacts=Array.from({length:8},(_,i)=>['demo-'+String(i+1).padStart(2,'0'),'Демо '+(i+1),'','new','',0,'']);
 const scripts=['first','reply','follow','referral','clarify'].map(k=>[k,1,k+' {name}']);
@@ -395,6 +395,36 @@ async function main(){
    await v.locator('#admin-save').click();await v.waitForFunction(()=>document.getElementById('status').textContent.includes('Настройки сохранены'));
    ck(journal.length===importBefore+1,'UAT template import persists exactly once');await v.locator('header #card-back').click();ck(await v.locator('#home').isVisible()&&!await v.locator('header #card-back').isVisible()&&journal.length===importBefore+1,'UI4 back to home without writes');
    ck(!errors.length,'UAT browser errors: '+errors.join(';'));await freshAdmin.ctx.close();
+  }
+  // Actual DEMO campaign allocation and matrix-backed editor on the existing card.
+  {
+   const state=api.init(settings,contacts,scripts),row=api.scriptDraft(state).row;
+   row[2]='Матрица, {name}!\n---\nВариант, {name}!';row[5]='Предложение, {name}!';
+   const snapshot=api.scriptPublish(row,0,1);
+   api.scriptRegistry(state,{type:'script_registry_v1',action:'publish',base:0,id:snapshot.id,revision:1,snapshot});
+   const ctx=await browser.newContext({viewport:{width:390,height:800},reducedMotion:'reduce'}),page=await ctx.newPage(),errors=[],calls=[];
+   page.on('pageerror',e=>errors.push(String(e)));
+   await page.route('**/*',async route=>{
+    const url=route.request().url();
+    if(url.startsWith(origin+'/'))return route.continue();
+    if(url==='https://telegram.org/js/telegram-web-app.js')return route.fulfill({contentType:'application/javascript',body:"window.Telegram={WebApp:{initData:'synthetic',ready(){},expand(){},enableClosingConfirmation(){},disableClosingConfirmation(){}}};"});
+    if(url.startsWith('https://script.google.com/macros/s/')&&route.request().method()==='POST'){
+     const input=route.request().postDataJSON();calls.push(input.action);assert.ok(['home','next','plan','resume','open'].includes(input.action),'unexpected campaign mutation');
+     const q=api.parse(JSON.stringify(input)),result=api.web({state},'101',q,now,staff,admins,'b'.repeat(64),true,true);delete result.row;
+     return route.fulfill({status:200,contentType:'application/json',headers:{'Access-Control-Allow-Origin':'*'},body:JSON.stringify({protocol,release:'1.2.0-r7',build:'1.2.0-r7.5.6',requestId:input.requestId,...result})});
+    }
+    return route.abort();
+   });
+   await page.goto(origin+'/index.html');await page.locator('#start').waitFor({state:'visible'});await page.waitForFunction(()=>!document.getElementById('start').disabled);
+   await page.locator('#start').click();await page.locator('#card').waitFor({state:'visible'});
+   ck((await page.locator('#help-text').inputValue()).startsWith('Матрица,'),'campaign default text rendered from actual API');
+   ck(await page.locator('#script-box').isVisible()&&await page.locator('#help-box').isVisible(),'campaign uses existing editor');
+   await page.locator('#help-box summary').click();const before=calls.length;
+   await page.locator('#help-goal').selectOption('first');await page.locator('#help-variant').selectOption('1');
+   ck((await page.locator('#help-text').inputValue()).startsWith('Вариант,'),'campaign variant selection');
+   await page.locator('#help-goal').selectOption('__manual');ck(await page.locator('#help-text').inputValue()==='','manual blank not legacy text');
+   await page.locator('#help-text').fill('Свой ответ');ck(await page.locator('#help-text').inputValue()==='Свой ответ'&&calls.length===before,'manual typing no journal request');
+   ck(!errors.length,'campaign browser errors: '+errors.join(';'));await ctx.close();
   }
   console.log(JSON.stringify({browser:'Chromium',passed:n}));
  }finally{if(browser)await browser.close();await new Promise(resolve=>server.close(resolve));}
