@@ -1020,9 +1020,9 @@ function crmProfileTarget_(c,k){
 // Read-only existing contact lookup, separate from outreach permission.
 function crmContactLookupChannels_(s,c,a,d){
  if(!crmProfileEditable_(s,c,a)||c.eligible!==false||c.permissionEvidence||c.workGrant===null||currentWorkGrant_(c,d)||!['claimed','ready','waiting'].includes(c.status)||s.cfg.paused&&c.phase==='first')return [];
- return ['wa','tg','max'].filter(k=>{
+ return ['wa','tg','max','call'].filter(k=>{
   const v=crmProfileTarget_(c,k);
-  return k==='wa'?/^\+[1-9]\d{7,14}$/.test(v):k==='tg'?/^(?:\+[1-9]\d{7,14}|@[A-Za-z][A-Za-z0-9_]{4,31})$/.test(v):/^https:\/\/max\.ru\/u\/[A-Za-z0-9_-]{1,160}$/.test(v);
+  return k==='wa'||k==='call'?/^\+[1-9]\d{7,14}$/.test(v):k==='tg'?/^(?:\+[1-9]\d{7,14}|@[A-Za-z][A-Za-z0-9_]{4,31})$/.test(v):/^(?:\+[1-9]\d{7,14}|https:\/\/max\.ru\/u\/[A-Za-z0-9_-]{1,160})$/.test(v);
  });
 }
 function crmProfileIdentities_(x){
@@ -3413,7 +3413,7 @@ function sessionAuth_(req,now,cfg,sign){
 }
 
 // Shared-core API. Disabled by default. No doGet or public HTML RPC.
-const WEB_PROTOCOL_='crm-demo-v1',CRM_RELEASE_='1.2.0-r7',CRM_BUILD_='1.2.0-r7.5.7';
+const WEB_PROTOCOL_='crm-demo-v1',CRM_RELEASE_='1.2.0-r7',CRM_BUILD_='1.2.0-r7.5.8';
 function webParse_(raw){
  if(typeof raw!=='string'||raw.length>14000)return null;
  let v;try{v=JSON.parse(raw);}catch(_){return null;}
@@ -3457,7 +3457,7 @@ function webParse_(raw){
  if(v.action==='note'&&(typeof v.note!=='string'||!v.note.trim()||v.note.length>240))return null;
  if(v.action==='grant_permission'&&!workGrantValid_({actor:'1',at:'2026-01-01T00:00:00Z',channel:v.channel,basis:v.basis,purpose:v.purpose,evidence:v.evidence}))return null;
  if(['evidence_use','contact_check'].includes(v.action)&&!PERMISSION_CHANNELS_.includes(v.channel))return null;
- if(v.action==='contact_lookup'&&!['wa','tg','max'].includes(v.channel))return null;
+ if(v.action==='contact_lookup'&&!['wa','tg','max','call'].includes(v.channel))return null;
  if(v.action==='evidence_search'){
   const scoped=extras.includes('filter')&&extras.includes('offset');
   if(typeof v.query!=='string'||v.query.trim()!==v.query||v.query.length>80||/[\x00-\x1f\x7f]/.test(v.query)||v.query.length<3&&!(scoped&&v.query==='')||extras.length&&!scoped||scoped&&(!['all','review','unknown','expired','revoked','verified','temporary','excluded'].includes(v.filter)||!Number.isSafeInteger(v.offset)||v.offset<0||v.offset>200000||v.offset%20!==0))return null;
@@ -3957,7 +3957,7 @@ function webPlan_(loaded,a,request,now,staff,admins,digest,analyticsEnabled=fals
 }
 function workTransportGate_(cfg,req,p){
  if(cfg.mode!=='PILOT')return null;
- if(req.clientBuild!=='r7.5.7')return 'VERSION';
+ if(req.clientBuild!=='r7.5.8')return 'VERSION';
  if(p.getProperty('CRM_WORK_MAINTENANCE')==='yes'&&!['home','catalog','open','history','report','report_export','evidence_search','evidence_view'].includes(req.command.action))return 'DISABLED';
  return null;
 }

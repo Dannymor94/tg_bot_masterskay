@@ -112,7 +112,7 @@ async function run(api){
  const pilot={mode:'PILOT',card:{id:'pilot-000001',phone:'+12025550123',status:'claimed',canRecord:true,canSend:true},day:'2026-12-10'};
  const st={snapshot:pilot,view:'card'};
  ck(api.contactDestination(st,'wa').url==='https://wa.me/12025550123'&&api.contactDestination(st,'tg').url==='https://t.me/+12025550123'&&api.contactDestination(st,'call').url==='tel:+12025550123','explicit validated contact links');
- ck(!api.contactDestination(st,'max')&&!api.contactDestination(st,'other'),'no invented MAX route');
+ ck(api.contactDestination(st,'max')?.kind==='max-search'&&api.contactDestination(st,'max').url==='https://web.max.ru/'&&api.contactDestination(st,'max').phone===pilot.card.phone&&!api.contactDestination(st,'other'),'MAX uses official search root, no invented phone route');
  ck(!api.contactDestination({...st,snapshot:{...pilot,mode:'DEMO'}},'wa')&&!api.contactDestination({...st,snapshot:{...pilot,card:{...pilot.card,phone:'https://example.com'}}},'tg'),'no demo or arbitrary URLs');
  ck(!api.contactDestination({...st,stale:true},'wa')&&!api.contactDestination({...st,dirty:true},'wa')&&!api.contactDestination({...st,pending:{}},'wa')&&!api.contactDestination({...st,snapshot:{...pilot,card:{...pilot.card,canSend:false}}},'wa'),'blocked external opening');
  ck(api.contactDestination({...st,snapshot:{...pilot,card:{...pilot.card,status:'waiting',canSend:false,canRecord:false,canContact:true}}},'wa')?.url==='https://wa.me/12025550123','waiting contact opens without send privilege');
