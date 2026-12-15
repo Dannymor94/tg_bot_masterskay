@@ -3486,10 +3486,15 @@ function webDigest_(command){
    .map(b=>('0'+(b&255).toString(16)).slice(-2)).join('');
 }
 // UX-02: authorized read-only day workspace. No task mutation or implicit allocation.
-function dayWorkspace_(s,a,now,evidenceEnabled=false){
- const d=day_(now),p=roster_(s,a,d),ids=new Set(p?p.ids:[]),touched=touched_(s,a,d);
- const rows=[],summary={active:0,overdue:0,today:0,remaining:0,done:0,waiting:0,deferred:0,excluded:0},recent=new Map();
+// PERF-06B0: reuse pure, invocation-local indexes for a single snapshot only.
+function recentStageIndex_(s){
+ const recent=new Map();
  for(const r of s.activities)if(['reply','interest','feedback','objection','referral','talked','booked','not_now'].includes(r.kind))recent.set(r.id,r);
+ return recent;
+}
+function dayWorkspace_(s,a,now,evidenceEnabled=false,projection){
+ const d=day_(now),p=roster_(s,a,d),ids=new Set(p?p.ids:[]),touched=projection?projection.touched:touched_(s,a,d);
+ const rows=[],summary={active:0,overdue:0,today:0,remaining:0,done:0,waiting:0,deferred:0,excluded:0},recent=projection?projection.recent:recentStageIndex_(s);
  for(const c of mine_(s,a)){
   if(c.testArchived)continue;
   const inPlan=ids.has(c.id),done=touched.has(c.id),excluded=['invalid','optout'].includes(c.status),closed=c.status==='closed';
@@ -3596,13 +3601,14 @@ function crmDraftPreviewAllowed_(s,c,a,d){
 }
 function webSnapshot_(s,a,now,cardId,historyOffset=0,evidenceEnabled=false){
  const d=day_(now),p=roster_(s,a,d),mine=mine_(s,a),active=mine.find(c=>c.status==='claimed'),v=stats_(s,d,a);
+ const touched=touched_(s,a,d),quality=creditQuality_(s,a,d),recent=recentStageIndex_(s);
  const c=cardId?s.contacts[cardId]:active;
  const own=c&&c.owner===a&&!['optout','invalid'].includes(c.status)?c:null;
  let card=null;
  if(own){
    const canRecord=['claimed','ready'].includes(own.status),canSend=canRecord&&own.eligible!==false&&!(s.cfg.paused&&own.phase==='first');
    const history=cardHistory_(s,own,a,historyOffset),task=s.followups[own.id],due=task?.due||own.due||'',grant=own.permissionEvidence&&!evidenceEnabled?null:currentWorkGrant_(own,d);
-   card={id:own.id,rev:own.rev,name:own.fullName,phone:own.phone,stage:STAGES[stage_(s,own)].label,...visitInfo_(own,d),
+   card={id:own.id,rev:own.rev,name:own.fullName,phone:own.phone,stage:STAGES[stage_(s,own,recent)].label,...visitInfo_(own,d),
      status:own.status,phase:own.phase,...(own.eligible===false?{communicationUnverified:true,canRecordSent:canRecord,...(grant?{allowedChannel:grant.channel,permissionPurpose:grant.purpose,permissionDay:d}:{})}:{}),...(own.testArchived?{testArchived:true}:{}),canContact:!own.testArchived&&(own.eligible!==false||!!grant)&&['claimed','ready','waiting'].includes(own.status)&&!(s.cfg.paused&&own.phase==='first'),due:own.due,followup:s.followups[own.id]?copy_(s.followups[own.id]):null,canRecord,canSend,canResume:['queued','waiting','ready'].includes(own.status)&&!(s.cfg.paused&&own.phase==='first'),
      script:own.permissionEvidence?(permissionReady_(own,d,evidenceEnabled)&&!(s.cfg.paused&&own.phase==='first')?String(own.permissionEvidence.evidence?.script||'').split('{name}').join(own.firstName):''):(canSend||grant&&!own.testArchived&&!(s.cfg.paused&&own.phase==='first'))?templateFor_(s,own).text:'',scriptVersion:own.version,...(!own.permissionEvidence&&(own.eligible!==false||grant)&&!own.testArchived&&!['closed','invalid','optout'].includes(own.status)&&!(s.cfg.paused&&own.phase==='first')?{help:helpProjection_(s,own,task)}:{}),nextDueDay:due?day_(due):'',nextGoal:task?FU_GOALS_[task.goal]:'',lastNote:history.latestNote,lastInteraction:history.last,taskTimeline:taskTimeline_(s,own,a),
      ...(s.mode==='PILOT'?{contactProfile:crmProfile_(own),canEditContact:crmProfileEditable_(s,own,a),profileHistory:(s.profileChanges?.[own.id]||[]).slice(-10).reverse()}:{}),
@@ -3611,11 +3617,11 @@ function webSnapshot_(s,a,now,cardId,historyOffset=0,evidenceEnabled=false){
  if(card&&s.mode==='DEMO'&&s.scriptAssignments?.[own.id])scriptCardMessages_(s,own,card,now);
  const u=s.undo[a],uc=u&&s.contacts[u.id];
  return {mode:s.mode||'DEMO',day:d,goal:s.cfg.goal,defaultMessenger:s.cfg.defaultMessenger||'wa',paused:s.cfg.paused,capabilities:{catalog:1,cardHistory:1},
-   progress:{count:touched_(s,a,d).size,quota:p?p.quota:s.cfg.quota,basis:creditQuality_(s,a,d).basis,legacyActivityRows:creditQuality_(s,a,d).legacyActivityRows,planCreated:!!p,
-     creditedSlots:p?Math.min(p.quota,touched_(s,a,d).size):null,
-     quotaRate:p&&creditPlan_(s,a,d)&&!creditQuality_(s,a,d).legacyActivityRows?Math.min(p.quota,touched_(s,a,d).size)/p.quota:null},
-   planCreated:!!p,plan:(p?p.ids:[]).map(id=>s.contacts[id]).filter(c=>c&&c.owner===a).map(c=>({id:c.id,rev:c.rev,name:c.fullName,stage:STAGES[stage_(s,c)].label,status:c.status,due:c.due,done:touched_(s,a,d).has(c.id),canOpen:!['optout','invalid'].includes(c.status)})),
-   dayWorkspace:dayWorkspace_(s,a,now,evidenceEnabled),
+   progress:{count:touched.size,quota:p?p.quota:s.cfg.quota,basis:quality.basis,legacyActivityRows:quality.legacyActivityRows,planCreated:!!p,
+     creditedSlots:p?Math.min(p.quota,touched.size):null,
+     quotaRate:p&&creditPlan_(s,a,d)&&!quality.legacyActivityRows?Math.min(p.quota,touched.size)/p.quota:null},
+   planCreated:!!p,plan:(p?p.ids:[]).map(id=>s.contacts[id]).filter(c=>c&&c.owner===a).map(c=>({id:c.id,rev:c.rev,name:c.fullName,stage:STAGES[stage_(s,c,recent)].label,status:c.status,due:c.due,done:touched.has(c.id),canOpen:!['optout','invalid'].includes(c.status)})),
+   dayWorkspace:dayWorkspace_(s,a,now,evidenceEnabled,{touched,recent}),
    followupSummary:followReport_(s,{from:d,to:d,actor:a},now).backlog,
    due:mine.filter(x=>scriptQueueAllowed_(s,x,now)&&(x.status==='ready'||x.status==='waiting'&&x.due&&x.due<=now)).length,
    report:{sent:v.sent,follow:v.follow,answers:v.answers,interest:v.interest,feedback:v.feedback,booked:v.booked,missed:v.missed,channels:channelStats_(s,d,a)},

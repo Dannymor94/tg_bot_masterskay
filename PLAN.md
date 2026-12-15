@@ -6,6 +6,7 @@
 > **Оркестрация агентов вне репозитория.** Runner, GPT-ревью и диспетчер относятся к общей системе управления разработкой, не к продукту «Мастерская». Пока внешняя система отсутствует, Claude Code запускается вручную. Текущий план содержит только задачи Telegram-бота.
 
 > **Регламент спринтов:** `docs/CRM_SPRINT_POLICY.md`. Текущий отдельный трек GAS CRM: спринты CRM-751, CRM-752, CRM-OPS; технический долг — Issue #114. Основной исторический план Python/YCLIENTS ниже сохраняется.
+> **CRM-PERF-06 (r7.5.8 baseline):** [#127](https://github.com/Dannymor94/tg_bot_masterskay/issues/127) — bounded latency sprint; status and gates tracked in the issue. No live deployment or workbook mutation.
 
 ## 1. Что строим
 

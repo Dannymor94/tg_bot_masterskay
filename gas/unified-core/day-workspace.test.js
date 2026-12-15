@@ -2,7 +2,7 @@
 const fs=require('node:fs'),path=require('node:path');
 const src=fs.readFileSync(path.join(__dirname,'Code.gs'),'utf8');
 function run(src){
- const api=new Function('console',src+'\nreturn {init:initial_,day:dayWorkspace_,snapshot:webSnapshot_,web:webPlan_,parse:webParse_};')({log:()=>{}});
+ const api=new Function('console',src+'\nreturn {init:initial_,day:dayWorkspace_,snapshot:webSnapshot_,stage:stage_,stages:STAGES,touched:touched_,quality:creditQuality_,web:webPlan_,parse:webParse_};')({log:()=>{}});
  let n=0;const ck=(x,m)=>{if(!x)throw Error(m);n++};
  const settings={mode:'DEMO',storage:'event_log_v1',daily_goal:'3',follow_days:'3',campaign:'Test',goal:'Feedback'},contacts=Array.from({length:12},(_,i)=>['demo-'+String(i+1).padStart(2,'0'),'Демо '+(i+1),'','new','',0,'']),scripts=['first','reply','follow','referral','clarify'].map(k=>[k,1,k+' {name}']);
  const s=api.init(settings,contacts,scripts),now='2026-12-09T08:00:00.000Z',d='2026-12-09',staff=['101','202'],admins=['101'];
@@ -39,6 +39,29 @@ function run(src){
  ck(!api.day(s,'101',now).rows.some(r=>r.id==='demo-08'),'future ready not due off plan');
  set(12,{status:'waiting',phase:'first',due:'2026-12-08T08:00:00Z'});s.cfg.paused=true;
  ck(!api.day(s,'101',now).rows.some(r=>r.id==='demo-12'),'paused first contact not actionable');
+ // PERF-06B0: compare each shared projection with independent, non-indexed calculations.
+ s.cfg.paused=false;
+ const checkSnapshot=actor=>{
+  const before=JSON.stringify(s),snap=api.snapshot(s,actor,now,null),t=api.touched(s,actor,d),quality=api.quality(s,actor,d);
+  ck(JSON.stringify(s)===before,'snapshot remains read only');
+  ck(JSON.stringify(snap.dayWorkspace)===JSON.stringify(api.day(s,actor,now)),'shared workspace equals independent projection');
+  ck(snap.progress.count===t.size&&snap.progress.basis===quality.basis&&snap.progress.legacyActivityRows===quality.legacyActivityRows,'progress matches independent credit');
+  ck(snap.plan.every(r=>r.done===t.has(r.id)&&r.stage===api.stages[api.stage(s,s.contacts[r.id])].label),'plan matches linear stage and credit');
+  ck(!snap.card||snap.card.stage===api.stages[api.stage(s,s.contacts[snap.card.id])].label,'active card matches linear stage');
+  ck(snap.plan.every(r=>s.contacts[r.id].owner===actor)&&snap.dayWorkspace.rows.every(r=>s.contacts[r.id].owner===actor),'no foreign rows');
+  return snap;
+ };
+ checkSnapshot('101');checkSnapshot('202');
+ // Synthetic same-contact history: latest relevant event wins; later note does not change stage.
+ const activity=(kind,i)=>({id:'demo-10',actor:'101',day:d,at:now,kind,actionKey:'synthetic-'+i});
+ s.activities.push(activity('first_sent',1),activity('reply',2),activity('feedback',3),activity('note',4));
+ delete s.plans['101:'+d].analytics;
+ const legacy=checkSnapshot('101'),legacyRow=legacy.plan.find(r=>r.id==='demo-10');
+ ck(legacyRow.done&&legacyRow.stage===api.stages.feedback.label&&legacy.progress.basis==='legacy','legacy credit and last relevant stage preserved');
+ // Recompute after state change; no cross-request state or shared cache.
+ s.activities.push(activity('interest',5));
+ const updated=checkSnapshot('101');
+ ck(updated.plan.find(r=>r.id==='demo-10').stage===api.stages.interest.label,'next snapshot observes changed state');
  return n;
 }
 if(require.main===module)console.log(JSON.stringify({passed:run(src)}));module.exports=run;
