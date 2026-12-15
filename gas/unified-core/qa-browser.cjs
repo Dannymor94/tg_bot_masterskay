@@ -46,7 +46,7 @@ async function main(){
       const q=api.parse(JSON.stringify(input));
       const result=q?api.web({state},actor,q,now,staff,admins,'b'.repeat(64),true,true):{ok:false,code:'REQUEST'};
       delete result.row;
-      return route.fulfill({status:200,contentType:'application/json',headers:{'Access-Control-Allow-Origin':'*'},body:JSON.stringify({protocol,release:'1.2.0-r7',build:'1.2.0-r7.5.7',requestId:input.requestId,...result})});
+      return route.fulfill({status:200,contentType:'application/json',headers:{'Access-Control-Allow-Origin':'*'},body:JSON.stringify({protocol,release:'1.2.0-r7',build:'1.2.0-r7.5.8',requestId:input.requestId,...result})});
     }
     return route.abort();
    });
@@ -142,7 +142,7 @@ async function main(){
       if(r.row){const payload=JSON.parse(r.row[6]);working.seen.add(r.row[0]);working.webReceipts[r.row[0]]=payload.receipt;state=working;journal.push(r.row);}
       delete r.row;
       if(drop&&['outcome','sent'].includes(input.action)){drop=false;return route.abort();}
-      return route.fulfill({status:200,contentType:'application/json',headers:{'Access-Control-Allow-Origin':'*'},body:JSON.stringify({protocol,release:'1.2.0-r7',build:'1.2.0-r7.5.7',session:token,sessionExpires:1796846400,requestId:input.requestId,...r})});
+      return route.fulfill({status:200,contentType:'application/json',headers:{'Access-Control-Allow-Origin':'*'},body:JSON.stringify({protocol,release:'1.2.0-r7',build:'1.2.0-r7.5.8',session:token,sessionExpires:1796846400,requestId:input.requestId,...r})});
     }
     return route.abort();
    });
@@ -263,7 +263,7 @@ async function main(){
       const result=['evidence_search','evidence_view','evidence_verify','evidence_revoke'].includes(action)?api75.evidence(loaded,cfg,props,actor,q,at,false,digest):['staff_view','staff_availability','staff_transfer'].includes(action)?api75.staff(loaded,cfg,props,actor,q,false):api75.web(loaded,actor,q,at,cfg.staff,cfg.admins,digest,true,true,true,lookup);
       if(result.row)journal.push(result.row);for(const row of journal)if(!state.seen.has(row[0])){state.seen.add(row[0]);state.webReceipts[row[0]]=JSON.parse(row[6]).receipt;}
       delete result.row;
-      return route.fulfill({status:200,contentType:'application/json',headers:{'Access-Control-Allow-Origin':'*'},body:JSON.stringify({protocol,release:'1.2.0-r7',build:'1.2.0-r7.5.7',requestId:input.requestId,...result})});
+      return route.fulfill({status:200,contentType:'application/json',headers:{'Access-Control-Allow-Origin':'*'},body:JSON.stringify({protocol,release:'1.2.0-r7',build:'1.2.0-r7.5.8',requestId:input.requestId,...result})});
      }
      return route.abort();
     });
@@ -356,6 +356,16 @@ async function main(){
    await u.locator('#start').click();await u.locator('#card').waitFor({state:'visible'});
    ck(await u.locator('#pick-wa').isVisible()&&await u.locator('#pick-tg').isVisible()&&await u.locator('#pick-max').isVisible()&&await u.locator('#pick-call').isVisible()&&await u.locator('#card-channels button').count()===4&&await u.locator('#wa-compose').count()===0,'UAT four visible channel tiles, no duplicate button');
    ck(await u.locator('#script-box').isVisible()&&(await u.locator('#help-text').inputValue()).trim().length>0&&(await u.locator('#message-title').textContent())==='Черновик сообщения','UAT production unknown displays script draft');
+   const prepRows=journal.length;
+   ck(!await u.locator('#pick-max').isDisabled()&&!await u.locator('#pick-call').isDisabled(),'r758 both existing phone preparation tiles enabled');
+   await u.locator('#pick-max').click();
+   await u.waitForFunction(()=>window.opened.includes('https://web.max.ru/'));
+   ck(await u.evaluate(()=>window.copied.length===1&&/^\+[1-9]\d{7,14}$/.test(window.copied[0])&&window.opened[0]==='https://web.max.ru/')&&journal.length===prepRows&&calls.at(-1).action==='contact_lookup','r758 MAX copies phone and opens fixed URL without journal write');
+   await u.evaluate(()=>{window.copied.length=0;window.opened.length=0;});
+   await u.locator('#pick-call').click();
+   await u.waitForFunction(()=>window.copied.length===1&&document.getElementById('status').textContent.includes('Номер'));
+   ck(await u.evaluate(()=>/^\+[1-9]\d{7,14}$/.test(window.copied[0]))&&journal.length===prepRows&&calls.at(-1).action==='contact_lookup','r758 call copies phone and does not record contact; native dialer untested');
+   await u.evaluate(()=>{window.copied.length=0;window.opened.length=0;});
    const draft=await u.locator('#help-text').inputValue();await u.locator('#help-text').fill(draft+' Проверка');await u.locator('#copy-script').click();await u.waitForFunction(()=>window.copied.length===1);ck(await u.evaluate(()=>window.copied[0]===document.getElementById('help-text').value),'UAT explicit draft copy');await u.evaluate(()=>{window.copied.length=0;});
    const lookupBefore=journal.length;await u.locator('#pick-wa').click();await u.waitForFunction(()=>window.opened.length===1);ck(await u.evaluate(()=>window.opened[0].startsWith('https://wa.me/')&&new URL(window.opened[0]).searchParams.get('text')===document.getElementById('help-text').value&&window.copied.length===1&&window.copied[0]===document.getElementById('help-text').value)&&journal.length===lookupBefore&&calls.at(-1).action==='contact_lookup','UAT draft copied and prefilled on explicit click without journal write');
    ck(await u.locator('#quick-sent').isVisible()&&(await u.locator('#selected-channel').textContent())===''&&journal.length===lookupBefore,'UAT lookup prepares optional actual result but does not choose channel or write');await u.evaluate(()=>{window.opened.length=0;});
@@ -412,7 +422,7 @@ async function main(){
     if(url.startsWith('https://script.google.com/macros/s/')&&route.request().method()==='POST'){
      const input=route.request().postDataJSON();calls.push(input.action);assert.ok(['home','next','plan','resume','open','script_fact','script_fact_undo','sent'].includes(input.action),'unexpected campaign mutation');
      const q=api.parse(JSON.stringify(input)),result=api.web({state},'101',q,now,staff,admins,'b'.repeat(64),true,true);delete result.row;
-     return route.fulfill({status:200,contentType:'application/json',headers:{'Access-Control-Allow-Origin':'*'},body:JSON.stringify({protocol,release:'1.2.0-r7',build:'1.2.0-r7.5.7',requestId:input.requestId,...result})});
+     return route.fulfill({status:200,contentType:'application/json',headers:{'Access-Control-Allow-Origin':'*'},body:JSON.stringify({protocol,release:'1.2.0-r7',build:'1.2.0-r7.5.8',requestId:input.requestId,...result})});
     }
     return route.abort();
    });
@@ -462,7 +472,7 @@ async function main(){
      let result;
      if(input.action.startsWith('script_matrix_')){result=api.scriptMatrixWeb({state,history:{getLastRow:()=>journal.length+1,appendRow:r=>journal.push(JSON.parse(JSON.stringify(r)))}},cfg,props,'101',q,now,hash,()=>book,()=>{},reload);state=reload().state;}
      else {assert.ok(['home','next','plan','open'].includes(input.action));result=api.web({state},'101',q,now,staff,admins,hash(q.command),true,true,true,true,mode==='PILOT');if(result.row){journal.push(result.row);state=reload().state;delete result.row;}result.snapshot.capabilities.scriptMatrixAdmin=1;}
-     return route.fulfill({status:200,contentType:'application/json',headers:{'Access-Control-Allow-Origin':'*'},body:JSON.stringify({protocol,release:'1.2.0-r7',build:'1.2.0-r7.5.7',requestId:input.requestId,...result})});
+     return route.fulfill({status:200,contentType:'application/json',headers:{'Access-Control-Allow-Origin':'*'},body:JSON.stringify({protocol,release:'1.2.0-r7',build:'1.2.0-r7.5.8',requestId:input.requestId,...result})});
     }
     return route.abort();
    });

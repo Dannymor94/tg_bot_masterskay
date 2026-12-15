@@ -1,11 +1,11 @@
-// r7.5.7 immutable publication manifest, generated from actual checked-out files in CI.
+// r7.5.8 immutable publication manifest, generated from actual checked-out files in CI.
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto'),assert=require('node:assert/strict');
 const read=p=>fs.readFileSync(path.join(__dirname,p));
 const source=read('Code.gs').toString('utf8'),ui=read('pages/workspace.js').toString('utf8'),html=read('pages/index.html').toString('utf8');
-assert(source.includes("CRM_RELEASE_='1.2.0-r7',CRM_BUILD_='1.2.0-r7.5.7'"));
-assert(source.includes("if(req.clientBuild!=='r7.5.7')return 'VERSION';"));
-assert(ui.includes("release='1.2.0-r7',uiRelease='r7.5.7',uiRevision='r7.5.7'"));
-for(const name of ['style.css','delight.js','workspace.js'])assert(html.includes(name+'?v=r7.5.7'));
+assert(source.includes("CRM_RELEASE_='1.2.0-r7',CRM_BUILD_='1.2.0-r7.5.8'"));
+assert(source.includes("if(req.clientBuild!=='r7.5.8')return 'VERSION';"));
+assert(ui.includes("release='1.2.0-r7',uiRelease='r7.5.8',uiRevision='r7.5.8'"));
+for(const name of ['style.css','delight.js','workspace.js'])assert(html.includes(name+'?v=r7.5.8'));
 assert(!/r7\.5\.[0123]/.test(source+ui+html));
 const assets=['Code.gs','pages/index.html','pages/workspace.js','pages/style.css','pages/delight.js'].map(file=>{const data=read(file);return {file,bytes:data.length,sha256:crypto.createHash('sha256').update(data).digest('hex')};});
-console.log(JSON.stringify({schema:1,sourceCommit:process.env.GITHUB_SHA||null,build:'1.2.0-r7.5.7',uiBuild:'r7.5.7',uiRevision:'r7.5.7',apiRelease:'1.2.0-r7',protocol:'crm-demo-v1',assets}));
+console.log(JSON.stringify({schema:1,sourceCommit:process.env.GITHUB_SHA||null,build:'1.2.0-r7.5.8',uiBuild:'r7.5.8',uiRevision:'r7.5.8',apiRelease:'1.2.0-r7',protocol:'crm-demo-v1',assets}));
