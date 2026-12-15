@@ -46,7 +46,7 @@ async function main(){
       const q=api.parse(JSON.stringify(input));
       const result=q?api.web({state},actor,q,now,staff,admins,'b'.repeat(64),true,true):{ok:false,code:'REQUEST'};
       delete result.row;
-      return route.fulfill({status:200,contentType:'application/json',headers:{'Access-Control-Allow-Origin':'*'},body:JSON.stringify({protocol,release:'1.2.0-r7',build:'1.2.0-r7.5.8',requestId:input.requestId,...result})});
+      return route.fulfill({status:200,contentType:'application/json',headers:{'Access-Control-Allow-Origin':'*'},body:JSON.stringify({protocol,release:'1.2.0-r7',build:'1.2.0-r7.5.9',requestId:input.requestId,...result})});
     }
     return route.abort();
    });
@@ -142,7 +142,7 @@ async function main(){
       if(r.row){const payload=JSON.parse(r.row[6]);working.seen.add(r.row[0]);working.webReceipts[r.row[0]]=payload.receipt;state=working;journal.push(r.row);}
       delete r.row;
       if(drop&&['outcome','sent'].includes(input.action)){drop=false;return route.abort();}
-      return route.fulfill({status:200,contentType:'application/json',headers:{'Access-Control-Allow-Origin':'*'},body:JSON.stringify({protocol,release:'1.2.0-r7',build:'1.2.0-r7.5.8',session:token,sessionExpires:1796846400,requestId:input.requestId,...r})});
+      return route.fulfill({status:200,contentType:'application/json',headers:{'Access-Control-Allow-Origin':'*'},body:JSON.stringify({protocol,release:'1.2.0-r7',build:'1.2.0-r7.5.9',session:token,sessionExpires:1796846400,requestId:input.requestId,...r})});
     }
     return route.abort();
    });
@@ -175,7 +175,10 @@ async function main(){
    await page.locator('#tag-list-needs button').filter({hasText:'Йога'}).click();
    await page.locator('#needs-more summary').click();await page.locator('#tag-list-needs-detail button').filter({hasText:'Вечер'}).click();
    ck(await page.locator('#tag-list-needs button').filter({hasText:'Йога'}).getAttribute('aria-pressed')==='true','explicit direction selected');
+   await page.evaluate(()=>{window.dayNodeBeforeTyping=document.getElementById('day-plan').firstElementChild;});
+   await page.locator('#note').fill('Синтетический');
    await page.locator('#note').fill('Синтетический тест');
+   ck(await page.evaluate(()=>!!window.dayNodeBeforeTyping&&window.dayNodeBeforeTyping===document.getElementById('day-plan').firstElementChild),'unchanged disabled daily list is not rebuilt while typing');
    drop=true;await page.locator('#save').click();await page.locator('#retry').waitFor({state:'visible'});
    const failed=calls.at(-1),rows=journal.length;
    ck(rows===before+1&&failed.session===token,'committed once before lost response');
@@ -215,13 +218,24 @@ async function main(){
    // Fresh one-contact pilot: debounced search, manual send, lost receipt, no next.
    state=api.init({...settings,mode:'PILOT',daily_goal:'1'},[pilotRows[0]],scripts);journal.length=0;calls.length=0;
    await page.reload();await page.waitForFunction(()=>!document.getElementById('start').disabled);
-   await page.locator('#nav-clients').click();
+   const quickBefore=calls.length;
+   await page.locator('#quick-search').click();
+   ck(await page.locator('#client-search').isEnabled()&&await page.locator('#client-search').evaluate(el=>document.activeElement===el),'quick search focuses editable input immediately');
+   ck(calls.length===quickBefore,'quick search makes no unfiltered request');
+   await page.locator('#nav-home').click();await page.locator('#nav-clients').click();
    await page.waitForFunction(()=>!document.getElementById('catalog-load').disabled&&document.getElementById('client-list').children.length===1);
+   ck(calls.length===quickBefore+1&&calls.at(-1).action==='catalog'&&calls.at(-1).query==='','normal catalog still loads automatically');
+   await page.reload();await page.waitForFunction(()=>!document.getElementById('start').disabled);
    const searchBefore=calls.length,journalBefore=journal.length;
+   await page.locator('#quick-search').click();
    await page.locator('#client-search').fill('А');await page.locator('#client-search').fill('Ан');await page.locator('#client-search').fill('Анна');
    await page.waitForFunction(()=>document.getElementById('status').textContent.includes('показано')&&!document.getElementById('catalog-load').disabled);
    await page.waitForFunction(()=>document.getElementById('client-list').children.length===1&&document.getElementById('client-list').querySelector('button')&&!document.getElementById('client-list').querySelector('button').disabled);
-   ck(calls.length===searchBefore+1&&calls.at(-1).action==='catalog'&&calls.at(-1).query==='Анна'&&journal.length===journalBefore,'debounced final query, one read and no mutation');
+   ck(calls.length===searchBefore+1&&calls.at(-1).action==='catalog'&&calls.at(-1).query==='Анна'&&journal.length===journalBefore,'quick search sends only final query, one read and no mutation');
+   const explicitBefore=calls.length;
+   await page.locator('#client-search').fill('');await page.locator('#catalog-load').click();
+   await page.waitForFunction(()=>!document.getElementById('catalog-load').disabled&&document.getElementById('status').textContent.includes('показано'));
+   ck(calls.length===explicitBefore+1&&calls.at(-1).action==='catalog'&&calls.at(-1).query==='','explicit unfiltered refresh still works');
    await page.locator('#nav-home').click();await page.locator('#start').click();await page.locator('#card').waitFor({state:'visible'});
    await page.evaluate(()=>{window.flowClicks=[];document.addEventListener('click',e=>{const b=e.target.closest('button');if(b)window.flowClicks.push(b.id||b.textContent.trim());},true);});
    await page.locator('#pick-tg').click();await page.waitForFunction(()=>window.opened.at(-1)?.startsWith('https://t.me/'));await page.locator('#outcome').click();
@@ -263,7 +277,7 @@ async function main(){
       const result=['evidence_search','evidence_view','evidence_verify','evidence_revoke'].includes(action)?api75.evidence(loaded,cfg,props,actor,q,at,false,digest):['staff_view','staff_availability','staff_transfer'].includes(action)?api75.staff(loaded,cfg,props,actor,q,false):api75.web(loaded,actor,q,at,cfg.staff,cfg.admins,digest,true,true,true,lookup);
       if(result.row)journal.push(result.row);for(const row of journal)if(!state.seen.has(row[0])){state.seen.add(row[0]);state.webReceipts[row[0]]=JSON.parse(row[6]).receipt;}
       delete result.row;
-      return route.fulfill({status:200,contentType:'application/json',headers:{'Access-Control-Allow-Origin':'*'},body:JSON.stringify({protocol,release:'1.2.0-r7',build:'1.2.0-r7.5.8',requestId:input.requestId,...result})});
+      return route.fulfill({status:200,contentType:'application/json',headers:{'Access-Control-Allow-Origin':'*'},body:JSON.stringify({protocol,release:'1.2.0-r7',build:'1.2.0-r7.5.9',requestId:input.requestId,...result})});
      }
      return route.abort();
     });
@@ -422,7 +436,7 @@ async function main(){
     if(url.startsWith('https://script.google.com/macros/s/')&&route.request().method()==='POST'){
      const input=route.request().postDataJSON();calls.push(input.action);assert.ok(['home','next','plan','resume','open','script_fact','script_fact_undo','sent'].includes(input.action),'unexpected campaign mutation');
      const q=api.parse(JSON.stringify(input)),result=api.web({state},'101',q,now,staff,admins,'b'.repeat(64),true,true);delete result.row;
-     return route.fulfill({status:200,contentType:'application/json',headers:{'Access-Control-Allow-Origin':'*'},body:JSON.stringify({protocol,release:'1.2.0-r7',build:'1.2.0-r7.5.8',requestId:input.requestId,...result})});
+     return route.fulfill({status:200,contentType:'application/json',headers:{'Access-Control-Allow-Origin':'*'},body:JSON.stringify({protocol,release:'1.2.0-r7',build:'1.2.0-r7.5.9',requestId:input.requestId,...result})});
     }
     return route.abort();
    });
@@ -472,7 +486,7 @@ async function main(){
      let result;
      if(input.action.startsWith('script_matrix_')){result=api.scriptMatrixWeb({state,history:{getLastRow:()=>journal.length+1,appendRow:r=>journal.push(JSON.parse(JSON.stringify(r)))}},cfg,props,'101',q,now,hash,()=>book,()=>{},reload);state=reload().state;}
      else {assert.ok(['home','next','plan','open'].includes(input.action));result=api.web({state},'101',q,now,staff,admins,hash(q.command),true,true,true,true,mode==='PILOT');if(result.row){journal.push(result.row);state=reload().state;delete result.row;}result.snapshot.capabilities.scriptMatrixAdmin=1;}
-     return route.fulfill({status:200,contentType:'application/json',headers:{'Access-Control-Allow-Origin':'*'},body:JSON.stringify({protocol,release:'1.2.0-r7',build:'1.2.0-r7.5.8',requestId:input.requestId,...result})});
+     return route.fulfill({status:200,contentType:'application/json',headers:{'Access-Control-Allow-Origin':'*'},body:JSON.stringify({protocol,release:'1.2.0-r7',build:'1.2.0-r7.5.9',requestId:input.requestId,...result})});
     }
     return route.abort();
    });
