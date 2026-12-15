@@ -175,7 +175,10 @@ async function main(){
    await page.locator('#tag-list-needs button').filter({hasText:'Йога'}).click();
    await page.locator('#needs-more summary').click();await page.locator('#tag-list-needs-detail button').filter({hasText:'Вечер'}).click();
    ck(await page.locator('#tag-list-needs button').filter({hasText:'Йога'}).getAttribute('aria-pressed')==='true','explicit direction selected');
+   await page.evaluate(()=>{window.dayNodeBeforeTyping=document.getElementById('day-plan').firstElementChild;});
+   await page.locator('#note').fill('Синтетический');
    await page.locator('#note').fill('Синтетический тест');
+   ck(await page.evaluate(()=>!!window.dayNodeBeforeTyping&&window.dayNodeBeforeTyping===document.getElementById('day-plan').firstElementChild),'unchanged disabled daily list is not rebuilt while typing');
    drop=true;await page.locator('#save').click();await page.locator('#retry').waitFor({state:'visible'});
    const failed=calls.at(-1),rows=journal.length;
    ck(rows===before+1&&failed.session===token,'committed once before lost response');

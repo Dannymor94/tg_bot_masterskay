@@ -1168,7 +1168,7 @@ function boundedCRMRows_(sheet,width){
   const raw=sheet.getRange(1,1,Math.max(1,n),width).getValues();
   return {header:raw[0],raw:raw.slice(1),lastRow:n};
 }
-function loadCRM_(cfg,seedOverride,metrics){
+function loadCRM_(cfg,seedOverride,metrics,forecastAt){
   const started=Date.now(),book=SpreadsheetApp.openById(cfg.sheetId),opened=Date.now(),settings=Object.create(null);
   const settingsData=boundedCRMRows_(book.getSheetByName('Настройки'),3),settingsRead=Date.now();
   const spike=demoLog_(cfg,book,settingsData.raw[0]||[]);
@@ -1199,6 +1199,7 @@ function loadCRM_(cfg,seedOverride,metrics){
   const journalRead=Date.now();
   replayCRMJournal_(state,journal);
   if(metrics){const end=Date.now();Object.assign(metrics,{readPath:'batched-native-v1',openMs:opened-started,settingsReadMs:settingsRead-opened,spikeReadMs:spikeRead-settingsRead,clientsReadMs:clientsRead-spikeRead,scriptsReadMs:seedRead-clientsRead,seedReadMs:seedRead-started,initializeMs:initialized-seedRead,journalReadMs:journalRead-initialized,replayMs:end-journalRead,totalMs:end-started,clients:seed.length,events:journal.length,capacity:journalCapacity_(data.lastRow)});}
+  if(metrics&&forecastAt)metrics.forecast=journalForecast_(journal,data.lastRow,forecastAt);
   return {state,history,spike};
 }
 function replayCRMJournal_(state,journal,indexed=true){
@@ -1236,13 +1237,13 @@ function measureCRMPerformance(){
  const lock=LockService.getScriptLock(),start=Date.now();require_(lock.tryLock(5000),'CRM busy');
  const lockWaitMs=Date.now()-start;
  try{
-  const cfg=config_(),metrics={},loaded=loadCRM_(cfg,undefined,metrics),s=loaded.state,now=new Date().toISOString();
+  const cfg=config_(),metrics={},now=new Date().toISOString(),loaded=loadCRM_(cfg,undefined,metrics,now),s=loaded.state;
   const actor=cfg.admins[0]||cfg.staff[0],t=Date.now();
   webSnapshot_(s,actor,now,null,0,PropertiesService.getScriptProperties().getProperty('CRM_PERMISSION_EVIDENCE_ENABLED')==='yes');const homeProjectionMs=Date.now()-t,t2=Date.now();
   clientCatalog_(s,actor,now,{query:'',scope:'all',stage:'all',offset:0});const catalogProjectionMs=Date.now()-t2,t3=Date.now();
   reportRead_(s,actor,{scope:cfg.admins.includes(actor)?'team':'mine',period:'week'},now,cfg.staff,cfg.admins,true);const weekReportMs=Date.now()-t3;
-  const forecast=journalForecast_(rows_(loaded.history,8),loaded.history.getLastRow(),now);
-  const result={schema:1,readOnly:true,release:CRM_BUILD_,mode:cfg.mode,lockWaitMs,...metrics,homeProjectionMs,catalogProjectionMs,weekReportMs,forecast};
+  // Forecast uses the same authoritative journal read; no second Sheets traversal.
+  const result={schema:1,readOnly:true,release:CRM_BUILD_,mode:cfg.mode,lockWaitMs,...metrics,homeProjectionMs,catalogProjectionMs,weekReportMs};
   console.log(JSON.stringify(result));return result;
  }finally{lock.releaseLock();}
 }

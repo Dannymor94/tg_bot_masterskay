@@ -507,7 +507,7 @@ function mount(win){
  const doc=win.document,get=x=>doc.getElementById(x),tg=win.Telegram?.WebApp,initData=tg?.initData||'';
  let session='',sessionExpires=0;
  const status=get('status'),toast=get('action-toast'),buttons=[],tagButtons=[];let toastTimer=null,lastSynced=0,helpKey='',helpGroup='',helpIndex=0,helpText='',helpEdited=false,helpCardId='',launchBusy=false,preparedCompose=null,lastLookup=null,scriptUseToken=null;
- let theme='system',query='',filter='all',lastView=null,lastCardId=null,dayLimit=10,dayKey='',scrollPositions={home:0,clients:0};try{theme=themePref(win.localStorage);}catch(_){}
+ let theme='system',query='',filter='all',lastView=null,lastCardId=null,dayLimit=10,dayKey='',dayRender=null,scrollPositions={home:0,clients:0};try{theme=themePref(win.localStorage);}catch(_){}
  function showTheme(){doc.documentElement.dataset.theme=theme;get('theme').value=theme;}
  showTheme();get('theme').addEventListener('change',()=>{const v=get('theme').value;if(!themes.includes(v))return;theme=v;try{win.localStorage.setItem('masterskaya-theme-v1',theme);}catch(_){}showTheme();});
  let size='normal';try{size=fontSize(win.localStorage);}catch(_){}
@@ -571,7 +571,7 @@ function mount(win){
    get('plan-empty').textContent=dayRows(snap).length?'':snap.planCreated?'Нет доступных клиентов.':'Нажмите «Начать общение» — план сформируется автоматически.';
    get('channel-metrics').replaceChildren();for(const [k,label] of [...Object.entries(channels),['unknown','Не указан']]){const r=doc.createElement('div'),l=doc.createElement('span'),v=doc.createElement('strong');r.className='metric';l.textContent=label;v.textContent=String(snap.report.channels?.[k]??0);r.append(l,v);get('channel-metrics').append(r);}
    get('metrics').replaceChildren();for(const [k,label] of [['sent','Первичные касания'],['follow','Продолжения'],['answers','Ответы'],['interest','Есть интерес'],['feedback','Отзывы'],['booked','Записи'],['missed','Нет ответа на звонок']]){const r=doc.createElement('div'),l=doc.createElement('span'),v=doc.createElement('strong');r.className='metric';l.textContent=label;v.textContent=String(snap.report[k]);r.append(l,v);get('metrics').append(r);}
-  }
+  }else if(dayRender){dayRender=null;get('day-plan').replaceChildren();get('day-summary').replaceChildren();}
   renderPeriodReport(s);renderAdmin(s);renderHelp(s);renderScriptFacts(s,changedClient||switched&&s.view==='card');
   renderPrimaryMessenger(s);
   const quickChannel=lookupResultChannel(s,lastLookup)||s.channel,quick=!disabled&&!s.dirty&&!!card?.canRecord&&!!quickChannel&&!snap?.workMaintenance&&!snap?.staffPaused;
@@ -756,6 +756,10 @@ function mount(win){
  function renderDay(s){
   const snap=s.snapshot,w=snap.dayWorkspace,plan=snap.plan||[],list=get('day-plan');
   if(dayKey!==snap.day){dayLimit=10;dayKey=snap.day;}
+  // Rebuild only when server snapshot, pagination or action availability changes.
+  const blocked=!!(s.busy||s.pending||s.dirty||s.stale);
+  if(dayRender?.snapshot===snap&&dayRender.limit===dayLimit&&dayRender.blocked===blocked)return;
+  dayRender={snapshot:snap,limit:dayLimit,blocked};
   const extra=snap.capabilities?.extraClients===1&&snap.progress.count>=snap.progress.quota&&!snap.paused;
   get('extra-box').hidden=!extra;get('extra-note').textContent=extra?'Свободно: '+(snap.extra?.available||0)+' · Сверх цели: '+(snap.extra?.aboveGoal||0):'';
   for(const n of [1,5,10])get('extra-'+n).disabled=!extra||!snap.extra?.available||s.busy||!!s.pending||s.dirty||s.stale;

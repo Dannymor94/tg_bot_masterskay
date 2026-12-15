@@ -17,6 +17,13 @@ function run(src){
  ck(fingerprint(actual)===fingerprint(api.init(settings,seeds,scripts)),'same complete initial state');
  ck(calls.open===1,'one workbook open');ck(Object.values(calls.reads).every(n=>n===1)&&Object.keys(calls.reads).length===5,'one values read per sheet');
  ck(metrics.readPath==='batched-native-v1'&&metrics.clients===2583&&metrics.events===0&&metrics.capacity.used===0,'instrumented metrics');
+ ck(!Object.hasOwn(metrics,'forecast'),'regular diagnostic metrics unchanged');
+ // The physical last row counts toward capacity even when the bounded journal row is empty.
+ data['История'].push(['','','','','','','','']);reset();const measured={};
+ const diagnostic=api.load(cfg,undefined,measured,'2026-12-15T08:00:00Z');
+ ck(calls.open===1&&calls.reads['История']===1,'forecast uses exactly one journal values read');
+ ck(measured.events===0&&measured.capacity.used===1&&measured.forecast.remaining===9999&&measured.forecast.estimatedCalendarDaysToFull===null,'forecast and capacity reflect same physical snapshot');
+ ck(fingerprint(diagnostic.state)===fingerprint(actual),'diagnostics do not change state');data['История'].pop();
  data['Клиенты'][0]=api.headers.pilot;data['Клиенты']=data['Клиенты'].map(r=>r.slice(0,10));
  reset();actual=api.load(cfg).state;
  ck(fingerprint(actual)===fingerprint(api.init(settings,seeds.map(r=>r.slice(0,10)),scripts)),'legacy width preserved');
