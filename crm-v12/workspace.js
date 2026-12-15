@@ -2,7 +2,7 @@
 (function(root,factory){const api=factory();if(typeof module==='object'&&module.exports)module.exports=api;else api.mount(root);})(typeof window==='object'?window:this,function(){
 'use strict';
 const API='https://script.google.com/macros/s/AKfycbxsNrbLKPw8nfgli-ZpqDexGPO7sc3eEZqkqf-ieq5wdS_A51jFZNndH7cvgCt0iekY0A/exec';
-const protocol='crm-demo-v1',release='1.2.0-r7',uiRelease='r7.5.7',uiRevision='r7.5.7';
+const protocol='crm-demo-v1',release='1.2.0-r7',uiRelease='r7.5.8',uiRevision='r7.5.8';
 const channels={wa:'WhatsApp',tg:'Telegram',max:'MAX',call:'Звонок',other:'Другой'};
 const scriptFactLabels=Object.freeze({purchase:'Приобретение',attendance:'Посещение',return:'Возвращение',manual_success:'Цель достигнута',refused:'Отказ от предложения'});
 const sizes=['compact','normal','large','xlarge'];
@@ -47,13 +47,13 @@ function prefillTarget(target,k,message,prefill=true){
 // Explicit employee-selected draft handoff, never a permission grant or sent event.
 function lookupDraftTarget(s,k,message,prefill=true){
  const target=contactLookupDestination(s,k);
- if(!target||!cardMessageModel(s?.snapshot?.card).draftOnly||!['wa','tg','max'].includes(k))return null;
+ if(!target||target.kind==='max-search'||!cardMessageModel(s?.snapshot?.card).draftOnly||!['wa','tg','max'].includes(k))return null;
  return prefillTarget(target,k,message,prefill);
 }
 function readyCompose(s,p,message,now=Date.now()){
  if(!p||now<p.at||now-p.at>10000||s.snapshot?.card?.id!==p.id||s.snapshot.card.rev!==p.rev||s.channel&&s.channel!==p.previousChannel&&s.channel!==p.channel||message!==p.message||(!p.explicit&&preferredMessenger(s.snapshot)!==p.channel))return false;
  const target=composeTarget(s,p.channel,message,p.prefill);
- return !!target&&target.url===p.target.url&&target.prefilled===p.target.prefilled;
+ return !!target&&target.url===p.target.url&&target.phone===p.target.phone&&target.prefilled===p.target.prefilled;
 }
 function themePref(storage){try{const x=storage.getItem('masterskaya-theme-v1');return themes.includes(x)?x:'system';}catch(_){return 'system';}}
 function visibleClients(plan,query,filter){
@@ -225,12 +225,13 @@ function rawContactDestination(c,key){
  const n=v.slice(1);
  if(key==='wa')return {kind:'https',url:'https://wa.me/'+n};
  if(key==='tg')return {kind:'telegram',url:'https://t.me/+'+n};
+ if(key==='max')return {kind:'max-search',url:'https://web.max.ru/',phone:v};
  if(key==='call')return {kind:'tel',url:'tel:'+v};
  return null;
 }
 function lookupAvailable(snap,key){
  const c=snap?.card;
- return snap?.mode==='PILOT'&&!snap.workMaintenance&&!snap.staffPaused&&['wa','tg','max'].includes(key)&&!!c&&/^pilot-\d{6}$/.test(c.id)&&!c.testArchived&&['claimed','ready','waiting'].includes(c.status)&&!(snap.paused&&c.phase==='first')&&c.lookupChannels?.includes(key)===true&&!!rawContactDestination(c,key);
+ return snap?.mode==='PILOT'&&!snap.workMaintenance&&!snap.staffPaused&&['wa','tg','max','call'].includes(key)&&!!c&&/^pilot-\d{6}$/.test(c.id)&&!c.testArchived&&['claimed','ready','waiting'].includes(c.status)&&!(snap.paused&&c.phase==='first')&&c.lookupChannels?.includes(key)===true&&!!rawContactDestination(c,key);
 }
 function contactLookupDestination(s,key){
  if(s?.view!=='card'||s.busy||s.pending||s.stale||s.dirty||!lookupAvailable(s.snapshot,key))return null;
@@ -623,7 +624,7 @@ function mount(win){
    const b=get('pick-'+k),label=get('pick-label-'+k),prepared=ready&&preparedCompose.channel===k;
    label.textContent=channels[k]+(prepared?' · открыть':'');
    const blocked=snap?.mode==='PILOT'&&!channelAvailable(snap,k)&&!lookupAvailable(snap,k);
-   b.title=blocked?(k==='call'&&card?.communicationUnverified?'Для исходящего звонка требуется основание':'Канал пока недоступен. Проверьте настройки карточки.'):channels[k];
+   b.title=blocked?(k==='call'&&card?.communicationUnverified?'Нет доступного номера или карточка недоступна для подготовки':'Канал пока недоступен. Проверьте настройки карточки.'):channels[k];
   }
  }
  function syncClosing(s){try{if(s.pending||s.dirty||helpEdited)tg?.enableClosingConfirmation?.();else tg?.disableClosingConfirmation?.();}catch(_){}}
@@ -1072,6 +1073,10 @@ function mount(win){
  async function openPrepared(p){
   const current=c.read(),label=channels[p.channel];
   if(!readyCompose(current,p,helpText)){preparedCompose=null;notice('Карточка, сообщение или срок проверки изменились. Проверьте снова.','bad',true);return;}
+  if(p.target.kind==='max-search'){
+   const opened=await openNumberDestination(p.target,()=>readyCompose(c.read(),p,helpText));
+   preparedCompose=null;if(opened){lastLookup=null;c.setChannel(p.channel);effect(d=>d.selection());}return;
+  }
   let copied=false;
   if(p.message.trim()){
    copied=await copyHandoffText(p.message);
@@ -1086,13 +1091,30 @@ function mount(win){
   preparedCompose=null;lastLookup=null;c.setChannel(p.channel);effect(d=>d.selection());notice((p.target.prefilled?'Открываем с текстом':copied?'Текст скопирован':p.message.trim()?'Копирование недоступно, скопируйте вручную':'Диалог подготовлен')+' · '+label+'. Отправьте вручную.',p.message.trim()&&!copied&&!p.target.prefilled?'bad':'good',true);
  }
  async function copyHandoffText(message){try{await win.navigator.clipboard.writeText(message);return true;}catch(_){return false;}}
+ async function openNumberDestination(target,stillCurrent){
+  const number=target.kind==='tel'?target.url.slice(4):target.phone;
+  const copied=await copyHandoffText(number);
+  if(!stillCurrent())return false;
+  try{
+   if(target.kind==='tel'){
+    if(typeof win.location?.assign!=='function')throw Error('tel unavailable');
+    win.location.assign(target.url);
+    notice(copied?'Номер скопирован. Открываем телефон; если переход не поддерживается, вставьте номер вручную.':'Открываем телефон. Если переход не поддерживается, используйте номер из карточки.','good',true);
+   }else{
+    if(typeof tg?.openLink==='function')tg.openLink(target.url);
+    else if(typeof win.open!=='function'||!win.open(target.url,'_blank','noopener,noreferrer'))throw Error('popup');
+    notice(copied?'MAX · номер скопирован. Вставьте его в поиск.':'MAX · скопируйте номер из карточки для поиска.','good',true);
+   }
+   return true;
+  }catch(_){notice(copied?'Номер скопирован. Откройте приложение вручную.':'Не удалось открыть приложение. Используйте номер из карточки.','bad',true);return false;}
+ }
  async function openContactLookup(k,withDraft=false){
-  const before=c.read(),target=contactLookupDestination(before,k),card=before.snapshot?.card,message=withDraft&&cardMessageModel(card).draftOnly?helpText:'',prefill=autoPrefs.prefill;
+  const before=c.read(),target=contactLookupDestination(before,k),card=before.snapshot?.card,message=withDraft&&cardMessageModel(card).draftOnly&&target?.kind!=='max-search'&&target?.kind!=='tel'?helpText:'',prefill=autoPrefs.prefill;
   if(launchBusy||!target)return;
   launchBusy=true;try{
    const p=c.act('contact_lookup',k);if(!p)return;const r=await p;
    const current=c.read(),fresh=contactLookupDestination(current,k);
-   if(!r?.ok||current.snapshot?.card?.id!==card.id||current.snapshot.card.rev!==card.rev||!fresh||fresh.url!==target.url||message&&helpText!==message){notice('Контакт или текст изменился. Откройте снова.','bad',true);return;}
+   if(!r?.ok||current.snapshot?.card?.id!==card.id||current.snapshot.card.rev!==card.rev||!fresh||fresh.url!==target.url||fresh.phone!==target.phone||message&&helpText!==message){notice('Контакт или текст изменился. Откройте снова.','bad',true);return;}
    const handoff=message.trim()?lookupDraftTarget(current,k,message,prefill):null;
    if(message.trim()&&!handoff)return;
    let copied=false;
@@ -1101,6 +1123,11 @@ function mount(win){
     if(latest.snapshot?.card?.id!==card.id||latest.snapshot.card.rev!==card.rev||helpText!==message||!check||check.url!==handoff.url)return;
    }
    const destination=handoff||fresh;
+   if(destination.kind==='max-search'||destination.kind==='tel'){
+    const opened=await openNumberDestination(destination,()=>{const latest=c.read(),check=contactLookupDestination(latest,k);return latest.snapshot?.card?.id===card.id&&latest.snapshot.card.rev===card.rev&&check?.url===destination.url&&check?.phone===destination.phone;});
+    if(opened)lastLookup={id:card.id,rev:card.rev,day:current.snapshot.day,channel:k};
+    return;
+   }
    try{
     if(destination.kind==='telegram'&&typeof tg?.openTelegramLink==='function')tg.openTelegramLink(destination.url);
     else if(typeof tg?.openLink==='function')tg.openLink(destination.url);
@@ -1130,7 +1157,8 @@ function mount(win){
    get('outcome-pick-'+k).addEventListener('click',()=>{if(c.setChannel(k)){get('outcome-channel').open=false;effect(d=>d.selection());}else if(c.read().draft.selected.includes('call_missed')||sentOnly(c.read().draft))notice('Сначала снимите несовместимый результат, затем смените канал.','bad',true);});
    if(k!=='other')get('pick-'+k).addEventListener('click',async()=>{
      const before=c.read();if(launchBusy||before.view!=='card')return;
-     if(before.snapshot?.mode==='PILOT'&&['wa','tg','max'].includes(k)&&!(k==='max'&&/^\+[1-9]\d{7,14}$/.test(profileTarget(before.snapshot.card,k)))){await openMessenger(k);return;}
+     if(before.snapshot?.mode==='PILOT'&&['wa','tg','max'].includes(k)){await openMessenger(k);return;}
+     if(before.snapshot?.mode==='PILOT'&&k==='call'&&!channelAvailable(before.snapshot,k)&&lookupAvailable(before.snapshot,k)){await openContactLookup(k);return;}
      if(before.snapshot?.card?.communicationUnverified&&!channelAvailable(before.snapshot,k))return;
      if(before.snapshot?.mode==='PILOT'&&['wa','tg','max','call'].includes(k)){
       if(!channelAvailable(before.snapshot,k))return;
@@ -1141,7 +1169,6 @@ function mount(win){
      lastLookup=null;if(!c.setChannel(k)){if(before.draft.selected.includes('call_missed')||sentOnly(before.draft))notice('Сначала вернитесь к итогу и снимите несовместимый результат. Канал не изменён.','bad',true);return;}
      effect(d=>d.selection());const s=c.read(),target=contactDestination(s,k);
       if(s.snapshot?.mode==='DEMO')scriptUseToken=captureScriptUse(s,helpGroup,helpIndex,helpText);
-     if(k==='max'&&!target&&s.snapshot?.mode==='PILOT'&&!s.dirty&&channelPermitted(s.snapshot,k)&&/^\+[1-9]\d{7,14}$/.test(profileTarget(s.snapshot.card,k))){const phone=profileTarget(s.snapshot.card,k),id=s.snapshot.card.id;try{const copied=win.navigator.clipboard.writeText(phone);Promise.resolve(copied).then(()=>{if(c.read().snapshot?.card?.id===id)notice('MAX · номер скопирован. Найдите контакт в приложении MAX.','good',true);},()=>{if(c.read().snapshot?.card?.id===id)notice('MAX · скопируйте номер вручную.','bad',true);});return;}catch(_){notice('MAX · скопируйте номер вручную.','bad',true);return;}}
      if(!target){notice('Канал выбран: '+channels[k]+(s.snapshot?.mode==='DEMO'?' · демо, без перехода':k==='max'?' · скопируйте номер для поиска в MAX':k==='other'?'':s.snapshot?.card?.canSend?' · используйте номер вручную':' · для новой отправки возьмите диалог в работу'),'good',true);return;}
      try{
        if(target.kind==='telegram'&&typeof tg?.openTelegramLink==='function')tg.openTelegramLink(target.url);
