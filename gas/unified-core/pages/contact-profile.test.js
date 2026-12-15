@@ -29,6 +29,13 @@ async function run(src){
  ck(api.contactDestination({...state,snapshot:{...snap,card:{...card,contactProfile:{...profile,wa:'-'}}}},'wa')===null,'disabled WA');
  ck(api.contactDestination({...state,snapshot:{...snap,card:{...card,contactProfile:{...profile,max:'https://evil.example/u/x'}}}},'max')===null,'unsafe link');
  ck(api.contactDestination({...state,snapshot:{...snap,card:{...card,communicationUnverified:true}}},'wa')===null,'no permission');
+ const numberCard={...card,contactProfile:{...profile,max:''}};
+ const numberState={...state,snapshot:{...snap,card:numberCard}};
+ ck(api.contactDestination(numberState,'max')?.kind==='max-search'&&api.contactDestination(numberState,'max').phone===profile.phone&&api.contactDestination(numberState,'max').url==='https://web.max.ru/','MAX phone fallback no number in URL');
+ const prep={...numberState,snapshot:{...numberState.snapshot,card:{...numberCard,communicationUnverified:true,canContact:false,lookupChannels:['wa','tg','max','call'],draftScript:msg}}};
+ ck(api.contactLookupDestination(prep,'max')?.phone===profile.phone&&api.contactLookupDestination(prep,'call')?.url==='tel:'+profile.phone,'MAX and call read-only preparation');
+ ck(!api.lookupDraftTarget(prep,'max',msg)&&!api.composeTarget(prep,'call',msg),'number preparation does not grant message/call authorization');
+ ck(!api.contactLookupDestination({...prep,snapshot:{...prep.snapshot,workMaintenance:true}},'call')&&!api.contactLookupDestination({...prep,snapshot:{...prep.snapshot,staffPaused:true}},'max')&&!api.contactLookupDestination({...prep,snapshot:{...prep.snapshot,card:{...prep.snapshot.card,status:'optout'}}},'call'),'preparation guards');
  const lookupState={...state,snapshot:{...snap,card:{...card,communicationUnverified:true,canContact:false,lookupChannels:['wa','tg']}}};
  ck(api.contactLookupDestination(lookupState,'wa')?.url==='https://wa.me/79000000002'&&!api.composeTarget(lookupState,'wa',msg),'bare lookup and permission-scoped compose stay separate');
  const draftState={...lookupState,snapshot:{...lookupState.snapshot,card:{...lookupState.snapshot.card,draftScript:msg}}};
