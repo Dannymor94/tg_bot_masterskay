@@ -824,7 +824,12 @@ function mount(win){
  }
  function enterClients(focus=false){
   c.navigate('clients');const s=c.read();if(s.view!=='clients')return;
-  if(focus)get('client-search').focus();
+  if(focus){
+   get('client-search').focus();
+   // PERF-06B: quick search must not block typing on an unrelated empty-query load.
+   if(catalogParams().query)scheduleCatalog();
+   return;
+  }
   if(s.snapshot?.capabilities?.catalog===1&&!s.catalog&&!s.dirty&&!s.stale)loadCatalog();
  }
  function renderClients(s){
@@ -851,7 +856,7 @@ function mount(win){
         list.append(b);
       }
     }
-    get('client-empty').textContent=p?.reset&&!changed?'База обновилась. Показаны первые 10 актуальных клиентов.':changed?'Поиск обновится автоматически. Если нужно, нажмите «Показать».':!p?'Нажмите «Показать», чтобы обновить список.':p.total?'':'Нет подходящих клиентов.';
+    get('client-empty').textContent=p?.reset&&!changed?'База обновилась. Показаны первые 10 актуальных клиентов.':changed?'Поиск обновится автоматически. Если нужно, нажмите «Показать».':!p?'Введите имя или номер для поиска либо нажмите «Показать», чтобы открыть список.':p.total?'':'Нет подходящих клиентов.';
     return;
   }
   const matches=visibleClients(s.snapshot?.plan,query,filter);

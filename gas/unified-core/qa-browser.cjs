@@ -215,13 +215,24 @@ async function main(){
    // Fresh one-contact pilot: debounced search, manual send, lost receipt, no next.
    state=api.init({...settings,mode:'PILOT',daily_goal:'1'},[pilotRows[0]],scripts);journal.length=0;calls.length=0;
    await page.reload();await page.waitForFunction(()=>!document.getElementById('start').disabled);
-   await page.locator('#nav-clients').click();
+   const quickBefore=calls.length;
+   await page.locator('#quick-search').click();
+   ck(await page.locator('#client-search').isEnabled()&&await page.locator('#client-search').evaluate(el=>document.activeElement===el),'quick search focuses editable input immediately');
+   ck(calls.length===quickBefore,'quick search makes no unfiltered request');
+   await page.locator('#nav-home').click();await page.locator('#nav-clients').click();
    await page.waitForFunction(()=>!document.getElementById('catalog-load').disabled&&document.getElementById('client-list').children.length===1);
+   ck(calls.length===quickBefore+1&&calls.at(-1).action==='catalog'&&calls.at(-1).query==='','normal catalog still loads automatically');
+   await page.reload();await page.waitForFunction(()=>!document.getElementById('start').disabled);
    const searchBefore=calls.length,journalBefore=journal.length;
+   await page.locator('#quick-search').click();
    await page.locator('#client-search').fill('А');await page.locator('#client-search').fill('Ан');await page.locator('#client-search').fill('Анна');
    await page.waitForFunction(()=>document.getElementById('status').textContent.includes('показано')&&!document.getElementById('catalog-load').disabled);
    await page.waitForFunction(()=>document.getElementById('client-list').children.length===1&&document.getElementById('client-list').querySelector('button')&&!document.getElementById('client-list').querySelector('button').disabled);
-   ck(calls.length===searchBefore+1&&calls.at(-1).action==='catalog'&&calls.at(-1).query==='Анна'&&journal.length===journalBefore,'debounced final query, one read and no mutation');
+   ck(calls.length===searchBefore+1&&calls.at(-1).action==='catalog'&&calls.at(-1).query==='Анна'&&journal.length===journalBefore,'quick search sends only final query, one read and no mutation');
+   const explicitBefore=calls.length;
+   await page.locator('#client-search').fill('');await page.locator('#catalog-load').click();
+   await page.waitForFunction(()=>!document.getElementById('catalog-load').disabled&&document.getElementById('status').textContent.includes('показано'));
+   ck(calls.length===explicitBefore+1&&calls.at(-1).action==='catalog'&&calls.at(-1).query==='','explicit unfiltered refresh still works');
    await page.locator('#nav-home').click();await page.locator('#start').click();await page.locator('#card').waitFor({state:'visible'});
    await page.evaluate(()=>{window.flowClicks=[];document.addEventListener('click',e=>{const b=e.target.closest('button');if(b)window.flowClicks.push(b.id||b.textContent.trim());},true);});
    await page.locator('#pick-tg').click();await page.waitForFunction(()=>window.opened.at(-1)?.startsWith('https://t.me/'));await page.locator('#outcome').click();
