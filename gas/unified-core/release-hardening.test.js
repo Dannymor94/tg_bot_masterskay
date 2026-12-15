@@ -32,7 +32,7 @@ function run(src){
  ck(!offPlan.plan.some(x=>x.id===fresh.id),'disabled evidence not prioritized');
  const q=init(),f=q.contacts[fresh.id];a.apply(q,a.op(q,f.id,f.rev,'101',now,evidence,admins));
  ck(go(q,'202','plan',{},true).snapshot.plan.some(x=>x.id===f.id),'enabled evidence prioritized');
- ck(a.gate({mode:'PILOT'},{clientBuild:'r7.5.8',command:{action:'contact_check'}},{getProperty:k=>k==='CRM_WORK_MAINTENANCE'?'yes':null})==='DISABLED','maintenance blocks fresh navigation check');
+ ck(a.gate({mode:'PILOT'},{clientBuild:'r7.5.9',command:{action:'contact_check'}},{getProperty:k=>k==='CRM_WORK_MAINTENANCE'?'yes':null})==='DISABLED','maintenance blocks fresh navigation check');
  const props={CRM_REMINDERS_ENABLED:'yes',CRM_ANALYTICS_V1_ENABLED:'yes',CRM_WEB_DEMO_ENABLED:'yes',CRM_CHAT_HUB_ENABLED:'yes',CRM_REMINDER_HOUR_MSK:'10'},pv={getProperty:k=>props[k]??null,setProperty:(k,v)=>{props[k]=v}};
  const st=init();Object.assign(st.contacts['pilot-000001'],{owner:'202',status:'waiting',due:'2026-12-11T21:00:00Z'});st.reminderPrefs['202']=true;st.staffAvailability={'202':{paused:true}};let sends=0;const send=()=>sends++;
  ck(a.dispatch(st,{staff,admins},pv,now,send).status==='no_due'&&sends===0,'absent employee receives no reminder');
