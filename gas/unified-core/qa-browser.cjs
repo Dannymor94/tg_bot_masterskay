@@ -490,18 +490,26 @@ async function main(){
     }
     return route.abort();
    });
-   await page.goto(origin+'/index.html');await page.waitForFunction(()=>!document.getElementById('nav-admin').disabled);await page.locator('#nav-admin').click();
-   ck(await page.locator('#script-matrix-box').isVisible()&&await page.locator('#admin-import-jump').isVisible(),'new matrix and legacy editor preserved');
-   await page.locator('#script-matrix-box > summary').click();await page.locator('#script-matrix-load').click();await page.locator('#script-matrix-list').getByRole('button',{name:'Проверить и опубликовать'}).waitFor();
+   await page.goto(origin+'/index.html');await page.waitForFunction(()=>!document.getElementById('nav-admin').disabled);
+   if(mode==='PILOT'){
+    ck(await page.locator('#home-campaign-change').isVisible()&&(await page.locator('#home-campaign-name').textContent()).includes('Кампания не выбрана'),'home shows honest campaign state and shortcut');
+    await page.locator('#home-campaign-change').click();
+    await page.locator('#script-matrix-list').getByRole('button',{name:'Проверить и опубликовать'}).waitFor();
+    ck(await page.locator('#script-matrix-box').isVisible()&&!await page.locator('#admin-import-jump').isVisible()&&calls.at(-1)==='script_matrix_view','one click opens and loads primary campaign manager');
+   }else{
+    await page.locator('#nav-admin').click();
+    ck(await page.locator('#script-matrix-box').isVisible()&&await page.locator('#admin-import-jump').isVisible(),'DEMO legacy editor preserved');
+    await page.locator('#script-matrix-box > summary').click();await page.locator('#script-matrix-load').click();await page.locator('#script-matrix-list').getByRole('button',{name:'Проверить и опубликовать'}).waitFor();
+   }
    ck((await page.locator('#script-matrix-open').getAttribute('href')).endsWith('#gid=123')&&journal.length===0,'direct sheet and read-only list');
    await page.locator('#script-matrix-list').getByRole('button',{name:'Проверить и опубликовать'}).click();await page.locator('#script-matrix-preview').getByRole('button',{name:'Подтвердить публикацию'}).waitFor();
    ck((await page.locator('#script-matrix-preview').textContent()).includes('first {name}')&&journal.length===0,'full text preview no write');
    data[1][2]='updated {name}';await page.locator('#script-matrix-preview').getByRole('button',{name:'Подтвердить публикацию'}).click();await page.waitForFunction(()=>document.getElementById('status').className==='bad');
    ck(journal.length===0&&await page.locator('#script-matrix-preview').getByRole('button',{name:'Подтвердить публикацию'}).count()===0,'conflict clears old approval');
    await page.locator('#script-matrix-list').getByRole('button',{name:'Проверить и опубликовать'}).click();await page.locator('#script-matrix-preview').getByRole('button',{name:'Подтвердить публикацию'}).click();await page.waitForFunction(()=>document.getElementById('status').textContent.includes('Кампания опубликована'));
-   ck(journal.length===1&&(await page.locator('#script-matrix-list').textContent()).includes('Активна · версия 1'),'explicit publish and status');
+   ck(journal.length===1&&(await page.locator('#script-matrix-list').textContent()).includes(mode==='PILOT'?'Активна':'Активна · версия 1'),'explicit publish and status');
    await page.locator('#script-matrix-list').getByRole('button',{name:'Остановить кампанию'}).click();await page.locator('#script-matrix-preview').getByRole('button',{name:'Подтвердить остановку'}).click();await page.waitForFunction(()=>document.getElementById('status').textContent.includes('Кампания остановлена'));
-   ck(journal.length===2&&(await page.locator('#script-matrix-list').textContent()).includes('Неактивна'),'explicit archive');
+   ck(journal.length===2&&(await page.locator('#script-matrix-list').textContent()).includes(mode==='PILOT'?'Готова к работе':'Неактивна'),'explicit archive');
    await page.locator('#script-matrix-create-box summary').click();await page.locator('#script-matrix-name').fill('Новая кампания');await page.locator('#script-matrix-goal').fill('Отзывы');await page.locator('#script-matrix-create').click();await page.waitForFunction(()=>document.getElementById('status').textContent.includes('Черновик создан'));
    ck(data.length===3&&data[2][0]==='Новая кампания'&&data[2][2]===''&&journal.length===2&&(await page.locator('#script-matrix-list').textContent()).includes('Новая кампания'),'create draft in same sheet without publish');
    if(mode==='PILOT'){
@@ -512,6 +520,35 @@ async function main(){
     ck(await page.locator('#help-text').inputValue()==='Рабочий текст Имя'&&(await page.locator('#message-title').textContent())==='Черновик сообщения','PILOT published Sheets text in real card without implied consent');
     ck(await page.locator('#help-box').isVisible(),'PILOT existing editor available');
     ck(!Object.values(state.contacts).some(c=>c.workGrant),'publication did not grant outreach');
+    // Simulate another authorized administrator changing the campaign while
+    // this employee's same card is open. No external service is contacted.
+    ck((await page.locator('#script-version').textContent()).includes(data[1][0]),'card displays actual published campaign name');
+    await page.locator('#help-text').fill('Мой несохранённый текст');
+    data[2][2]='Фестиваль {name}';
+    const bid=data[2][11],external=(action,fields,id)=>{
+      const q=api.parse(JSON.stringify({protocol,initData:'synthetic',requestId:id.repeat(32),action,...fields}));
+      const result=api.scriptMatrixWeb({state,history:{getLastRow:()=>journal.length+1,appendRow:r=>journal.push(JSON.parse(JSON.stringify(r)))}},cfg,props,'101',q,now,hash,()=>book,()=>{},reload);state=reload().state;return result;
+    };
+    const f={campaignId:bid,operation:'publish'},bp=external('script_matrix_preview',f,'d').scriptPreview;
+    ck(bp.requiresReview===true&&external('script_matrix_apply',{...f,approval:bp.digest},'e').publication.confirmed,'other admin explicitly publishes new campaign');
+    await page.locator('#copy-script').click();await page.locator('#help-review').waitFor({state:'visible'});
+    ck(await page.locator('#help-previous').inputValue()==='Мой несохранённый текст'&&await page.locator('#help-text').inputValue()==='Фестиваль Имя'&&await page.locator('#copy-script').isDisabled(),'fresh read preserves previous manual text and blocks stale copy');
+    ck(await page.locator('#pick-wa').isDisabled()&&await page.locator('#help-keep-old').isVisible(),'manual review blocks handoff and offers explicit choice');
+    await page.locator('#help-use-new').click();
+    ck(await page.locator('#help-review').isHidden()&&await page.locator('#help-text').inputValue()==='Фестиваль Имя','explicit new text selection resumes work');
+    await page.locator('#nav-home').click();await page.locator('#home-campaign-change').click();
+    const ready=page.locator('#script-matrix-list').getByRole('button',{name:'Сделать активной'});await ready.waitFor();
+    const journalBefore=journal.length,callsBefore=calls.length;
+    await ready.click();await page.waitForFunction(name=>document.getElementById('script-matrix-state').textContent.includes('Активная: '+name),data[1][0]);
+    ck(journal.length===journalBefore+1&&calls.slice(callsBefore).join(',')==='script_matrix_preview,script_matrix_apply','ready campaign switches on one selection with exact preview and commit');
+    await page.locator('#script-matrix-list').getByRole('button',{name:'Сделать активной'}).waitFor();
+    data[2][2]='Непроверенный текст {name}';const beforeDrift=journal.length;
+    await page.locator('#script-matrix-list').getByRole('button',{name:'Сделать активной'}).click();
+    await page.locator('#script-matrix-preview').getByRole('button',{name:'Подтвердить публикацию'}).waitFor();
+    ck(journal.length===beforeDrift&&(await page.locator('#script-matrix-preview').textContent()).includes('Непроверенный текст'),'sheet drift requires explicit approval, no automatic switch');
+    await page.locator('#script-matrix-preview').getByRole('button',{name:'Отмена / обновить'}).click();
+    await page.locator('#script-matrix-list').getByRole('button',{name:'Проверить и опубликовать'}).waitFor();
+    ck(journal.length===beforeDrift&&!Object.values(state.contacts).some(c=>c.workGrant),'cancel and repeated switches preserve permissions');
    }
    ck(!errors.length,'matrix UI errors '+errors.join(';'));await ctx.close();
   }
