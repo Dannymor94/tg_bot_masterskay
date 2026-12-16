@@ -2,7 +2,7 @@
 (function(root,factory){const api=factory();if(typeof module==='object'&&module.exports)module.exports=api;else api.mount(root);})(typeof window==='object'?window:this,function(){
 'use strict';
 const API='https://script.google.com/macros/s/AKfycbxsNrbLKPw8nfgli-ZpqDexGPO7sc3eEZqkqf-ieq5wdS_A51jFZNndH7cvgCt0iekY0A/exec';
-const protocol='crm-demo-v1',release='1.2.0-r7',uiRelease='r7.5.9',uiRevision='r7.5.9';
+const protocol='crm-demo-v1',release='1.2.0-r7',uiRelease='r7.5.10',uiRevision='r7.5.10';
 const channels={wa:'WhatsApp',tg:'Telegram',max:'MAX',call:'Звонок',other:'Другой'};
 const scriptFactLabels=Object.freeze({purchase:'Приобретение',attendance:'Посещение',return:'Возвращение',manual_success:'Цель достигнута',refused:'Отказ от предложения'});
 const sizes=['compact','normal','large','xlarge'];
@@ -697,7 +697,7 @@ function mount(win){
   const button=(host,label,fn,disabled=locked)=>{const b=doc.createElement('button');b.type='button';b.className='small secondary';b.textContent=label;b.disabled=disabled;b.addEventListener('click',fn);host.append(b);return b;};
   if(m?.valid)for(const x of m.rows){
    const row=doc.createElement('div');row.className='panel';list.append(row);
-   line(row,x.name,'strong');line(row,x.goal);
+   const actual=x.status==='active'&&m.activeCampaign?.id===x.id?m.activeCampaign:null;line(row,actual?.name||x.name,'strong');line(row,actual?.goal||x.goal);if(actual&&x.changed&&actual.name!==x.name)line(row,'Новое название: '+x.name);
    line(row,s.snapshot.mode==='PILOT'?(x.status==='active'?'Активна':x.readyToActivate?'Готова к работе':x.status==='inactive'&&!x.changed?'Неактивна':'Требует проверки')+(x.changed?' · новые тексты':'')+(!x.inSheet?' · строки нет в таблице':!x.baseline?' · исходная версия устарела':''):({active:'Активна',inactive:'Неактивна',draft:'Черновик'}[x.status])+(x.revision?' · версия '+x.revision:'')+(x.changed?' · изменения в таблице':'')+(!x.inSheet?' · строки нет в таблице':!x.baseline?' · исходная версия устарела':''));
    if(x.canPublish)button(row,s.snapshot.mode==='PILOT'&&x.readyToActivate?'Сделать активной':x.status==='active'&&s.snapshot.mode==='PILOT'?'Проверить новые тексты':'Проверить и опубликовать',()=>chooseCampaign(x,m.seq));
    else if(x.publishIssue&&x.status!=='active')line(row,x.publishIssue);
