@@ -14,7 +14,7 @@ function cardMessageModel(card){
  const manual=card?.campaignPreview?.editorAllowed===true&&(card.canSend===true||card.campaignPreview.pilotTextOnly===true)&&card.canContact===true;
  const approved=!!(card?.script||card?.help?.groups?.length||manual),draft=!approved&&!!(card?.draftScript||card?.draftHelp?.groups?.length);
  const model={text:approved?card.script||'':draft?card.draftScript||'':'',help:approved?card.help:draft?card.draftHelp:null,draftOnly:draft};
- return manual?{...model,manual:true,campaign:card.campaignPreview}:model;
+ return manual?{...model,manual:true,campaign:card.campaignPreview}:card?.campaignPreview?{...model,campaign:card.campaignPreview}:model;
 }
 // DEMO-only draft evidence: explicit card channel selection simulates handoff.
  // No text is retained in the token or transmitted to analytics.
@@ -356,7 +356,7 @@ function createController(send,id,notify,scriptEvidence=()=>null){
     if(operation.action==='script_matrix_preview'&&(!r.scriptPreview||r.scriptPreview.id!==operation.campaignId||r.scriptPreview.action!==operation.operation||!/^[a-f0-9]{64}$/.test(r.scriptPreview.digest)||!Number.isSafeInteger(r.scriptPreview.revision)))throw Error('matrix preview');
     if(operation.action==='script_matrix_create'&&(!r.createdDraft||typeof r.createdDraft.id!=='string'||!r.scriptMatrix.rows.some(x=>x.id===r.createdDraft.id)))throw Error('matrix draft receipt');
     if(operation.action==='script_matrix_apply'&&(!r.publication?.confirmed||r.publication.id!==operation.campaignId||r.publication.action!==operation.operation))throw Error('matrix publication');
-    scriptMatrix=r.scriptMatrix;scriptPreview=operation.action==='script_matrix_preview'?r.scriptPreview:null;pending=null;view='admin';return r;
+    scriptMatrix=r.scriptMatrix;if(snapshot&&Object.prototype.hasOwnProperty.call(scriptMatrix,'activeCampaign'))snapshot={...snapshot,activeCampaign:scriptMatrix.activeCampaign};scriptPreview=operation.action==='script_matrix_preview'?r.scriptPreview:null;pending=null;view='admin';return r;
    }
    if(operation.action.startsWith('staff_')){
     const m=r.staffManagement;if(!m||m.schema!==1||!Array.isArray(m.staff)||!Array.isArray(m.pending)||!Array.isArray(m.orphaned)||typeof m.expected!=='string'||!/^[a-f0-9]{64}$/.test(m.expected))throw Error('staff projection');
@@ -532,6 +532,8 @@ function mount(win){
  function render(s){
   const switched=lastView!==s.view;if(switched){if(lastView==='card'&&['admin','preferences'].includes(s.view)&&status.className==='good'){status.textContent='';status.className='';toast.hidden=true;if(toastTimer)clearTimeout(toastTimer);}if(lastView==='clients')cancelCatalogTimer();if(lastView==='home'||lastView==='clients')scrollPositions[lastView]=win.scrollY||0;lastView=s.view;}
   const snap=s.snapshot,card=snap?.card,disabled=s.busy||!!s.pending||s.stale;
+  const activeCampaign=snap?.activeCampaign,showCampaign=snap?.mode==='PILOT'&&(Object.prototype.hasOwnProperty.call(snap,'activeCampaign')||snap.capabilities?.scriptMatrixAdmin===1);
+  get('home-campaign').hidden=!showCampaign;get('home-campaign-name').textContent=activeCampaign?.name||'Кампания не выбрана';get('home-campaign-goal').textContent=activeCampaign?.goal||'Используются прежние тексты CRM.';get('home-campaign-change').hidden=snap?.capabilities?.scriptMatrixAdmin!==1;get('home-campaign-change').disabled=disabled||s.dirty||!!snap?.staffPaused;
   const changedClient=s.view==='card'&&lastCardId!==card?.id;if(s.view==='card')lastCardId=card?.id||null;
   if(scriptUseToken&&!scriptUseCurrent(s,scriptUseToken))scriptUseToken=null;
    if(lastLookup&&(s.view!=='card'||card?.id!==lastLookup.id||card?.rev!==lastLookup.rev||snap?.day!==lastLookup.day||s.stale||snap?.workMaintenance||snap?.staffPaused))lastLookup=null;
@@ -582,7 +584,7 @@ function mount(win){
   get('prep-actions').hidden=!prep;get('prep-basis').textContent='Проверить основание '+channels[preferredMessenger(snap)];get('prep-basis').hidden=!prep||!card?.canGrantPermission&&!card?.canVerifyEvidence;get('prep-basis').disabled=disabled||s.dirty;get('prep-skip').hidden=!card?.canRecord||card?.status==='waiting';get('prep-skip').disabled=disabled||s.dirty;get('prep-info').hidden=lookupAvailable(snap,preferredMessenger(snap));get('prep-info').textContent=prep?'Пока недоступно для исходящего обращения.':'';
   get('schedule-open').hidden=!card?.canSchedule||snap?.capabilities?.scheduling!==1;get('schedule-open').disabled=disabled||s.dirty;get('schedule-open').textContent=card?.nextDueDay?'Изменить срок / цель':card?.communicationUnverified?'Назначить задачу':'Назначить следующее общение';
   if(card){
-   get('card-next').textContent=card.nextDueDay?[card.nextGoal||'Следующее общение',card.nextDueDay.split('-').reverse().join('.')].join(' · '):'';get('card-note').textContent=card.lastNote||'';get('card-visit').textContent=visitLabel(card);get('card-context').hidden=!card.nextDueDay&&!card.lastNote&&!visitLabel(card);get('script-version').textContent=card.campaignPreview?card.campaignPreview.name+' · версия '+card.campaignPreview.revision:card.scriptVersion?'Версия '+card.scriptVersion:'';
+   get('card-next').textContent=card.nextDueDay?[card.nextGoal||'Следующее общение',card.nextDueDay.split('-').reverse().join('.')].join(' · '):'';get('card-note').textContent=card.lastNote||'';get('card-visit').textContent=visitLabel(card);get('card-context').hidden=!card.nextDueDay&&!card.lastNote&&!visitLabel(card);get('script-version').textContent=card.campaignPreview?(card.campaignPreview.legacyFallback?'Резервный текст · ':'')+card.campaignPreview.name:card.evidenceSummary?'По основанию общения':card.scriptVersion?'Прежний текст CRM':'';
    get('name').textContent=card.name;get('phone').textContent=card.phone||'';get('stage').textContent=card.stage;get('script').textContent=card.script;get('outcome-name').textContent=card.name;
    get('resume').hidden=!card.canResume||card.canSend;get('resume').disabled=disabled||s.dirty;get('card-actions').hidden=!card.canRecord;get('outcome').disabled=disabled||!!s.schedule||!!s.workNote||!!s.policyDraft||!!s.contactDraft;get('skip').hidden=card.status==='waiting'||(prep&&card.canRecord);get('skip').disabled=disabled||s.dirty;get('outcome').textContent=outcomeDirty(s.draft)?'Продолжить отметку':'Другой результат';
    get('next').hidden=card.status==='claimed';get('next').disabled=disabled||s.dirty||!!snap?.workMaintenance||!!snap?.staffPaused||internalLimit(snap);
@@ -676,15 +678,17 @@ function mount(win){
   get('script-matrix-create-box').hidden=!m?.valid||!m?.canApply||m.canCreate===false;
   for(const k of ['name','goal','create'])get('script-matrix-'+k).disabled=locked||!m?.valid||!m?.canApply||m.canCreate===false;
   get('script-matrix-open').hidden=!m||locked;if(m)get('script-matrix-open').href=m.url;else get('script-matrix-open').removeAttribute?.('href');
-  get('script-matrix-state').textContent=!m?'Загрузите кампании из рабочей таблицы.':!m.valid?m.issue:m.rows.length+' кампаний · '+(m.active?'активная версия '+m.active.revision:'нет активной кампании')+(m.canApply?'':' · публикация пока отключена');
+  const published=m?.activeCampaign||s.snapshot?.activeCampaign;
+  get('script-matrix-state').textContent=!m?(s.busy?'Загружаем кампании…':'Нажмите «Обновить список», чтобы загрузить кампании.'):!m.valid?m.issue:(published?'Активная: '+published.name:m.active?'Активная версия '+m.active.revision:'Кампания не выбрана')+(m.canApply?'':' · '+(m.blockReason||'Изменения кампаний сейчас отключены.'))+(locked?(s.stale?' · Обновите CRM.':s.dirty?' · Сначала сохраните или отмените изменения.':s.pending?' · Дождитесь подтверждения операции.':''):'');
   const list=get('script-matrix-list');list.replaceChildren();
   const line=(host,text,tag='p')=>{const el=doc.createElement(tag);el.textContent=text;host.append(el);return el;};
   const button=(host,label,fn,disabled=locked)=>{const b=doc.createElement('button');b.type='button';b.className='small secondary';b.textContent=label;b.disabled=disabled;b.addEventListener('click',fn);host.append(b);return b;};
   if(m?.valid)for(const x of m.rows){
    const row=doc.createElement('div');row.className='panel';list.append(row);
    line(row,x.name,'strong');line(row,x.goal);
-   line(row,({active:'Активна',inactive:'Неактивна',draft:'Черновик'}[x.status])+(x.revision?' · версия '+x.revision:'')+(x.changed?' · изменения в таблице':'')+(!x.inSheet?' · строки нет в таблице':!x.baseline?' · исходная версия устарела':''));
-   if(x.canPublish)button(row,'Проверить и опубликовать',()=>handle(c.act('script_matrix_preview',{id:x.id,operation:'publish'})));
+   line(row,s.snapshot.mode==='PILOT'?(x.status==='active'?'Активна':x.readyToActivate?'Готова к работе':x.status==='inactive'&&!x.changed?'Неактивна':'Требует проверки')+(x.changed?' · новые тексты':'')+(!x.inSheet?' · строки нет в таблице':!x.baseline?' · исходная версия устарела':''):({active:'Активна',inactive:'Неактивна',draft:'Черновик'}[x.status])+(x.revision?' · версия '+x.revision:'')+(x.changed?' · изменения в таблице':'')+(!x.inSheet?' · строки нет в таблице':!x.baseline?' · исходная версия устарела':''));
+   if(x.canPublish)button(row,s.snapshot.mode==='PILOT'&&x.readyToActivate?'Сделать активной':x.status==='active'&&s.snapshot.mode==='PILOT'?'Проверить новые тексты':'Проверить и опубликовать',()=>chooseCampaign(x,m.seq));
+   else if(x.publishIssue&&x.status!=='active')line(row,x.publishIssue);
    if(x.canArchive)button(row,'Остановить кампанию',()=>handle(c.act('script_matrix_preview',{id:x.id,operation:'archive'})));
   }
   const host=get('script-matrix-preview');host.replaceChildren();
@@ -703,14 +707,14 @@ function mount(win){
  function renderAdmin(s){renderEvidenceAdmin(s);renderScriptMatrix(s);
   const a=s.snapshot?.capabilities?.adminSettings===1?s.snapshot.admin:null,d=s.adminDraft,blocked=s.busy||!!s.pending||s.stale||!!s.snapshot?.workMaintenance;
   get('admin-body').hidden=!a;
-  get('admin-state').textContent=a?'Кампания: '+a.campaign+' · версия '+a.version+(a.paused?' · новые задания на паузе':''):'';
+  get('admin-state').textContent=a?(s.snapshot?.activeCampaign?'Активная кампания: '+s.snapshot.activeCampaign.name:s.snapshot?.capabilities?.scriptMatrixAdmin===1?'Кампания не выбрана · прежние тексты CRM':'Кампания: '+a.campaign+' · версия '+a.version)+(a.paused?' · новые задания на паузе':''):'';
   get('admin-goal').textContent=a?a.goal+' · '+a.quota+' касаний в день · повтор через '+a.followDays+' дн.':'';
   const field=get('admin-field'),value=get('admin-value');
   if(!a){value.value='';get('admin-messenger-value').hidden=true;get('admin-import-box').hidden=true;get('admin-staff').textContent='';get('admin-save').disabled=true;return;}
   if(d){get('campaign-settings').open=true;field.value=d.field;value.value=d.value;}
   else{if(!Object.prototype.hasOwnProperty.call(adminFields,field.value))field.value='goal';value.value=adminValue(a,field.value);}
   const messenger=field.value==='defaultMessenger';get('admin-messenger-value').hidden=!messenger;get('admin-messenger-value').value=messenger?value.value:'wa';get('admin-messenger-value').disabled=blocked;value.hidden=messenger;
-  const library=helpField(field.value);get('admin-import-box').hidden=!library;get('admin-import-jump').disabled=blocked||s.dirty;get('admin-import-jump').hidden=false;get('admin-import').disabled=blocked||!library;value.maxLength=library?1250:256;value.rows=library?8:3;
+  const library=helpField(field.value);get('admin-import-box').hidden=!library;get('admin-import-jump').disabled=blocked||s.dirty;get('admin-import-jump').hidden=s.snapshot?.capabilities?.scriptMatrixAdmin===1;get('admin-import').disabled=blocked||!library;value.maxLength=library?1250:256;value.rows=library?8:3;
   field.disabled=blocked||!!d;value.disabled=blocked;get('admin-save').disabled=blocked||!adminCommand(a,d);get('admin-cancel').disabled=blocked||!d;
   get('admin-hint').textContent=messenger?'Общий канал команды. Индивидуальное предпочтение клиента имеет приоритет; разрешение проверяется отдельно.':library?(helpParse(value.value)===null?'До трёх разных текстов, каждый до 400 символов. Разделитель — отдельная строка ---.':'Подсказки доступны всей команде, в том числе по уже назначенным клиентам. Пустое поле удаляет варианты этой цели.'):field.value==='campaign_start'?'Новая кампания получит отдельный ID; уже назначенные клиенты сохранят старую версию.':field.value==='campaign_rename'?'История кампании сохранится.':'Изменения применяются к новым назначениям; текущий дневной план не пересчитывается.';
   const host=get('admin-staff');host.replaceChildren();
@@ -1044,8 +1048,25 @@ function mount(win){
  }
  get('report-scope').value='mine';get('report-period').value='month';for(const k of ['report-campaign','report-channel','report-employee'])get(k).value='';
  c=createController(send,id,render,()=>scriptUseToken);
- get('admin-field').value='goal';get('admin-field').addEventListener('change',()=>renderAdmin(c.read()));get('admin-value').addEventListener('input',()=>c.editAdmin(get('admin-field').value,get('admin-value').value));get('admin-messenger-value').addEventListener('change',()=>c.editAdmin('defaultMessenger',get('admin-messenger-value').value));get('admin-save').addEventListener('click',()=>handle(c.act('admin_config')));get('admin-cancel').addEventListener('click',()=>c.cancelAdmin());get('nav-admin').addEventListener('click',()=>c.navigate(c.read().snapshot?.capabilities?.adminSettings===1?'admin':'preferences'));
- get('script-matrix-load').addEventListener('click',()=>handle(c.act('script_matrix_view')));
+ get('admin-field').value='goal';get('admin-field').addEventListener('change',()=>renderAdmin(c.read()));get('admin-value').addEventListener('input',()=>c.editAdmin(get('admin-field').value,get('admin-value').value));get('admin-messenger-value').addEventListener('change',()=>c.editAdmin('defaultMessenger',get('admin-messenger-value').value));get('admin-save').addEventListener('click',()=>handle(c.act('admin_config')));get('admin-cancel').addEventListener('click',()=>c.cancelAdmin());get('nav-admin').addEventListener('click',()=>openCampaignManager(false));
+  get('home-campaign-change').addEventListener('click',()=>openCampaignManager(true));
+ function openCampaignManager(quick){
+   const before=c.read();c.navigate(before.snapshot?.capabilities?.adminSettings===1?'admin':'preferences');const s=c.read();
+   if(s.view==='admin'&&s.snapshot?.mode==='PILOT'&&s.snapshot.capabilities?.scriptMatrixAdmin===1&&!s.dirty&&!s.pending&&!s.busy&&!s.stale){
+    get('script-matrix-box').open=true;if(!s.scriptMatrix)handle(c.act('script_matrix_view'));
+    if(quick)get('script-matrix-box').scrollIntoView?.({block:'start'});
+   }
+  }
+  async function chooseCampaign(row,seq){
+   const before=c.read();const pending=c.act('script_matrix_preview',{id:row.id,operation:'publish'});if(!pending)return;
+   await handle(pending);const r=await pending,s=c.read(),p=r?.scriptPreview;
+   // Reuse the server's exact preview/digest only for an explicitly selected,
+   // previously reviewed, unchanged campaign. Drift always requires confirmation.
+   if(before.snapshot?.mode==='PILOT'&&row.readyToActivate===true&&r?.ok&&p?.requiresReview===false&&p.changed&&p.id===row.id&&p.revision===row.revision+1&&r.scriptMatrix?.seq===seq&&s.scriptPreview?.digest===p.digest){
+    await handle(c.act('script_matrix_apply',p.digest));
+   }
+  }
+  get('script-matrix-load').addEventListener('click',()=>handle(c.act('script_matrix_view')));
  get('script-matrix-create').addEventListener('click',()=>{const name=get('script-matrix-name').value.trim(),goal=get('script-matrix-goal').value.trim();if(!name||!goal){notice('Укажите название и цель кампании.','bad',true);return;}handle(c.act('script_matrix_create',{name,goal}));});
  get('script-matrix-open').addEventListener('click',e=>{const s=c.read();if(s.view!=='admin'||s.dirty||s.busy||s.pending||s.stale||!validScriptMatrix(s.scriptMatrix)){e.preventDefault();return;}if(typeof tg?.openLink==='function'){e.preventDefault();tg.openLink(s.scriptMatrix.url);}});
  get('admin-import-jump').addEventListener('click',()=>{const s=c.read();if(s.view!=='admin'||s.dirty||s.busy||s.pending||s.stale||s.snapshot?.workMaintenance)return;if(!helpField(get('admin-field').value))get('admin-field').value='help_first';get('campaign-settings').open=true;renderAdmin(s);get('admin-import').focus();});
