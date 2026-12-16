@@ -46,7 +46,7 @@ async function main(){
       const q=api.parse(JSON.stringify(input));
       const result=q?api.web({state},actor,q,now,staff,admins,'b'.repeat(64),true,true):{ok:false,code:'REQUEST'};
       delete result.row;
-      return route.fulfill({status:200,contentType:'application/json',headers:{'Access-Control-Allow-Origin':'*'},body:JSON.stringify({protocol,release:'1.2.0-r7',build:'1.2.0-r7.5.9',requestId:input.requestId,...result})});
+      return route.fulfill({status:200,contentType:'application/json',headers:{'Access-Control-Allow-Origin':'*'},body:JSON.stringify({protocol,release:'1.2.0-r7',build:'1.2.0-r7.5.10',requestId:input.requestId,...result})});
     }
     return route.abort();
    });
@@ -142,7 +142,7 @@ async function main(){
       if(r.row){const payload=JSON.parse(r.row[6]);working.seen.add(r.row[0]);working.webReceipts[r.row[0]]=payload.receipt;state=working;journal.push(r.row);}
       delete r.row;
       if(drop&&['outcome','sent'].includes(input.action)){drop=false;return route.abort();}
-      return route.fulfill({status:200,contentType:'application/json',headers:{'Access-Control-Allow-Origin':'*'},body:JSON.stringify({protocol,release:'1.2.0-r7',build:'1.2.0-r7.5.9',session:token,sessionExpires:1796846400,requestId:input.requestId,...r})});
+      return route.fulfill({status:200,contentType:'application/json',headers:{'Access-Control-Allow-Origin':'*'},body:JSON.stringify({protocol,release:'1.2.0-r7',build:'1.2.0-r7.5.10',session:token,sessionExpires:1796846400,requestId:input.requestId,...r})});
     }
     return route.abort();
    });
@@ -277,7 +277,7 @@ async function main(){
       const result=['evidence_search','evidence_view','evidence_verify','evidence_revoke'].includes(action)?api75.evidence(loaded,cfg,props,actor,q,at,false,digest):['staff_view','staff_availability','staff_transfer'].includes(action)?api75.staff(loaded,cfg,props,actor,q,false):api75.web(loaded,actor,q,at,cfg.staff,cfg.admins,digest,true,true,true,lookup);
       if(result.row)journal.push(result.row);for(const row of journal)if(!state.seen.has(row[0])){state.seen.add(row[0]);state.webReceipts[row[0]]=JSON.parse(row[6]).receipt;}
       delete result.row;
-      return route.fulfill({status:200,contentType:'application/json',headers:{'Access-Control-Allow-Origin':'*'},body:JSON.stringify({protocol,release:'1.2.0-r7',build:'1.2.0-r7.5.9',requestId:input.requestId,...result})});
+      return route.fulfill({status:200,contentType:'application/json',headers:{'Access-Control-Allow-Origin':'*'},body:JSON.stringify({protocol,release:'1.2.0-r7',build:'1.2.0-r7.5.10',requestId:input.requestId,...result})});
      }
      return route.abort();
     });
@@ -436,7 +436,7 @@ async function main(){
     if(url.startsWith('https://script.google.com/macros/s/')&&route.request().method()==='POST'){
      const input=route.request().postDataJSON();calls.push(input.action);assert.ok(['home','next','plan','resume','open','script_fact','script_fact_undo','sent'].includes(input.action),'unexpected campaign mutation');
      const q=api.parse(JSON.stringify(input)),result=api.web({state},'101',q,now,staff,admins,'b'.repeat(64),true,true);delete result.row;
-     return route.fulfill({status:200,contentType:'application/json',headers:{'Access-Control-Allow-Origin':'*'},body:JSON.stringify({protocol,release:'1.2.0-r7',build:'1.2.0-r7.5.9',requestId:input.requestId,...result})});
+     return route.fulfill({status:200,contentType:'application/json',headers:{'Access-Control-Allow-Origin':'*'},body:JSON.stringify({protocol,release:'1.2.0-r7',build:'1.2.0-r7.5.10',requestId:input.requestId,...result})});
     }
     return route.abort();
    });
@@ -486,22 +486,30 @@ async function main(){
      let result;
      if(input.action.startsWith('script_matrix_')){result=api.scriptMatrixWeb({state,history:{getLastRow:()=>journal.length+1,appendRow:r=>journal.push(JSON.parse(JSON.stringify(r)))}},cfg,props,'101',q,now,hash,()=>book,()=>{},reload);state=reload().state;}
      else {assert.ok(['home','next','plan','open'].includes(input.action));result=api.web({state},'101',q,now,staff,admins,hash(q.command),true,true,true,true,mode==='PILOT');if(result.row){journal.push(result.row);state=reload().state;delete result.row;}result.snapshot.capabilities.scriptMatrixAdmin=1;}
-     return route.fulfill({status:200,contentType:'application/json',headers:{'Access-Control-Allow-Origin':'*'},body:JSON.stringify({protocol,release:'1.2.0-r7',build:'1.2.0-r7.5.9',requestId:input.requestId,...result})});
+     return route.fulfill({status:200,contentType:'application/json',headers:{'Access-Control-Allow-Origin':'*'},body:JSON.stringify({protocol,release:'1.2.0-r7',build:'1.2.0-r7.5.10',requestId:input.requestId,...result})});
     }
     return route.abort();
    });
-   await page.goto(origin+'/index.html');await page.waitForFunction(()=>!document.getElementById('nav-admin').disabled);await page.locator('#nav-admin').click();
-   ck(await page.locator('#script-matrix-box').isVisible()&&await page.locator('#admin-import-jump').isVisible(),'new matrix and legacy editor preserved');
-   await page.locator('#script-matrix-box > summary').click();await page.locator('#script-matrix-load').click();await page.locator('#script-matrix-list').getByRole('button',{name:'Проверить и опубликовать'}).waitFor();
+   await page.goto(origin+'/index.html');await page.waitForFunction(()=>!document.getElementById('nav-admin').disabled);
+   if(mode==='PILOT'){
+    ck(await page.locator('#home-campaign-change').isVisible()&&(await page.locator('#home-campaign-name').textContent()).includes('Кампания не выбрана'),'home shows honest campaign state and shortcut');
+    await page.locator('#home-campaign-change').click();
+    await page.locator('#script-matrix-list').getByRole('button',{name:'Проверить и опубликовать'}).waitFor();
+    ck(await page.locator('#script-matrix-box').isVisible()&&!await page.locator('#admin-import-jump').isVisible()&&calls.at(-1)==='script_matrix_view','one click opens and loads primary campaign manager');
+   }else{
+    await page.locator('#nav-admin').click();
+    ck(await page.locator('#script-matrix-box').isVisible()&&await page.locator('#admin-import-jump').isVisible(),'DEMO legacy editor preserved');
+    await page.locator('#script-matrix-box > summary').click();await page.locator('#script-matrix-load').click();await page.locator('#script-matrix-list').getByRole('button',{name:'Проверить и опубликовать'}).waitFor();
+   }
    ck((await page.locator('#script-matrix-open').getAttribute('href')).endsWith('#gid=123')&&journal.length===0,'direct sheet and read-only list');
    await page.locator('#script-matrix-list').getByRole('button',{name:'Проверить и опубликовать'}).click();await page.locator('#script-matrix-preview').getByRole('button',{name:'Подтвердить публикацию'}).waitFor();
    ck((await page.locator('#script-matrix-preview').textContent()).includes('first {name}')&&journal.length===0,'full text preview no write');
    data[1][2]='updated {name}';await page.locator('#script-matrix-preview').getByRole('button',{name:'Подтвердить публикацию'}).click();await page.waitForFunction(()=>document.getElementById('status').className==='bad');
    ck(journal.length===0&&await page.locator('#script-matrix-preview').getByRole('button',{name:'Подтвердить публикацию'}).count()===0,'conflict clears old approval');
    await page.locator('#script-matrix-list').getByRole('button',{name:'Проверить и опубликовать'}).click();await page.locator('#script-matrix-preview').getByRole('button',{name:'Подтвердить публикацию'}).click();await page.waitForFunction(()=>document.getElementById('status').textContent.includes('Кампания опубликована'));
-   ck(journal.length===1&&(await page.locator('#script-matrix-list').textContent()).includes('Активна · версия 1'),'explicit publish and status');
+   ck(journal.length===1&&(await page.locator('#script-matrix-list').textContent()).includes(mode==='PILOT'?'Активна':'Активна · версия 1'),'explicit publish and status');
    await page.locator('#script-matrix-list').getByRole('button',{name:'Остановить кампанию'}).click();await page.locator('#script-matrix-preview').getByRole('button',{name:'Подтвердить остановку'}).click();await page.waitForFunction(()=>document.getElementById('status').textContent.includes('Кампания остановлена'));
-   ck(journal.length===2&&(await page.locator('#script-matrix-list').textContent()).includes('Неактивна'),'explicit archive');
+   ck(journal.length===2&&(await page.locator('#script-matrix-list').textContent()).includes(mode==='PILOT'?'Готова к работе':'Неактивна'),'explicit archive');
    await page.locator('#script-matrix-create-box summary').click();await page.locator('#script-matrix-name').fill('Новая кампания');await page.locator('#script-matrix-goal').fill('Отзывы');await page.locator('#script-matrix-create').click();await page.waitForFunction(()=>document.getElementById('status').textContent.includes('Черновик создан'));
    ck(data.length===3&&data[2][0]==='Новая кампания'&&data[2][2]===''&&journal.length===2&&(await page.locator('#script-matrix-list').textContent()).includes('Новая кампания'),'create draft in same sheet without publish');
    if(mode==='PILOT'){
@@ -512,6 +520,35 @@ async function main(){
     ck(await page.locator('#help-text').inputValue()==='Рабочий текст Имя'&&(await page.locator('#message-title').textContent())==='Черновик сообщения','PILOT published Sheets text in real card without implied consent');
     ck(await page.locator('#help-box').isVisible(),'PILOT existing editor available');
     ck(!Object.values(state.contacts).some(c=>c.workGrant),'publication did not grant outreach');
+    // Simulate another authorized administrator changing the campaign while
+    // this employee's same card is open. No external service is contacted.
+    ck((await page.locator('#script-version').textContent()).includes(data[1][0]),'card displays actual published campaign name');
+    await page.locator('#help-text').fill('Мой несохранённый текст');
+    data[2][2]='Фестиваль {name}';
+    const bid=data[2][11],external=(action,fields,id)=>{
+      const q=api.parse(JSON.stringify({protocol,initData:'synthetic',requestId:id.repeat(32),action,...fields}));
+      const result=api.scriptMatrixWeb({state,history:{getLastRow:()=>journal.length+1,appendRow:r=>journal.push(JSON.parse(JSON.stringify(r)))}},cfg,props,'101',q,now,hash,()=>book,()=>{},reload);state=reload().state;return result;
+    };
+    const f={campaignId:bid,operation:'publish'},bp=external('script_matrix_preview',f,'d').scriptPreview;
+    ck(bp.requiresReview===true&&external('script_matrix_apply',{...f,approval:bp.digest},'e').publication.confirmed,'other admin explicitly publishes new campaign');
+    await page.locator('#copy-script').click();await page.locator('#help-review').waitFor({state:'visible'});
+    ck(await page.locator('#help-previous').inputValue()==='Мой несохранённый текст'&&await page.locator('#help-text').inputValue()==='Фестиваль Имя'&&await page.locator('#copy-script').isDisabled(),'fresh read preserves previous manual text and blocks stale copy');
+    ck(await page.locator('#pick-wa').isDisabled()&&await page.locator('#help-keep-old').isVisible(),'manual review blocks handoff and offers explicit choice');
+    await page.locator('#help-use-new').click();
+    ck(await page.locator('#help-review').isHidden()&&await page.locator('#help-text').inputValue()==='Фестиваль Имя','explicit new text selection resumes work');
+    await page.locator('#nav-home').click();await page.locator('#home-campaign-change').click();
+    const ready=page.locator('#script-matrix-list').getByRole('button',{name:'Сделать активной'});await ready.waitFor();
+    const journalBefore=journal.length,callsBefore=calls.length;
+    await ready.click();await page.waitForFunction(name=>document.getElementById('script-matrix-state').textContent.includes('Активная: '+name),data[1][0]);
+    ck(journal.length===journalBefore+1&&calls.slice(callsBefore).join(',')==='script_matrix_preview,script_matrix_apply','ready campaign switches on one selection with exact preview and commit');
+    await page.locator('#script-matrix-list').getByRole('button',{name:'Сделать активной'}).waitFor();
+    data[2][2]='Непроверенный текст {name}';const beforeDrift=journal.length;
+    await page.locator('#script-matrix-list').getByRole('button',{name:'Сделать активной'}).click();
+    await page.locator('#script-matrix-preview').getByRole('button',{name:'Подтвердить публикацию'}).waitFor();
+    ck(journal.length===beforeDrift&&(await page.locator('#script-matrix-preview').textContent()).includes('Непроверенный текст'),'sheet drift requires explicit approval, no automatic switch');
+    await page.locator('#script-matrix-preview').getByRole('button',{name:'Отмена / обновить'}).click();
+    await page.locator('#script-matrix-list').getByRole('button',{name:'Проверить и опубликовать'}).waitFor();
+    ck(journal.length===beforeDrift&&!Object.values(state.contacts).some(c=>c.workGrant),'cancel and repeated switches preserve permissions');
    }
    ck(!errors.length,'matrix UI errors '+errors.join(';'));await ctx.close();
   }

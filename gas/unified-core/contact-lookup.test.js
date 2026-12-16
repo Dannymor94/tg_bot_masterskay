@@ -19,7 +19,7 @@ function run(src){
  ck(call(state,true,{...request,command:{...request.command,rev:2}}).code==='STALE','server stale revision rejected');
  ck(call({...state,contacts:{[c.id]:{...c,rev:1,owner:'101'}}},true).code==='STALE','server ownership rejected');
  ck(call({...state,contacts:{[c.id]:{...c,rev:1,permissionEvidence:{evidence:null}}}},true).code==='STALE','server revocation rejected');
- ck(api.gate({mode:'PILOT'},{clientBuild:'r7.5.9',command:{action:'contact_lookup'}},{getProperty:()=> 'yes'})==='DISABLED','server maintenance blocks lookup');
+ ck(api.gate({mode:'PILOT'},{clientBuild:'r7.5.10',command:{action:'contact_lookup'}},{getProperty:()=> 'yes'})==='DISABLED','server maintenance blocks lookup');
  ck(api.gate({mode:'PILOT'},{clientBuild:'r7.5.5',command:{action:'contact_lookup'}},{getProperty:()=>null})==='VERSION','old UI rejected');
  const result={snapshot:{card:{lookupChannels:['wa'],script:'x'},capabilities:{}}};
  api.maintenance(result,true);ck(!result.snapshot.card.lookupChannels,'maintenance clears lookup channels');

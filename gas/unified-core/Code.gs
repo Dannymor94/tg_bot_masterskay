@@ -3414,7 +3414,7 @@ function sessionAuth_(req,now,cfg,sign){
 }
 
 // Shared-core API. Disabled by default. No doGet or public HTML RPC.
-const WEB_PROTOCOL_='crm-demo-v1',CRM_RELEASE_='1.2.0-r7',CRM_BUILD_='1.2.0-r7.5.9';
+const WEB_PROTOCOL_='crm-demo-v1',CRM_RELEASE_='1.2.0-r7',CRM_BUILD_='1.2.0-r7.5.10';
 function webParse_(raw){
  if(typeof raw!=='string'||raw.length>14000)return null;
  let v;try{v=JSON.parse(raw);}catch(_){return null;}
@@ -3886,7 +3886,7 @@ function webPlan_(loaded,a,request,now,staff,admins,digest,analyticsEnabled=fals
  if(['admin_config','archive_test'].includes(w.action)&&!admins.includes(a))return {ok:false,code:'FORBIDDEN'};
  if(w.action==='admin_config'&&!analyticsEnabled)return {ok:false,code:'DISABLED'};
  if(['report','report_export'].includes(w.action)){if(s.seen.has(key))return {ok:false,code:'CONFLICT'};if(w.action==='report_export'&&!admins.includes(a))return {ok:false,code:'FORBIDDEN'};const r=reportRead_(s,a,w,now,staff,admins,analyticsEnabled);return w.action==='report_export'&&r.ok?{ok:true,reportExport:reportCsv_(r.report)}:r;}
- const snap=(id,offset=0)=>{const x=webSnapshot_(s,a,now,id,offset,permissionEvidenceEnabled);if(pilotMatrixEnabled&&x.card&&s.mode==='PILOT')scriptPilotCardText_(s,s.contacts[x.card.id],x.card,now);if(s.dynamicConfig)x.dynamicConfig=dynConfigProjection_(s.dynamicConfig,admins.includes(a));x.capabilities.adminSettings=analyticsEnabled===true&&admins.includes(a)?1:0;if(x.capabilities.adminSettings)x.admin=adminProjection_(s,staff,admins);x.capabilities.catalogMore=1;x.capabilities.internalWork=1;x.capabilities.extraClients=creditEnabled===true&&creditPlan_(s,a,day_(now))?1:0;x.extra={available:s.cfg.paused?0:freeContacts_(s).length,aboveGoal:Math.max(0,x.progress.count-x.progress.quota)};x.capabilities.structuredOutcomes=analyticsEnabled===true?1:0;x.capabilities.scheduling=analyticsEnabled===true?1:0;x.capabilities.atomicOutcome=analyticsEnabled===true?1:0;x.capabilities.reports=analyticsEnabled===true?1:0;x.capabilities.teamReports=analyticsEnabled===true&&admins.includes(a)?1:0;x.capabilities.reportFilters=analyticsEnabled===true?1:0;x.capabilities.reportExport=analyticsEnabled===true&&admins.includes(a)?1:0;if(analyticsEnabled===true)x.reportOptions=reportOptions_(s,a,staff,admins);if(x.card){const c=s.contacts[x.card.id];x.card.canExclude=!c.testArchived;x.card.canNote=!c.testArchived;if(s.mode==='PILOT'&&c.owner===a&&!c.testArchived&&!['closed','optout','invalid'].includes(c.status)){if(c.eligible===false){x.card.canGrantPermission=!c.permissionEvidence&&['claimed','ready','waiting'].includes(c.status);x.card.canRevokePermission=!!c.workGrant;}else if(admins.includes(a)&&!s.followups[c.id]&&!touched_(s,a,day_(now)).has(c.id))x.card.canArchiveTest=true;}}if(s.mode==='PILOT'&&permissionEvidenceEnabled&&admins.includes(a))x.capabilities.permissionAdmin=1;if(x.card&&s.mode==='PILOT'){const c=s.contacts[x.card.id],e=c.permissionEvidence?.evidence,day=day_(now);x.card.workLane=permissionReady_(c,day,permissionEvidenceEnabled)?'communication':'preparation';if(c.permissionEvidence&&!permissionEvidenceEnabled){x.card.workLane='preparation';x.card.canContact=false;x.card.script='';delete x.card.help;delete x.card.allowedChannel;delete x.card.permissionPurpose;delete x.card.permissionDay;}if(permissionEvidenceEnabled&&c.eligible===false&&!c.testArchived){x.card.canVerifyEvidence=admins.includes(a)&&!['closed','optout','invalid'].includes(c.status);x.card.evidenceState=c.permissionEvidence?(e?(e.expiresDay<day?'expired':'verified'):'revoked'):'unknown';x.card.evidenceSummary=e?{basis:e.basis,channels:e.channels,purpose:e.purpose,expiresDay:e.expiresDay}:null;x.card.canUseEvidence=!!e&&e.channels.some(ch=>permissionEvidenceCurrent_(c,day,ch,e.purpose))&&['claimed','ready','waiting'].includes(c.status)&&!(s.cfg.paused&&c.phase==='first');}}if(x.card&&contactLookupEnabled)x.card.lookupChannels=crmContactLookupChannels_(s,s.contacts[x.card.id],a,day_(now));if(x.card)x.card.canSchedule=analyticsEnabled===true&&['claimed','ready','waiting','queued'].includes(x.card.status);if(analyticsEnabled===true&&x.card?.status==='waiting'&&x.card.phase!=='first')x.card.canRecord=true;if(absent){maintenanceProjection_({snapshot:x},true);x.workMaintenance=false;x.staffPaused=true;if(x.card){delete x.card.phone;delete x.card.contactProfile;x.card.canEditContact=false;delete x.card.allowedChannel;delete x.card.permissionPurpose;delete x.card.permissionDay;}x.capabilities.extraClients=0;x.capabilities.permissionAdmin=0;}return x;};
+ const snap=(id,offset=0)=>{const x=webSnapshot_(s,a,now,id,offset,permissionEvidenceEnabled);if(pilotMatrixEnabled&&s.mode==='PILOT'){x.activeCampaign=scriptActiveSummary_(s);if(x.card)scriptPilotCardText_(s,s.contacts[x.card.id],x.card,now);}if(s.dynamicConfig)x.dynamicConfig=dynConfigProjection_(s.dynamicConfig,admins.includes(a));x.capabilities.adminSettings=analyticsEnabled===true&&admins.includes(a)?1:0;if(x.capabilities.adminSettings)x.admin=adminProjection_(s,staff,admins);x.capabilities.catalogMore=1;x.capabilities.internalWork=1;x.capabilities.extraClients=creditEnabled===true&&creditPlan_(s,a,day_(now))?1:0;x.extra={available:s.cfg.paused?0:freeContacts_(s).length,aboveGoal:Math.max(0,x.progress.count-x.progress.quota)};x.capabilities.structuredOutcomes=analyticsEnabled===true?1:0;x.capabilities.scheduling=analyticsEnabled===true?1:0;x.capabilities.atomicOutcome=analyticsEnabled===true?1:0;x.capabilities.reports=analyticsEnabled===true?1:0;x.capabilities.teamReports=analyticsEnabled===true&&admins.includes(a)?1:0;x.capabilities.reportFilters=analyticsEnabled===true?1:0;x.capabilities.reportExport=analyticsEnabled===true&&admins.includes(a)?1:0;if(analyticsEnabled===true)x.reportOptions=reportOptions_(s,a,staff,admins);if(x.card){const c=s.contacts[x.card.id];x.card.canExclude=!c.testArchived;x.card.canNote=!c.testArchived;if(s.mode==='PILOT'&&c.owner===a&&!c.testArchived&&!['closed','optout','invalid'].includes(c.status)){if(c.eligible===false){x.card.canGrantPermission=!c.permissionEvidence&&['claimed','ready','waiting'].includes(c.status);x.card.canRevokePermission=!!c.workGrant;}else if(admins.includes(a)&&!s.followups[c.id]&&!touched_(s,a,day_(now)).has(c.id))x.card.canArchiveTest=true;}}if(s.mode==='PILOT'&&permissionEvidenceEnabled&&admins.includes(a))x.capabilities.permissionAdmin=1;if(x.card&&s.mode==='PILOT'){const c=s.contacts[x.card.id],e=c.permissionEvidence?.evidence,day=day_(now);x.card.workLane=permissionReady_(c,day,permissionEvidenceEnabled)?'communication':'preparation';if(c.permissionEvidence&&!permissionEvidenceEnabled){x.card.workLane='preparation';x.card.canContact=false;x.card.script='';delete x.card.help;delete x.card.allowedChannel;delete x.card.permissionPurpose;delete x.card.permissionDay;}if(permissionEvidenceEnabled&&c.eligible===false&&!c.testArchived){x.card.canVerifyEvidence=admins.includes(a)&&!['closed','optout','invalid'].includes(c.status);x.card.evidenceState=c.permissionEvidence?(e?(e.expiresDay<day?'expired':'verified'):'revoked'):'unknown';x.card.evidenceSummary=e?{basis:e.basis,channels:e.channels,purpose:e.purpose,expiresDay:e.expiresDay}:null;x.card.canUseEvidence=!!e&&e.channels.some(ch=>permissionEvidenceCurrent_(c,day,ch,e.purpose))&&['claimed','ready','waiting'].includes(c.status)&&!(s.cfg.paused&&c.phase==='first');}}if(x.card&&contactLookupEnabled)x.card.lookupChannels=crmContactLookupChannels_(s,s.contacts[x.card.id],a,day_(now));if(x.card)x.card.canSchedule=analyticsEnabled===true&&['claimed','ready','waiting','queued'].includes(x.card.status);if(analyticsEnabled===true&&x.card?.status==='waiting'&&x.card.phase!=='first')x.card.canRecord=true;if(absent){maintenanceProjection_({snapshot:x},true);x.workMaintenance=false;x.staffPaused=true;if(x.card){delete x.card.phone;delete x.card.contactProfile;x.card.canEditContact=false;delete x.card.allowedChannel;delete x.card.permissionPurpose;delete x.card.permissionDay;}x.capabilities.extraClients=0;x.capabilities.permissionAdmin=0;}return x;};
  if(s.seen.has(key)){
    const r=s.webReceipts[key];
    if(!r||r.digest!==digest)return {ok:false,code:'CONFLICT'};
@@ -3964,7 +3964,7 @@ function webPlan_(loaded,a,request,now,staff,admins,digest,analyticsEnabled=fals
 }
 function workTransportGate_(cfg,req,p){
  if(cfg.mode!=='PILOT')return null;
- if(req.clientBuild!=='r7.5.9')return 'VERSION';
+ if(req.clientBuild!=='r7.5.10')return 'VERSION';
  if(p.getProperty('CRM_WORK_MAINTENANCE')==='yes'&&!['home','catalog','open','history','report','report_export','evidence_search','evidence_view'].includes(req.command.action))return 'DISABLED';
  return null;
 }
@@ -4469,6 +4469,11 @@ function scriptJournalApply_(state,row,payload){
  scriptRegistryApply_(state,payload.ops[0]);
  if(alias){state.seen.add(alias);state.webReceipts[alias]=copy_(r);}
 }
+// Read-only identity of the published snapshot, never the editable sheet name.
+function scriptActiveSummary_(s){
+ const a=scriptRegistry_(s).active,v=a&&scriptRegistryVersion_(s,a.id,a.revision);
+ return v?{id:v.id,revision:v.revision,name:v.name,goal:v.goal}:null;
+}
 function scriptContent_(x){return {id:x.id,sourceVersion:x.sourceVersion,name:x.name,goal:x.goal,roles:x.roles,criterion:x.criterion,delay:x.delay,cap:x.cap};}
 function scriptRegistryPreview_(book,state,id,action,hash){
  require_(typeof id==='string'&&/^sc-[a-z0-9-]{1,60}$/.test(id)&&['publish','archive'].includes(action),'Select campaign and action');
@@ -4491,7 +4496,9 @@ function scriptRegistryPreview_(book,state,id,action,hash){
  // A direct Sheets edit after final read remains an unpublished draft, not an overwrite.
  const digest=hash({schema:1,bookId:book.getId(),sourceVersion:state.cfg.version,seq:reg.seq,active:reg.active,id,action,rows:matrix.rows,event});
  require_(typeof digest==='string'&&/^[a-f0-9]{64}$/.test(digest),'Invalid publication digest');
- return {changed:!!event,digest,base:reg.seq,active:copy_(reg.active),id,action,revision:event?.revision||latest,event};
+ const prior=latest?scriptRegistryVersion_(state,id,latest):null;
+ const requiresReview=action!=='publish'||!prior||!draft||JSON.stringify(scriptContent_(prior))!==JSON.stringify(scriptContent_(draft));
+ return {changed:!!event,digest,base:reg.seq,active:copy_(reg.active),id,action,revision:event?.revision||latest,event,requiresReview};
 }
 function scriptRegistryPrepare_(book,loaded,id,action,approvedDigest,now,hash,receipt=null){
  const preview=scriptRegistryPreview_(book,loaded.state,id,action,hash);
@@ -4811,7 +4818,7 @@ function scriptMatrixCanApply_(s,cfg,props,operation='publish'){
 function scriptMatrixAdminProjection_(book,state,hash){
  const reg=scriptRegistry_(state),sheet=book.getSheetByName(SCRIPT_MATRIX_SHEET_),id=book.getId();
  require_(typeof id==='string'&&/^[A-Za-z0-9_-]+$/.test(id),'Invalid workbook ID');
- const result={schema:1,exists:!!sheet,valid:false,sourceVersion:state.cfg.version,seq:reg.seq,active:copy_(reg.active),rows:[],url:'https://docs.google.com/spreadsheets/d/'+id+'/edit'};
+ const result={schema:1,exists:!!sheet,valid:false,sourceVersion:state.cfg.version,seq:reg.seq,active:copy_(reg.active),activeCampaign:scriptActiveSummary_(state),rows:[],url:'https://docs.google.com/spreadsheets/d/'+id+'/edit'};
  if(!sheet){result.issue='Лист кампаний ещё не создан.';return result;}
  const gid=sheet.getSheetId();require_(Number.isSafeInteger(gid)&&gid>=0,'Invalid sheet ID');result.url+='#gid='+gid;
  let matrix;try{matrix=scriptMatrixRead_(sheet);}catch(_){result.issue='Проверьте заголовки, значения, формулы и уникальность ID в таблице.';return result;}
@@ -4819,7 +4826,9 @@ function scriptMatrixAdminProjection_(book,state,hash){
  for(const x of matrix.records){
   const revision=reg.latest[x.id]||0,active=reg.active?.id===x.id,prior=revision?reg.versions[x.id][revision]:null,changed=!prior||JSON.stringify(scriptContent_(x))!==JSON.stringify(scriptContent_(prior));
   const baseline=x.sourceVersion===state.cfg.version&&(x.revision===0||x.revision===revision);
-  result.rows.push({id:x.id,name:x.name,goal:x.goal,criterion:x.criterion,revision,status:active?'active':revision?'inactive':'draft',changed,baseline,canPublish:x.status==='draft'&&baseline&&x.roles.first.length>0&&(!active||changed),canArchive:active,inSheet:true});
+  const canPublish=x.status==='draft'&&baseline&&x.roles.first.length>0&&(!active||changed);
+  const publishIssue=!baseline?'Настройки изменились. Проверьте исходную версию в таблице.':x.status!=='draft'?'Проверьте статус строки в таблице.':!x.roles.first.length?'Заполните текст первого касания.':active&&!changed?'Эта кампания уже активна.':'';
+  result.rows.push({id:x.id,name:x.name,goal:x.goal,criterion:x.criterion,revision,status:active?'active':revision?'inactive':'draft',changed,baseline,canPublish,readyToActivate:canPublish&&!!prior&&!changed,publishIssue,canArchive:active,inSheet:true});
  }
  // Published history remains manageable even if someone removes a draft row.
  for(const id of Object.keys(reg.latest))if(!result.rows.some(x=>x.id===id)){
@@ -4838,8 +4847,9 @@ function scriptMatrixWeb_(loaded,cfg,props,actor,req,now,hash,open,flush,reload)
  const projection=state=>{
   const result=scriptMatrixAdminProjection_(book,state,hash);
   const canApply=scriptMatrixCanApply_(state,cfg,props,'publish'),canArchive=scriptMatrixCanApply_(state,cfg,props,'archive'),canCreate=scriptMatrixCanApply_(state,cfg,props,'create');
-  if(state.mode==='PILOT')for(const row of result.rows){row.canPublish=row.canPublish&&canApply;row.canArchive=row.canArchive&&canArchive;}
-  return {...result,canApply,canCreate};
+  if(state.mode==='PILOT')for(const row of result.rows){row.canPublish=row.canPublish&&canApply;row.readyToActivate=row.readyToActivate===true&&row.canPublish;row.canArchive=row.canArchive&&canArchive;}
+  const blockReason=canApply?'':legacySeedHoldCandidates_(state).length?'Требуется проверка исходных данных.':props.getProperty('CRM_WORK_MAINTENANCE')==='yes'?'CRM на обслуживании. Смена кампании временно недоступна.':'Изменения кампаний сейчас отключены.';
+  return {...result,canApply,canCreate,blockReason};
  };
  if(prior)return {ok:true,replayed:true,scriptMatrix:projection(s),publication:{id:prior.campaignId,action:prior.operation,confirmed:true}};
  if(w.action==='script_matrix_view')return {ok:true,scriptMatrix:projection(s)};
@@ -4852,7 +4862,7 @@ function scriptMatrixWeb_(loaded,cfg,props,actor,req,now,hash,open,flush,reload)
  let p;try{p=scriptRegistryPreview_(book,s,w.campaignId,w.operation,hash);}catch(_){return {ok:false,code:'REQUEST',scriptMatrix:projection(s)};}
  if(w.action==='script_matrix_preview'){
   const record=p.event?.snapshot||scriptRegistryVersion_(s,w.campaignId,p.revision);
-  return {ok:true,scriptMatrix:projection(s),scriptPreview:{id:p.id,action:p.action,digest:p.digest,changed:p.changed,revision:p.revision,record,previousActive:copy_(p.active)}};
+  return {ok:true,scriptMatrix:projection(s),scriptPreview:{id:p.id,action:p.action,digest:p.digest,changed:p.changed,revision:p.revision,record,requiresReview:p.requiresReview,previousActive:copy_(p.active)}};
  }
  if(!scriptMatrixCanApply_(s,cfg,props,w.operation))return {ok:false,code:'DISABLED',scriptMatrix:projection(s)};
  if(w.approval!==p.digest)return {ok:false,code:'CONFLICT',scriptMatrix:projection(s)};
