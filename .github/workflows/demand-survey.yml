@@ -1,0 +1,22 @@
+name: Demand survey QA
+on:
+  push:
+    paths:
+      - 'gas/demand-survey/**'
+      - '.github/workflows/demand-survey.yml'
+  pull_request:
+    paths:
+      - 'gas/demand-survey/**'
+      - '.github/workflows/demand-survey.yml'
+permissions:
+  contents: read
+jobs:
+  survey-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: node --check < gas/demand-survey/Code.gs
+      - run: node --test gas/demand-survey/survey.test.cjs
