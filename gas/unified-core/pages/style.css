@@ -108,3 +108,5 @@ button.danger{border:1px solid #a34a45;color:var(--text);background:color-mix(in
 
 /* UI4: shared upper-left back affordance and direct scripts shortcut. */
 .header-left{display:flex;align-items:center;gap:8px;min-width:0;flex:1}.header-left .brand{min-width:0}.header-left .brand small{overflow-wrap:anywhere}#card-back{flex:0 0 44px;min-height:44px;margin:0}#card-back[hidden]{display:none}#admin-import-jump{margin:8px 0}
+
+.kpi-table{width:100%;border-collapse:collapse;table-layout:auto;font-size:.92em}.kpi-table th,.kpi-table td{padding:.52rem .22rem;border-bottom:1px solid var(--line,#8885);text-align:right;vertical-align:top}.kpi-table th:first-child{text-align:left;font-weight:600;overflow-wrap:anywhere;width:42%}.kpi-table td{white-space:normal;overflow-wrap:anywhere}.kpi-table small{display:block;font-weight:400;opacity:.72;font-size:.82em;margin-top:.18rem}.kpi-table thead th{font-weight:600}.kpi-table td:last-child{white-space:nowrap}
