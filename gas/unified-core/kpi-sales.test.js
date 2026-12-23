@@ -6,7 +6,7 @@ let n=0;const ck=(v,msg)=>{assert.ok(v,msg);n++};
 const settings={mode:'PILOT',storage:'event_log_v1',daily_goal:'2',follow_days:'3',campaign:'Original',goal:'Feedback'},contacts=Array.from({length:5},(_,i)=>['pilot-'+String(i+1).padStart(6,'0'),'Тест Имя '+i,'12025550'+String(100+i),'new','',0,'','Имя','да','да']),scripts=['first','reply','follow','referral','clarify'].map(k=>[k,1,k+' {name}']);
 const init=()=>api.init(settings,contacts,scripts),state=init(),staff=['101','202'],admins=['101'],journal=[];
 let seq=0,now='2026-12-20T12:00:00Z';
-const req=(action,fields={},id=(++seq).toString(16).padStart(32,'0'))=>api.parse(JSON.stringify({protocol:'crm-demo-v1',release:'1.2.0-r7',clientBuild:'r7.5.11',initData:'fixture',requestId:id,action,...fields}));
+const req=(action,fields={},id=(++seq).toString(16).padStart(32,'0'))=>api.parse(JSON.stringify({protocol:'crm-demo-v1',release:'1.2.0-r7',clientBuild:'r7.5.12',initData:'fixture',requestId:id,action,...fields}));
 const go=(a,action,fields={},id,enabled=true)=>{const q=req(action,fields,id);assert.ok(q,action);const digest=crypto.createHash('sha256').update(JSON.stringify(q.command)).digest('hex'),r=api.web({state},a,q,now,staff,admins,digest,enabled,true);if(r.row){journal.push(r.row);state.seen.add(r.row[0]);state.webReceipts[r.row[0]]=JSON.parse(r.row[6]).receipt;}return r;};
 const goal=(metric='unique',period='today',value=10,expected=0)=>({expected,metric,period,value});
 const report=(fields={},a='101')=>go(a,'report',{scope:'team',period:'today',...fields}).report;

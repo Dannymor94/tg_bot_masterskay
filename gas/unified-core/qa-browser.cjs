@@ -42,12 +42,12 @@ async function main(){
     if(url==='https://telegram.org/js/telegram-web-app.js')return route.fulfill({contentType:'application/javascript',body:"window.Telegram={WebApp:{initData:'synthetic',ready(){},expand(){},enableClosingConfirmation(){},disableClosingConfirmation(){}}};"});
     if(url.startsWith('https://script.google.com/macros/s/')&&route.request().method()==='POST'){
       const input=route.request().postDataJSON();calls.push(input);
-      assert.ok(['home','report','report_export','kpi_goal_set'].includes(input.action),'unexpected mutation');
+      assert.ok(['home','report','report_export','kpi_goal_set','finance_read','finance_save'].includes(input.action),'unexpected mutation');
       const q=api.parse(JSON.stringify(input));
-      const result=q?api.web({state},actor,q,now,staff,admins,'b'.repeat(64),true,true):{ok:false,code:'REQUEST'};
+      const result=q?api.web({state},actor,q,now,staff,admins,crypto.createHash('sha256').update(JSON.stringify(q.command)).digest('hex'),true,true,false,false,false,true):{ok:false,code:'REQUEST'};
       if(result.row){state.seen.add(result.row[0]);state.webReceipts[result.row[0]]=JSON.parse(result.row[6]).receipt;}
       delete result.row;
-      return route.fulfill({status:200,contentType:'application/json',headers:{'Access-Control-Allow-Origin':'*'},body:JSON.stringify({protocol,release:'1.2.0-r7',build:'1.2.0-r7.5.11',requestId:input.requestId,...result})});
+      return route.fulfill({status:200,contentType:'application/json',headers:{'Access-Control-Allow-Origin':'*'},body:JSON.stringify({protocol,release:'1.2.0-r7',build:'1.2.0-r7.5.12',requestId:input.requestId,...result})});
     }
     return route.abort();
    });
@@ -134,6 +134,24 @@ async function main(){
     await page.locator('#report-channel').selectOption('');await page.locator('#report-load').click();await page.locator('#period-result').waitFor({state:'visible'});
     ck(await page.locator('#kpi-rows tr').filter({hasText:'Уникальные клиенты'}).textContent().then(x=>x.includes('12')),'team weekly target displayed');
    }else ck(await page.locator('#kpi-goal-box').isHidden(),'staff goal settings hidden');
+   // FIN-01: actual synthetic GAS and responsive Mini App, admin only.
+   await page.locator('#nav-home').click();
+   if(actor==='101'){
+    await page.locator('#finance-close > summary').click();await page.locator('#finance-form').waitFor({state:'visible'});
+    const beforeFinance=calls.length;
+    await page.locator('#finance-cash').fill('12,34');await page.locator('#finance-cashless').fill('56');await page.locator('#finance-revenue').fill('78');
+    ck(calls.length===beforeFinance,'no autosave of finance inputs');
+    await page.locator('#finance-save').click();await page.locator('#finance-saved').waitFor({state:'visible'});
+    ck(calls.at(-1).action==='finance_save'&&calls.at(-1).cash===1234&&(await page.locator('#finance-message').inputValue()).includes('Выручка: 78 ₽'),'one exact finance save, message');
+    ck((await page.locator('#finance-state').textContent()).includes('Telegram не подключён'),'no false send');
+    await page.locator('#finance-edit').click();await page.locator('#finance-form').waitFor({state:'visible'});
+    await page.locator('#finance-revenue').fill('80');await page.locator('#finance-save').click();await page.waitForFunction(()=>document.getElementById('finance-state').textContent.includes('версия 2'));
+    ck(calls.at(-1).expected===1&&state.shiftReports['2026-12-09'].length===2,'correction revision');
+    ck(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth),'finance no horizontal overflow');
+    await page.locator('#nav-report').click();await page.locator('#period-result').waitFor({state:'visible'});
+    await page.locator('#finance-analytics > summary').click();await page.waitForFunction(()=>document.getElementById('finance-total').textContent.includes('80'));
+    ck((await page.locator('#finance-total').textContent()).includes('1 из 9'),'only latest corrected revenue');
+   }else{ck(await page.locator('#finance-close').isHidden(),'staff finance close hidden');await page.locator('#nav-report').click();await page.locator('#period-result').waitFor({state:'visible'});ck(await page.locator('#finance-analytics').isHidden(),'staff finance report hidden');}
    ck(!errors.length,'no JavaScript exceptions: '+errors.join(';'));
    await ctx.close();
   }
@@ -158,7 +176,7 @@ async function main(){
       if(r.row){const payload=JSON.parse(r.row[6]);working.seen.add(r.row[0]);working.webReceipts[r.row[0]]=payload.receipt;state=working;journal.push(r.row);}
       delete r.row;
       if(drop&&['outcome','sent'].includes(input.action)){drop=false;return route.abort();}
-      return route.fulfill({status:200,contentType:'application/json',headers:{'Access-Control-Allow-Origin':'*'},body:JSON.stringify({protocol,release:'1.2.0-r7',build:'1.2.0-r7.5.11',session:token,sessionExpires:1796846400,requestId:input.requestId,...r})});
+      return route.fulfill({status:200,contentType:'application/json',headers:{'Access-Control-Allow-Origin':'*'},body:JSON.stringify({protocol,release:'1.2.0-r7',build:'1.2.0-r7.5.12',session:token,sessionExpires:1796846400,requestId:input.requestId,...r})});
     }
     return route.abort();
    });
@@ -293,7 +311,7 @@ async function main(){
       const result=['evidence_search','evidence_view','evidence_verify','evidence_revoke'].includes(action)?api75.evidence(loaded,cfg,props,actor,q,at,false,digest):['staff_view','staff_availability','staff_transfer'].includes(action)?api75.staff(loaded,cfg,props,actor,q,false):api75.web(loaded,actor,q,at,cfg.staff,cfg.admins,digest,true,true,true,lookup);
       if(result.row)journal.push(result.row);for(const row of journal)if(!state.seen.has(row[0])){state.seen.add(row[0]);state.webReceipts[row[0]]=JSON.parse(row[6]).receipt;}
       delete result.row;
-      return route.fulfill({status:200,contentType:'application/json',headers:{'Access-Control-Allow-Origin':'*'},body:JSON.stringify({protocol,release:'1.2.0-r7',build:'1.2.0-r7.5.11',requestId:input.requestId,...result})});
+      return route.fulfill({status:200,contentType:'application/json',headers:{'Access-Control-Allow-Origin':'*'},body:JSON.stringify({protocol,release:'1.2.0-r7',build:'1.2.0-r7.5.12',requestId:input.requestId,...result})});
      }
      return route.abort();
     });
@@ -452,7 +470,7 @@ async function main(){
     if(url.startsWith('https://script.google.com/macros/s/')&&route.request().method()==='POST'){
      const input=route.request().postDataJSON();calls.push(input.action);assert.ok(['home','next','plan','resume','open','script_fact','script_fact_undo','sent'].includes(input.action),'unexpected campaign mutation');
      const q=api.parse(JSON.stringify(input)),result=api.web({state},'101',q,now,staff,admins,'b'.repeat(64),true,true);delete result.row;
-     return route.fulfill({status:200,contentType:'application/json',headers:{'Access-Control-Allow-Origin':'*'},body:JSON.stringify({protocol,release:'1.2.0-r7',build:'1.2.0-r7.5.11',requestId:input.requestId,...result})});
+     return route.fulfill({status:200,contentType:'application/json',headers:{'Access-Control-Allow-Origin':'*'},body:JSON.stringify({protocol,release:'1.2.0-r7',build:'1.2.0-r7.5.12',requestId:input.requestId,...result})});
     }
     return route.abort();
    });
@@ -502,7 +520,7 @@ async function main(){
      let result;
      if(input.action.startsWith('script_matrix_')){result=api.scriptMatrixWeb({state,history:{getLastRow:()=>journal.length+1,appendRow:r=>journal.push(JSON.parse(JSON.stringify(r)))}},cfg,props,'101',q,now,hash,()=>book,()=>{},reload);state=reload().state;}
      else {assert.ok(['home','next','plan','open'].includes(input.action));result=api.web({state},'101',q,now,staff,admins,hash(q.command),true,true,true,true,mode==='PILOT');if(result.row){journal.push(result.row);state=reload().state;delete result.row;}result.snapshot.capabilities.scriptMatrixAdmin=1;}
-     return route.fulfill({status:200,contentType:'application/json',headers:{'Access-Control-Allow-Origin':'*'},body:JSON.stringify({protocol,release:'1.2.0-r7',build:'1.2.0-r7.5.11',requestId:input.requestId,...result})});
+     return route.fulfill({status:200,contentType:'application/json',headers:{'Access-Control-Allow-Origin':'*'},body:JSON.stringify({protocol,release:'1.2.0-r7',build:'1.2.0-r7.5.12',requestId:input.requestId,...result})});
     }
     return route.abort();
    });
