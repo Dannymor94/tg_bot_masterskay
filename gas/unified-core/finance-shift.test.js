@@ -1,0 +1,53 @@
+// FIN-01 synthetic only: strict money, authorization, idempotency, corrections, replay.
+const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict'),crypto=require('node:crypto');
+const src=fs.readFileSync(path.join(__dirname,'Code.gs'),'utf8'),api=new Function(src+'\nreturn {init:initial_,parse:webParse_,web:webPlan_,replay:replayCRMJournal_,gate:workTransportGate_,project:financeProjection_,message:financeMessage_,apply:financeApply_};')();
+const ui=require('./pages/workspace.js');
+let n=0;const ck=(v,msg)=>{assert.ok(v,msg);n++};
+const settings={mode:'PILOT',storage:'event_log_v1',daily_goal:'2',follow_days:'3',campaign:'Original',goal:'Feedback'},contacts=[['pilot-000001','Тест Имя','12025550100','new','',0,'','Имя','да','да']],scripts=['first','reply','follow','referral','clarify'].map(k=>[k,1,k+' {name}']);
+const init=()=>api.init(settings,contacts,scripts),state=init(),staff=['101','202'],admins=['101'],journal=[];
+let seq=0,now='2026-12-20T20:30:00Z';
+const req=(action,fields={},id=(++seq).toString(16).padStart(32,'0'))=>api.parse(JSON.stringify({protocol:'crm-demo-v1',release:'1.2.0-r7',clientBuild:'r7.5.12',initData:'fixture',requestId:id,action,...fields}));
+const go=(a,action,fields={},id,enabled=true)=>{const q=req(action,fields,id);assert.ok(q,action);const digest=crypto.createHash('sha256').update(JSON.stringify(q.command)).digest('hex'),r=api.web({state},a,q,now,staff,admins,digest,true,true,false,false,false,enabled);if(r.row){journal.push(r.row);state.seen.add(r.row[0]);state.webReceipts[r.row[0]]=JSON.parse(r.row[6]).receipt;}return r;};
+const day='2026-12-20',fields={day,expected:0,cash:123456,cashless:789001,revenue:100050,comment:''};
+ck(go('101','home').snapshot.capabilities.finance===1,'admin entry point');
+ck(!go('202','home').snapshot.capabilities.finance&&!go('101','home',{},undefined,false).snapshot.capabilities.finance,'gate and staff projection');
+ck(!go('202','home').snapshot.finance,'no amounts in home');
+for(const a of ['202','999'])for(const action of ['finance_read','finance_save'])ck(go(a,action,action==='finance_read'?{day}:fields).code==='FORBIDDEN','no unauthorized read/write');
+ck(go('101','finance_read',{day},undefined,false).code==='DISABLED'&&go('101','finance_save',fields,undefined,false).code==='DISABLED','default-off finance');
+for(const v of [-1,1.2,NaN,'100',10000000001,null])ck(!req('finance_save',{...fields,revenue:v}),'invalid amount');
+ck(!req('finance_save',{...fields,day:'2026-02-30'})&&!req('finance_save',{...fields,comment:'x\ny'})&&!req('finance_save',{...fields,expected:-1}),'invalid day revision comment');
+ck(go('101','finance_read',{day:'2026-12-21'}).code==='REQUEST','future denied');
+const p=go('101','finance_read',{day}).finance;
+ck(p.total===null&&p.report===null&&p.calendarDays===20&&p.reportedDays===0&&ui.validFinance(p,day),'empty unavailable');
+const id='a'.repeat(32),first=go('101','finance_save',fields,id);
+ck(first.ok&&first.financeSaved.revision===1&&first.financeSaved.id===id&&first.finance.report.revenue===100050&&ui.validFinance(first.finance,day),'record and receipt');
+ck(first.finance.message==='20.12\nНал: 1234,56 ₽\nБезнал: 7890,01 ₽\nВыручка: 1000,50 ₽'&&first.finance.publication==='not_connected','message format and publication status');
+ck(go('101','finance_save',fields,id).replayed&&journal.length===1,'idempotent retry');
+ck(go('101','finance_save',{...fields,revenue:5},id).code==='CONFLICT','request reuse conflict');
+ck(go('101','finance_save',fields).code==='STALE','date already closed');
+ck(go('101','finance_save',{...fields,expected:1}).code==='REQUEST','same report rejected');
+const correction={...fields,expected:1,cash:0,revenue:50000,comment:'Исправление'};
+ck(go('101','finance_save',correction).finance.report.revision===2&&journal.length===2,'correction append');
+ck(go('101','finance_save',fields,id).financeSaved.revision===1&&go('101','finance_save',fields,id).finance.report.revision===2,'old retry acknowledges original version, latest view');
+now='2026-12-21T00:00:00Z';
+ck(go('101','finance_save',{...fields,day:'2026-12-21',revenue:0}).ok,'explicit zero accepted');
+const d=go('101','finance_read',{day}).finance;
+ck(d.total===50000&&d.reportedDays===2&&d.rows.length===2&&d.historyCount===2&&d.history[1].revenue===100050,'sum latest revenue only, explicit zero counted, correction history');
+ck(!Object.hasOwn(d,'cashTotal')&&!Object.hasOwn(d,'cashlessTotal'),'no balance totals');
+ck(go('101','finance_read',{day:'2026-11-30'}).finance.total===null,'empty prior month');
+const replay=api.replay(init(),journal);
+ck(JSON.stringify(api.project(replay,day,now))===JSON.stringify(d),'journal replay exact');
+for(const change of [r=>r[1]='2026-12-01T00:00:00Z',r=>{let p=JSON.parse(r[6]);p.ops[0].actor='202';r[6]=JSON.stringify(p)},r=>{let p=JSON.parse(r[6]);p.receipt.shiftRevision=2;r[6]=JSON.stringify(p)},r=>{let p=JSON.parse(r[6]);p.ops[0].cash=-1;r[6]=JSON.stringify(p)},r=>{let p=JSON.parse(r[6]);p.ops=[];r[6]=JSON.stringify(p)}]){const rows=structuredClone(journal);change(rows[0]);assert.throws(()=>api.replay(init(),rows));n++;}
+ck(api.gate({mode:'PILOT'},req('finance_save',fields),{getProperty:()=> 'yes'})==='DISABLED','maintenance stops save');
+ck(api.gate({mode:'PILOT'},req('finance_read',{day}),{getProperty:()=> 'yes'})===null,'read remains available');
+for(const [v,expected] of [['0',0],['10,50',1050],['10.05',1005],['',null],['-1',null],['1.005',null],['1e3',null],['100000000.01',null]])ck(ui.financeMinor(v)===expected,'client cents '+v);
+// The controller must not report a malformed save/replay as success.
+(async()=>{
+ const today='2026-12-20',empty=api.project(init(),today,'2026-12-20T20:30:00Z'),snap={mode:'PILOT',day:today,capabilities:{finance:1},progress:{count:0,quota:2},card:null};
+ let response='missing',i=0;
+ const ctrl=ui.createController(async q=>q.action==='home'?{ok:true,requestId:q.requestId,snapshot:snap}:q.action==='finance_read'?{ok:true,requestId:q.requestId,finance:empty}:{ok:true,requestId:q.requestId,replayed:true,financeSaved:{id:q.requestId,revision:1},finance:response==='missing'?empty:{...first.finance,report:{...first.finance.report,cash:0}}},()=> (++i).toString(16).padStart(32,'0'),()=>{});
+ await ctrl.act('home');await ctrl.act('finance_read',{day:today});
+ let result=await ctrl.act('finance_save',fields);ck(result.code==='UNKNOWN'&&ctrl.read().pending,'missing replay report rejected');
+ response='mismatch';result=await ctrl.retry();ck(result.code==='UNKNOWN'&&ctrl.read().pending,'same revision mismatched amount rejected');
+ console.log(JSON.stringify({suite:'finance-shift',passed:n}));
+})().catch(e=>{console.error(e);process.exitCode=1;});
