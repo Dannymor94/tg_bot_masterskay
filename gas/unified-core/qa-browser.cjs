@@ -20,6 +20,7 @@ const makeState=()=>{
  return s;
 };
 async function main(){
+ const unit=await require('./wa-handoff.test.js')();console.log('WA_HANDOFF_UNIT_PASS '+unit);
  const allowed={'/index.html':'text/html','/style.css':'text/css','/workspace.js':'application/javascript','/delight.js':'application/javascript'};
  const server=http.createServer((req,res)=>{
    const pathname=new URL(req.url,'http://127.0.0.1').pathname;
@@ -46,7 +47,7 @@ async function main(){
       const q=api.parse(JSON.stringify(input));
       const result=q?api.web({state},actor,q,now,staff,admins,'b'.repeat(64),true,true):{ok:false,code:'REQUEST'};
       delete result.row;
-      return route.fulfill({status:200,contentType:'application/json',headers:{'Access-Control-Allow-Origin':'*'},body:JSON.stringify({protocol,release:'1.2.0-r7',build:'1.2.0-r7.5.9',requestId:input.requestId,...result})});
+      return route.fulfill({status:200,contentType:'application/json',headers:{'Access-Control-Allow-Origin':'*'},body:JSON.stringify({protocol,release:'1.2.0-r7',build:'1.2.0-r7.5.13',requestId:input.requestId,...result})});
     }
     return route.abort();
    });
@@ -142,7 +143,7 @@ async function main(){
       if(r.row){const payload=JSON.parse(r.row[6]);working.seen.add(r.row[0]);working.webReceipts[r.row[0]]=payload.receipt;state=working;journal.push(r.row);}
       delete r.row;
       if(drop&&['outcome','sent'].includes(input.action)){drop=false;return route.abort();}
-      return route.fulfill({status:200,contentType:'application/json',headers:{'Access-Control-Allow-Origin':'*'},body:JSON.stringify({protocol,release:'1.2.0-r7',build:'1.2.0-r7.5.9',session:token,sessionExpires:1796846400,requestId:input.requestId,...r})});
+      return route.fulfill({status:200,contentType:'application/json',headers:{'Access-Control-Allow-Origin':'*'},body:JSON.stringify({protocol,release:'1.2.0-r7',build:'1.2.0-r7.5.13',session:token,sessionExpires:1796846400,requestId:input.requestId,...r})});
     }
     return route.abort();
    });
@@ -277,7 +278,7 @@ async function main(){
       const result=['evidence_search','evidence_view','evidence_verify','evidence_revoke'].includes(action)?api75.evidence(loaded,cfg,props,actor,q,at,false,digest):['staff_view','staff_availability','staff_transfer'].includes(action)?api75.staff(loaded,cfg,props,actor,q,false):api75.web(loaded,actor,q,at,cfg.staff,cfg.admins,digest,true,true,true,lookup);
       if(result.row)journal.push(result.row);for(const row of journal)if(!state.seen.has(row[0])){state.seen.add(row[0]);state.webReceipts[row[0]]=JSON.parse(row[6]).receipt;}
       delete result.row;
-      return route.fulfill({status:200,contentType:'application/json',headers:{'Access-Control-Allow-Origin':'*'},body:JSON.stringify({protocol,release:'1.2.0-r7',build:'1.2.0-r7.5.9',requestId:input.requestId,...result})});
+      return route.fulfill({status:200,contentType:'application/json',headers:{'Access-Control-Allow-Origin':'*'},body:JSON.stringify({protocol,release:'1.2.0-r7',build:'1.2.0-r7.5.13',requestId:input.requestId,...result})});
      }
      return route.abort();
     });
@@ -405,11 +406,31 @@ async function main(){
    if(await u.evaluate(()=>window.opened.length===0))await u.locator('#pick-wa').click();
    await u.waitForFunction(()=>window.opened.length===1);
    ck(await u.evaluate(()=>new URL(window.opened[0]).searchParams.get('text')===document.getElementById('help-text').value),'UAT exact prefilled message no send');
+   // Long Cyrillic WA text exceeds the existing encoded-URL limit: never open an empty chat on denied clipboard.
+   const longWa=('Синтетическая реплика для проверки длинного русского сообщения. '.repeat(8)+'https://example.test/').trim();
+   ck(longWa.length<=600&&encodeURIComponent(longWa).length>1800,'long WA fixture fits matrix but not prefill');
+   await u.locator('#help-text').fill(longWa);
+   await u.evaluate(()=>{window.copied.length=0;window.opened.length=0;document.execCommand=()=>false;navigator.clipboard.writeText=async()=>{throw Error('clipboard denied')};});
+   const waJournal=journal.length;
+   await u.locator('#pick-wa').click();await u.waitForFunction(()=>document.getElementById('pick-label-wa').textContent.includes('повторить'));
+   ck(await u.evaluate(()=>window.opened.length===0&&window.copied.length===0)&&journal.length===waJournal,'long WA authorized: clipboard denied, no blank chat or write');
+   const waCalls=calls.length;
+   await u.evaluate(()=>{navigator.clipboard.writeText=async v=>{window.copied.push(v);};});
+   await u.locator('#pick-wa').click();await u.waitForFunction(()=>window.opened.length===1);
+   ck(await u.evaluate(()=>window.copied[0]===document.getElementById('help-text').value&&!new URL(window.opened[0]).searchParams.has('text'))&&calls.length===waCalls&&journal.length===waJournal,'long WA authorized: explicit retry copies exact text and opens once');
    const beforeSent=journal.length;await u.locator('#quick-sent').click();await u.waitForFunction(()=>!document.getElementById('operation-progress').hidden||document.getElementById('status').textContent.length>0);await u.waitForFunction(()=>document.documentElement.dataset.busy==='no');ck(journal.length===beforeSent+1&&calls.at(-1).action==='sent','UAT explicit one tap sent result persists');
    await fresh.ctx.close();
    Object.assign(state,api75.init({...settings,mode:'PILOT'},seed,scripts));journal.length=0;calls.length=0;
    const lookupWork=await connect('202',true),lw=lookupWork.page;await lw.locator('#start').click();await lw.locator('#card').waitFor({state:'visible'});
    const beforeLookupResult=journal.length;await lw.evaluate(()=>{navigator.clipboard.writeText=async()=>{throw Error('clipboard denied')};});await lw.locator('#pick-wa').click();await lw.waitForFunction(()=>window.opened.length===1);ck(journal.length===beforeLookupResult&&await lw.evaluate(()=>new URL(window.opened[0]).searchParams.get('text')===document.getElementById('help-text').value),'clipboard denied still prefill, no write');
+   await lw.locator('#help-text').fill(longWa);
+   await lw.evaluate(()=>{window.opened.length=0;window.copied.length=0;document.execCommand=()=>false;});
+   await lw.locator('#pick-wa').click();await lw.waitForFunction(()=>document.getElementById('pick-label-wa').textContent.includes('повторить'));
+   ck(await lw.evaluate(()=>window.opened.length===0)&&journal.length===beforeLookupResult,'long WA lookup: denied clipboard never opens empty chat');
+   const lookupCalls=calls.length;
+   await lw.evaluate(()=>{document.execCommand=cmd=>{if(cmd!=='copy')return false;const el=document.activeElement;if(el.id!=='help-text'||el.selectionStart!==0||el.selectionEnd!==el.value.length)return false;window.copied.push(el.value);return true;};});
+   await lw.locator('#pick-wa').click();await lw.waitForFunction(()=>window.opened.length===1);
+   ck(await lw.evaluate(()=>window.copied[0]===document.getElementById('help-text').value&&!new URL(window.opened[0]).searchParams.has('text'))&&calls.length===lookupCalls&&journal.length===beforeLookupResult,'long WA lookup: synchronous fallback on explicit retry without write');
    const initialName=await lw.locator('#name').textContent();await lw.locator('#quick-sent').click();await lw.waitForFunction(()=>document.documentElement.dataset.busy==='no');ck(journal.length===beforeLookupResult+1&&calls.at(-1).action==='sent'&&(await lw.locator('#name').textContent())!==initialName,'lookup actual result one tap and next client');
    ck(!await lw.locator('#quick-outcomes').isVisible(),'lookup context never leaks to next card');await lookupWork.ctx.close();
    const freshAdmin=await connect('101'),v=freshAdmin.page;
@@ -436,7 +457,7 @@ async function main(){
     if(url.startsWith('https://script.google.com/macros/s/')&&route.request().method()==='POST'){
      const input=route.request().postDataJSON();calls.push(input.action);assert.ok(['home','next','plan','resume','open','script_fact','script_fact_undo','sent'].includes(input.action),'unexpected campaign mutation');
      const q=api.parse(JSON.stringify(input)),result=api.web({state},'101',q,now,staff,admins,'b'.repeat(64),true,true);delete result.row;
-     return route.fulfill({status:200,contentType:'application/json',headers:{'Access-Control-Allow-Origin':'*'},body:JSON.stringify({protocol,release:'1.2.0-r7',build:'1.2.0-r7.5.9',requestId:input.requestId,...result})});
+     return route.fulfill({status:200,contentType:'application/json',headers:{'Access-Control-Allow-Origin':'*'},body:JSON.stringify({protocol,release:'1.2.0-r7',build:'1.2.0-r7.5.13',requestId:input.requestId,...result})});
     }
     return route.abort();
    });
@@ -486,7 +507,7 @@ async function main(){
      let result;
      if(input.action.startsWith('script_matrix_')){result=api.scriptMatrixWeb({state,history:{getLastRow:()=>journal.length+1,appendRow:r=>journal.push(JSON.parse(JSON.stringify(r)))}},cfg,props,'101',q,now,hash,()=>book,()=>{},reload);state=reload().state;}
      else {assert.ok(['home','next','plan','open'].includes(input.action));result=api.web({state},'101',q,now,staff,admins,hash(q.command),true,true,true,true,mode==='PILOT');if(result.row){journal.push(result.row);state=reload().state;delete result.row;}result.snapshot.capabilities.scriptMatrixAdmin=1;}
-     return route.fulfill({status:200,contentType:'application/json',headers:{'Access-Control-Allow-Origin':'*'},body:JSON.stringify({protocol,release:'1.2.0-r7',build:'1.2.0-r7.5.9',requestId:input.requestId,...result})});
+     return route.fulfill({status:200,contentType:'application/json',headers:{'Access-Control-Allow-Origin':'*'},body:JSON.stringify({protocol,release:'1.2.0-r7',build:'1.2.0-r7.5.13',requestId:input.requestId,...result})});
     }
     return route.abort();
    });

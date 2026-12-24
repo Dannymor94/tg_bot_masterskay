@@ -21,7 +21,7 @@ function run(src){
  const api=new Function('SpreadsheetApp','PropertiesService','LockService','ContentService','Sheets','cfg','settings','seeds','scripts','rows','loaded','append',src+'\nconfig_=()=>cfg;sessionAuth_=req=>cfg.staff.includes(req.initData)?{actor:req.initData,session:"fixture",expires:1}:null;webDigest_=x=>{let h=2166136261;for(const c of JSON.stringify(x))h=Math.imul(h^c.charCodeAt(0),16777619);return (h>>>0).toString(16).padStart(64,"0")};loadCRM_=()=>{loaded();return {state:replayCRMJournal_(initial_(settings,seeds,scripts),rows),history:{getLastRow:()=>rows.length+1,appendRow:append}}};return {web:webCRM_,headers:{pilot:PILOT_CLIENT_HEADER_,history:HISTORY_HEADER}};')({flush:()=>{if(!held)throw Error('flush outside lock');flushes++;}},{getScriptProperties:()=>props},locks,content,sheets,cfg,settings,seeds,scripts,rows,loaded,append);
  headers=api.headers;
  let i=0;
- const request=(actor,action='home',fields={})=>({protocol:'crm-demo-v1',release:'1.2.0-r7',clientBuild:'r7.5.9',initData:actor,action,requestId:(++i).toString(16).padStart(32,'0'),...fields});
+ const request=(actor,action='home',fields={})=>({protocol:'crm-demo-v1',release:'1.2.0-r7',clientBuild:'r7.5.13',initData:actor,action,requestId:(++i).toString(16).padStart(32,'0'),...fields});
  const send=q=>api.web({postData:{contents:JSON.stringify(q)}},cfg);
  const a=request('101','plan'),b=request('202','plan');
  const first=send(a),second=send(b);
