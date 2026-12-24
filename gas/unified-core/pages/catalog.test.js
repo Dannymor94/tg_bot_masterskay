@@ -47,7 +47,7 @@ async function run(src,html){
  nodes['catalog-load'].click();await settle();ck(calls.at(-1).stage==='interest','filter submitted');
  mode='lost';nodes['catalog-load'].click();await settle();const frozen=JSON.stringify(calls.at(-1));ck(!nodes.retry.hidden&&c.read().pending,'lost catalog retry');
  mode='ok';nodes.retry.click();await settle();ck(JSON.stringify(calls.at(-1))===frozen&&!c.read().pending,'same request retry');
- mode='version';nodes['nav-home'].click();nodes['sync-home'].click();await settle();ck(c.read().stale&&!c.read().pending&&nodes.start.disabled&&nodes.status.textContent.includes('Версии'),'mismatched release blocks work');mode='ok';nodes.refresh.click();await settle();ck(!c.read().stale&&!nodes.start.disabled,'matched version restores work');
+ mode='version';nodes['nav-home'].click();nodes['sync-home'].click();await settle();ck(c.read().stale&&!c.read().pending&&nodes.start.disabled&&nodes.status.textContent.includes('совместимое обновление'),'mismatched release blocks work');mode='ok';nodes.refresh.click();await settle();ck(!c.read().stale&&!nodes.start.disabled,'matched version restores work');
  extended=true;nodes['sync-home'].click();await settle();
  ck(!nodes['extra-box'].hidden&&!nodes['extra-5'].disabled,'extra visible after goal');
  nodes['extra-5'].click();await settle();ck(calls.at(-1).action==='extra'&&calls.at(-1).count===5&&c.read().snapshot.progress.quota===10&&nodes['action-toast'].textContent.includes('Дневная цель не изменена'),'extra explicit confirmation');
