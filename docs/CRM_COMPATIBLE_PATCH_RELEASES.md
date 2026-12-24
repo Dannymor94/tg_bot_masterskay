@@ -1,0 +1,6 @@
+# CRM compatible patch publication (#139)
+
+- `CRM_BUILD_`, `uiRelease`, `uiRevision` and asset cache revision identify the physical patch; update them on releases.
+- `CRM_RELEASE_` / `release` + `WEB_PROTOCOL_` / `protocol` define the API contract. `CRM_CLIENT_GENERATION_` / `wireClientBuild` are the stable legacy handshake marker r7.5.13, not the physical build version. Retain them for compatible releases; do not mechanically bump every r7.5.13 occurrence. The front end accepts well-formed server build numbers from the reviewed r7.5.13 baseline, but only with the same API release/protocol. Prior unsafe builds, malformed metadata, unknown wire generations and incompatible API remain rejected.
+- Rollout: publish verified frontend first, verify against existing v31 GAS, then deploy compatible GAS whenever needed. Future compatible releases may be rolled in either order once the current UI is confirmed. Changing the contract requires coordinated deployment, explicit compatibility review and migration, not merely a patch number. No automatic replay, no permission/journal/maintenance changes.
+- A stale pre-transition UI still enforces the historical exact equality until reloaded; this one-time transition must be accepted before upgrading GAS further. For version uncertainty after a real mutation, check history; do not resend automatically.
