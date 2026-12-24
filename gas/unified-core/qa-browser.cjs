@@ -20,6 +20,7 @@ const makeState=()=>{
  return s;
 };
 async function main(){
+ const unit=await require('./wa-handoff.test.js')();console.log('WA_HANDOFF_UNIT_PASS '+unit);
  const allowed={'/index.html':'text/html','/style.css':'text/css','/workspace.js':'application/javascript','/delight.js':'application/javascript'};
  const server=http.createServer((req,res)=>{
    const pathname=new URL(req.url,'http://127.0.0.1').pathname;
@@ -405,11 +406,31 @@ async function main(){
    if(await u.evaluate(()=>window.opened.length===0))await u.locator('#pick-wa').click();
    await u.waitForFunction(()=>window.opened.length===1);
    ck(await u.evaluate(()=>new URL(window.opened[0]).searchParams.get('text')===document.getElementById('help-text').value),'UAT exact prefilled message no send');
+   // Long Cyrillic WA text exceeds the existing encoded-URL limit: never open an empty chat on denied clipboard.
+   const longWa=('Синтетическая реплика для проверки длинного русского сообщения. '.repeat(8)+'https://example.test/').trim();
+   ck(longWa.length<=600&&encodeURIComponent(longWa).length>1800,'long WA fixture fits matrix but not prefill');
+   await u.locator('#help-text').fill(longWa);
+   await u.evaluate(()=>{window.copied.length=0;window.opened.length=0;document.execCommand=()=>false;navigator.clipboard.writeText=async()=>{throw Error('clipboard denied')};});
+   const waJournal=journal.length;
+   await u.locator('#pick-wa').click();await u.waitForFunction(()=>document.getElementById('pick-label-wa').textContent.includes('повторить'));
+   ck(await u.evaluate(()=>window.opened.length===0&&window.copied.length===0)&&journal.length===waJournal,'long WA authorized: clipboard denied, no blank chat or write');
+   const waCalls=calls.length;
+   await u.evaluate(()=>{navigator.clipboard.writeText=async v=>{window.copied.push(v);};});
+   await u.locator('#pick-wa').click();await u.waitForFunction(()=>window.opened.length===1);
+   ck(await u.evaluate(()=>window.copied[0]===document.getElementById('help-text').value&&!new URL(window.opened[0]).searchParams.has('text'))&&calls.length===waCalls&&journal.length===waJournal,'long WA authorized: explicit retry copies exact text and opens once');
    const beforeSent=journal.length;await u.locator('#quick-sent').click();await u.waitForFunction(()=>!document.getElementById('operation-progress').hidden||document.getElementById('status').textContent.length>0);await u.waitForFunction(()=>document.documentElement.dataset.busy==='no');ck(journal.length===beforeSent+1&&calls.at(-1).action==='sent','UAT explicit one tap sent result persists');
    await fresh.ctx.close();
    Object.assign(state,api75.init({...settings,mode:'PILOT'},seed,scripts));journal.length=0;calls.length=0;
    const lookupWork=await connect('202',true),lw=lookupWork.page;await lw.locator('#start').click();await lw.locator('#card').waitFor({state:'visible'});
    const beforeLookupResult=journal.length;await lw.evaluate(()=>{navigator.clipboard.writeText=async()=>{throw Error('clipboard denied')};});await lw.locator('#pick-wa').click();await lw.waitForFunction(()=>window.opened.length===1);ck(journal.length===beforeLookupResult&&await lw.evaluate(()=>new URL(window.opened[0]).searchParams.get('text')===document.getElementById('help-text').value),'clipboard denied still prefill, no write');
+   await lw.locator('#help-text').fill(longWa);
+   await lw.evaluate(()=>{window.opened.length=0;window.copied.length=0;document.execCommand=()=>false;});
+   await lw.locator('#pick-wa').click();await lw.waitForFunction(()=>document.getElementById('pick-label-wa').textContent.includes('повторить'));
+   ck(await lw.evaluate(()=>window.opened.length===0)&&journal.length===beforeLookupResult,'long WA lookup: denied clipboard never opens empty chat');
+   const lookupCalls=calls.length;
+   await lw.evaluate(()=>{document.execCommand=cmd=>{if(cmd!=='copy')return false;const el=document.activeElement;if(el.id!=='help-text'||el.selectionStart!==0||el.selectionEnd!==el.value.length)return false;window.copied.push(el.value);return true;};});
+   await lw.locator('#pick-wa').click();await lw.waitForFunction(()=>window.opened.length===1);
+   ck(await lw.evaluate(()=>window.copied[0]===document.getElementById('help-text').value&&!new URL(window.opened[0]).searchParams.has('text'))&&calls.length===lookupCalls&&journal.length===beforeLookupResult,'long WA lookup: synchronous fallback on explicit retry without write');
    const initialName=await lw.locator('#name').textContent();await lw.locator('#quick-sent').click();await lw.waitForFunction(()=>document.documentElement.dataset.busy==='no');ck(journal.length===beforeLookupResult+1&&calls.at(-1).action==='sent'&&(await lw.locator('#name').textContent())!==initialName,'lookup actual result one tap and next client');
    ck(!await lw.locator('#quick-outcomes').isVisible(),'lookup context never leaks to next card');await lookupWork.ctx.close();
    const freshAdmin=await connect('101'),v=freshAdmin.page;
