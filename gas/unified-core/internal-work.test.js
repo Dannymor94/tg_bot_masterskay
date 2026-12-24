@@ -17,8 +17,8 @@ function run(src,ui){
  ck(a.gate({mode:'PILOT'},req('home',{},'r7.4.3'),{getProperty:()=>null})==='VERSION','deployed r743 UI cannot mutate r75');
  ck(a.gate({mode:'PILOT'},req('home',{},'r7.5.5'),{getProperty:()=>null})==='VERSION','published r755 UI rejected');
  ck(a.gate({mode:'PILOT'},req('home',{},'r7.5.6'),{getProperty:()=>null})==='VERSION','old r756 client rejected');
- ck(a.gate({mode:'PILOT'},req('home',{},'r7.5.13'),{getProperty:()=>null})===null,'r759 release gate exact');
- ck(a.gate({mode:'PILOT'},req('home',{},'r7.5.8'),{getProperty:()=>null})==='VERSION','previous r758 client rejected by r759');
+ ck(a.gate({mode:'PILOT'},req('home',{},'r7.5.13'),{getProperty:()=>null})===null,'stable transport generation accepted');
+ ck(a.gate({mode:'PILOT'},req('home',{},'r7.5.8'),{getProperty:()=>null})==='VERSION','old client generation rejected');
  ck(a.gate({mode:'PILOT'},req('plan'),{getProperty:()=>'yes'})==='DISABLED','maintenance');
  ck(a.gate({mode:'PILOT'},req('home'),{getProperty:()=>'yes'})===null,'maintenance read');
  const start=go('plan');ck(start.ok&&start.snapshot.plan.length===10&&start.snapshot.progress.count===0,'plan 10 no credit');
@@ -79,7 +79,12 @@ function run(src,ui){
  ck(m.exports.transportResponse({protocol:'crm-demo-v1',release:'1.2.0-r7',ok:false,code:'REQUEST',requestId:null},{requestId:'a'}).code==='VERSION','old strict parser response classified as VERSION');
  ck(m.exports.transportResponse({protocol:'crm-demo-v1',release:'1.2.0-r7',ok:true,requestId:'a',build:'1.2.0-r7.4.1',snapshot:{mode:'PILOT'}},{requestId:'a'}).code==='VERSION','live build mismatch');
  ck(m.exports.transportResponse({protocol:'crm-demo-v1',release:'1.2.0-r7',ok:true,requestId:'a',build:'1.2.0-r7.5.5',snapshot:{mode:'PILOT'}},{requestId:'a'}).code==='VERSION','old GAS rejected by new UI');
- ck(m.exports.transportResponse({protocol:'crm-demo-v1',release:'1.2.0-r7',ok:true,requestId:'a',build:'1.2.0-r7.5.13',snapshot:{mode:'PILOT'}},{requestId:'a'}).ok,'exact live build accepted');
+ ck(m.exports.transportResponse({protocol:'crm-demo-v1',release:'1.2.0-r7',ok:true,requestId:'a',build:'1.2.0-r7.5.13',snapshot:{mode:'PILOT'}},{requestId:'a'}).ok,'baseline live build accepted');
+ ck(m.exports.wireClientBuild==='r7.5.13'&&m.exports.uiRelease==='r7.5.14','wire generation independent of UI build');
+ for(const build of ['1.2.0-r7.5.14','1.2.0-r7.5.99','1.2.0-r7.6.0'])ck(m.exports.transportResponse({protocol:'crm-demo-v1',release:'1.2.0-r7',ok:true,requestId:'a',build,snapshot:{mode:'PILOT'}},{requestId:'a'}).ok,'compatible server '+build);
+ for(const build of [undefined,'1.2.0-r7.5.12','1.2.0-r7.5.013','1.2.0-r7.5.9999999999999999999','bad'])ck(m.exports.transportResponse({protocol:'crm-demo-v1',release:'1.2.0-r7',ok:true,requestId:'a',build,snapshot:{mode:'PILOT'}},{requestId:'a'}).code==='VERSION','invalid/old server '+build);
+ ck(m.exports.transportResponse({protocol:'crm-demo-v1',release:'1.2.0-r8',ok:true,requestId:'a',build:'1.2.0-r7.5.14',snapshot:{mode:'PILOT'}},{requestId:'a'}).code==='VERSION','incompatible API rejected');
+ ck(a.gate({mode:'PILOT'},req('home',{},'r7.5.14'),{getProperty:()=>null})==='VERSION','unrecognized wire generation rejected');
  const frozen=a.maint({snapshot:{...next.snapshot,capabilities:{...next.snapshot.capabilities},card:{...next.snapshot.card}},catalog:{rows:[{canTake:true,canOpen:true}]}},true);
  ck(frozen.snapshot.workMaintenance&&!frozen.snapshot.card.canRecord&&!frozen.snapshot.card.canNote&&!frozen.snapshot.card.canSend&&!frozen.snapshot.card.canContact&&!frozen.catalog.rows[0].canTake&&frozen.catalog.rows[0].canOpen,'maintenance projection preserves read only access');
  ck(!frozen.snapshot.card.draftScript&&!frozen.snapshot.card.draftHelp,'maintenance clears draft');
