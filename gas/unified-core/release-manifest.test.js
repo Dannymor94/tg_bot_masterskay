@@ -6,6 +6,6 @@ assert(source.includes("CRM_RELEASE_='1.2.0-r7',CRM_BUILD_='1.2.0-r7.5.13'"));
 assert(source.includes("if(req.clientBuild!=='r7.5.13')return 'VERSION';"));
 assert(ui.includes("release='1.2.0-r7',uiRelease='r7.5.13',uiRevision='r7.5.13'"));
 for(const name of ['style.css','delight.js','workspace.js'])assert(html.includes(name+'?v=r7.5.13'));
-assert(!/r7\.5\.[0123]/.test(source+ui+html));
+assert((source+ui+html).match(/r7\.5\.\d+/g).every(v=>v==='r7.5.13'));
 const assets=['Code.gs','pages/index.html','pages/workspace.js','pages/style.css','pages/delight.js'].map(file=>{const data=read(file);return {file,bytes:data.length,sha256:crypto.createHash('sha256').update(data).digest('hex')};});
 console.log(JSON.stringify({schema:1,sourceCommit:process.env.GITHUB_SHA||null,build:'1.2.0-r7.5.13',uiBuild:'r7.5.13',uiRevision:'r7.5.13',apiRelease:'1.2.0-r7',protocol:'crm-demo-v1',assets}));
